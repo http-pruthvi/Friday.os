@@ -118,6 +118,8 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 Decision log: user chose B-lite + Word/PowerPoint/Excel equivalents as NON-NEGOTIABLE. Dropped/postponed to make room: SDL2 backend, QuickJS/JavaScript, epoll/AF_UNIX/COW fork, NVMe, multi-user login. USB xHCI only if user wants real-PC use (OPEN QUESTION).
 Honest limits: not full Microsoft Office; core features + basic .docx/.xlsx/.pptx import/export. Complex files (SmartArt, macros, tracked changes, complex tables) will not open fully at first.
 
+Update (2026-11-05 evening): user keeps specs ambitious and will code too from 2026-11-06 (two people), goal includes a real browser-level result. So JavaScript (QuickJS) + more browser (CSS, forms, keep-alive) are RESTORED as stretch items, owned by whoever is free after the Office toolkit. Collaboration: git repo + DEV.md (bundle workflow, module ownership). Fresh clone verified to build with `make image`.
+
 ### 9a. Weekly schedule
 | Week | Work | Status |
 |---|---|---|
@@ -157,13 +159,17 @@ Tier 3:
 [ ] Games: Snake, Tetris, Minesweeper, 2048, Chess
 [ ] Widgets: weather, world clock, sticky notes
 [ ] git + make + tcc as installable packages (needs syscall coverage; may fail)
-Not planned: modern Chrome-class browser, VS Code, Photoshop, Android Studio, Windows apps, video player (codec), JavaScript.
+Stretch (two people): [ ] QuickJS + DOM subset in Browser [ ] CSS (colours, box model, fonts) [ ] forms + cookies [ ] HTTP keep-alive [ ] tabs + bookmarks + history
+Not planned: modern Chrome-class engine (Gmail/YouTube level), VS Code, Photoshop, Android Studio, Windows apps, video player (codec).
 Risk: ALL tiers will NOT fit in 8 weeks together with the Office suite. Order of cuts if time runs out: Tier 3 -> Tier 2 -> Tier 1 tail. Office suite is protected.
 
 ### 9d. Previously planned, now postponed
 USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNIX, real job control, demand paging + COW, multi-connection TCP, TLS leftovers (ChaCha20, AES-256, HRR), SDL2 backend, QuickJS, multi-user login, installer.
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
+### 2026-11-05 - Collaboration setup
+- Done: git repo (main), .gitignore, DEV.md (setup, how to add an app, ownership rules, patch workflow), friday.bundle. Fresh clone builds with make image (QEMU image only, not booted).
+- Fixed: limine/ had its own .git (not included in clone) - removed so it is vendored.
 ### 2026-11-05 - Planning: 2-month scope
 - Done: estimate (levels A-D), B-lite plan, then user made Office suite non-negotiable; plan rewritten in section 9. No code changed. Nothing new to verify.
 ### 2026-11-05 - TLS 1.3 + RSA-PSS
