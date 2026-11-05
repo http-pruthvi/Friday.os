@@ -123,7 +123,7 @@ Update (2026-11-05 evening): user keeps specs ambitious and will code too from 2
 ### 9a. Weekly schedule
 | Week | Work | Status |
 |---|---|---|
-| 1 | Shared UI toolkit (text box, menus, scrollbars, dialogs, tabs), rich-text engine, clipboard, undo/redo, zip (inflate/deflate) + XML reader | [ ] |
+| 1 | Shared UI toolkit (text box, menus, scrollbars, dialogs, tabs), rich-text engine, clipboard, undo/redo, zip (inflate/deflate) + XML reader | [~] zip+XML+clipboard store done 2026-11-05; widgets, rich text, undo, Ctrl+C/V pending |
 | 2-3 | Writer (Word-like) + .docx read/write + PDF export | [ ] |
 | 4-5 | Sheets (Excel-like) + formulas + charts + .xlsx/CSV | [ ] |
 | 6-7 | Slides (PowerPoint-like) + present mode + .pptx | [ ] |
@@ -134,7 +134,7 @@ Update (2026-11-05 evening): user keeps specs ambitious and will code too from 2
 Writer: [ ] fonts/size/colour [ ] bold/italic/underline [ ] alignment [ ] headings/styles [ ] bullet+numbered lists [ ] simple tables [ ] images [ ] page layout [ ] undo/redo [ ] find/replace [ ] copy/paste [ ] .docx open/save (basic) [ ] PDF export
 Sheets: [ ] grid + cell formatting [ ] formulas SUM/AVERAGE/IF/VLOOKUP/COUNT/MIN/MAX [ ] cell refs + fill-down [ ] sort/filter [ ] basic charts [ ] .xlsx open/save [ ] CSV
 Slides: [ ] slide list [ ] text boxes/shapes/images [ ] themes [ ] present mode [ ] simple transitions [ ] .pptx open/save (basic)
-Shared foundation: [ ] text box widget [ ] menus [ ] scrollbars [ ] dialogs/file picker [ ] rich-text engine [ ] clipboard [ ] undo stack [ ] zip + XML parser
+Shared foundation: [ ] text box widget [ ] menus [ ] scrollbars [ ] dialogs/file picker [ ] rich-text engine [~] clipboard (store done in clip.c; NOT yet wired to any app, no Ctrl+C/V) [ ] undo stack [x] zip reader/writer (stored entries only on write) [x] XML DOM parser [x] raw inflate split out (inflate.c)
 
 ### 9c. Student apps (user said: add ALL; tiered so the most useful come first)
 Tier 1 (do first, 1-3 days each):
@@ -167,6 +167,11 @@ Risk: ALL tiers will NOT fit in 8 weeks together with the Office suite. Order of
 USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNIX, real job control, demand paging + COW, multi-connection TCP, TLS leftovers (ChaCha20, AES-256, HRR), SDL2 backend, QuickJS, multi-user login, installer.
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
+### 2026-11-05 - Week 1 part 1: zip + XML + clipboard store
+- Done: src/inflate.c (raw DEFLATE, moved out of image.c; PNG still decodes - checked Adam7 PNG in Photos, QEMU), src/zip.c (reader with CRC check, writer with stored entries), src/xml.c (DOM, entities, CDATA, prefix-insensitive lookups), src/clip.c, src/office.h.
+- Tested on host (gcc, not in kernel): real .docx/.xlsx/.pptx made by python-docx/openpyxl/python-pptx and a LibreOffice .odt all open, all parts CRC-OK, all XML parts parse; 300-paragraph docx text extracted; our zip writer output passes python zipfile testzip. Kernel build clean (no warnings). Parsers not yet run INSIDE the OS because no app calls them yet.
+- Bug found+fixed by test: XML depth counter never decremented, so documents with >200 elements failed.
+- Not done: zip write has no compression (files bigger), no zip64, no encrypted zips, XML has no DTD internal subset.
 ### 2026-11-05 - Collaboration setup
 - Done: git repo (main), .gitignore, DEV.md (setup, how to add an app, ownership rules, patch workflow), friday.bundle. Fresh clone builds with make image (QEMU image only, not booted).
 - Fixed: limine/ had its own .git (not included in clone) - removed so it is vendored.
