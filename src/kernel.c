@@ -1,0 +1,255 @@
+#include "kernel.h"
+#include "limine.h"
+
+/* ---------------- Limine requests ---------------- */
+__attribute__((used, section(".limine_requests")))
+static volatile LIMINE_BASE_REVISION(3)
+
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_framebuffer_request fb_request = {
+    .id = LIMINE_FRAMEBUFFER_REQUEST, .revision = 0
+};
+
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_hhdm_request hhdm_request = {
+    .id = LIMINE_HHDM_REQUEST, .revision = 0
+};
+
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_memmap_request memmap_request = {
+    .id = LIMINE_MEMMAP_REQUEST, .revision = 0
+};
+
+__attribute__((used, section(".limine_requests_start")))
+static volatile LIMINE_REQUESTS_START_MARKER
+
+__attribute__((used, section(".limine_requests_end")))
+static volatile LIMINE_REQUESTS_END_MARKER
+
+/* ---------------- libc bits the compiler may call ---------------- */
+void *memcpy(void *d, const void *s, size_t n) {
+    void *r = d;
+    __asm__ volatile ("rep movsb" : "+D"(d), "+S"(s), "+c"(n) : : "memory");
+    return r;
+}
+void *memset(void *p, int c, size_t n) {
+    void *r = p;
+    __asm__ volatile ("rep stosb" : "+D"(p), "+c"(n) : "a"(c) : "memory");
+    return r;
+}
+void *memmove(void *d, const void *s, size_t n) {
+    uint8_t *dd = d; const uint8_t *ss = s;
+    if (dd == ss || !n) return d;
+    if (dd < ss) { while (n--) *dd++ = *ss++; }
+    else { dd += n; ss += n; while (n--) *--dd = *--ss; }
+    return d;
+}
+int memcmp(const void *a, const void *b, size_t n) {
+    const uint8_t *x = a, *y = b;
+    for (; n; n--, x++, y++) if (*x != *y) return *x - *y;
+    return 0;
+}
+
+/* ---------------- serial (COM1) for debug ---------------- */
+#define COM1 0x3F8
+void serial_init(void) {
+    outb(COM1 + 1, 0x00);
+    outb(COM1 + 3, 0x80);
+    outb(COM1 + 0, 0x03);
+    outb(COM1 + 1, 0x00);
+    outb(COM1 + 3, 0x03);
+    outb(COM1 + 2, 0xC7);
+    outb(COM1 + 4, 0x0B);
+}
+static void serial_putc(char c) {
+    for (int i = 0; i < 100000 && !(inb(COM1 + 5) & 0x20); i++) {}
+    outb(COM1, (uint8_t)c);
+}
+void serial_puts(const char *s) {
+    while (*s) { if (*s == '\n') serial_putc('\r'); serial_putc(*s++); }
+}
+void serial_put_hex(uint64_t v) {
+    static const char *h = "0123456789abcdef";
+    serial_puts("0x");
+    for (int i = 60; i >= 0; i -= 4) serial_putc(h[(v >> i) & 0xF]);
+}
+
+__attribute__((noreturn)) void panic_screen(uint32_t color) {
+    for (int y = 0; y < (int)fb.height; y++)
+        for (int x = 0; x < (int)fb.width; x++) gfx_hw_put(x, y, color);
+    for (;;) __asm__ volatile ("cli; hlt");
+}
+
+/* ---------------- cursor (drawn straight onto the hardware framebuffer) ---------------- */
+#define CUR_W 12
+#define CUR_H 19
+
+/* '#' = black outline, '.' = white fill, ' ' = transparent */
+static const char *cursor_art[CUR_H] = {
+    "#           ",
+    "##          ",
+    "#.#         ",
+    "#..#        ",
+    "#...#       ",
+    "#....#      ",
+    "#.....#     ",
+    "#......#    ",
+    "#.......#   ",
+    "#........#  ",
+    "#.........# ",
+    "#......#####",
+    "#...#..#    ",
+    "#..# #..#   ",
+    "#.#  #..#   ",
+    "##    #..#  ",
+    "#     #..#  ",
+    "       ##   ",
+    "            ",
+};
+
+static uint32_t under[CUR_W * CUR_H];
+static int cur_x = -1, cur_y = -1;     /* where the cursor is currently drawn */
+
+static void cursor_hide(void) {
+    if (cur_x < 0) return;
+    for (int y = 0; y < CUR_H; y++)
+        for (int x = 0; x < CUR_W; x++)
+            if (cursor_art[y][x] != ' ')
+                gfx_hw_put(cur_x + x, cur_y + y, under[y * CUR_W + x]);
+    cur_x = -1;
+}
+
+static void cursor_show(int px, int py) {
+    for (int y = 0; y < CUR_H; y++)
+        for (int x = 0; x < CUR_W; x++)
+            under[y * CUR_W + x] = gfx_hw_get(px + x, py + y);
+    for (int y = 0; y < CUR_H; y++)
+        for (int x = 0; x < CUR_W; x++) {
+            char c = cursor_art[y][x];
+            if (c == '#') gfx_hw_put(px + x, py + y, 0x00000000);
+            else if (c == '.') gfx_hw_put(px + x, py + y, 0x00FFFFFF);
+        }
+    cur_x = px; cur_y = py;
+}
+
+/* ---------------- entry ---------------- */
+static void halt_forever(void) { for (;;) __asm__ volatile ("cli; hlt"); }
+
+extern uint64_t prof_scene, prof_win, prof_shell, prof_clip_n, prof_clip_t, prof_full_n, prof_full_t;
+static inline uint64_t prof_tsc(void) { uint32_t lo, hi; __asm__ volatile ("rdtsc" : "=a"(lo), "=d"(hi)); return ((uint64_t)hi << 32) | lo; }
+static void prof_frame(uint64_t draw, uint64_t flip) {            /* every 60 frames: average cost in microseconds */
+    static uint64_t sd, sf, n, t_start, c_start;
+    if (!n) { t_start = ticks; c_start = prof_tsc(); }
+    sd += draw; sf += flip;
+    if (++n == 60) {
+        uint64_t dt = ticks - t_start ? ticks - t_start : 1, cpm = (prof_tsc() - c_start) / (dt * 10);   /* cycles per ms */
+        if (!cpm) cpm = 1;
+        char m[140];
+        ksnprintf(m, sizeof m, "[prof] draw %lu us (scene %lu, windows %lu, shell %lu), flip %lu us, %lu%% px written\n",
+                  (unsigned long)(sd / 60 * 1000 / cpm), (unsigned long)(prof_scene / 60 * 1000 / cpm), (unsigned long)(prof_win / 60 * 1000 / cpm),
+                  (unsigned long)(prof_shell / 60 * 1000 / cpm), (unsigned long)(sf / 60 * 1000 / cpm),
+                  (unsigned long)(flip_px_total ? flip_px_written * 100 / flip_px_total : 100));
+        flip_px_written = flip_px_total = 0;
+        serial_puts(m);
+        ksnprintf(m, sizeof m, "[prof] full redraws %lu (avg %lu us), clipped redraws %lu (avg %lu us)\n", (unsigned long)prof_full_n, (unsigned long)(prof_full_n ? prof_full_t / prof_full_n * 1000 / cpm : 0),
+                  (unsigned long)prof_clip_n, (unsigned long)(prof_clip_n ? prof_clip_t / prof_clip_n * 1000 / cpm : 0));
+        serial_puts(m);
+        prof_clip_n = prof_clip_t = prof_full_n = prof_full_t = 0;
+        prof_scene = prof_win = prof_shell = 0;
+        sd = sf = n = 0;
+    }
+}
+
+void kmain(void) {
+    serial_init();
+    serial_puts("Friday OS 0.5: booting (x86_64)\n");
+
+    if (!LIMINE_BASE_REVISION_SUPPORTED ||
+        !fb_request.response || fb_request.response->framebuffer_count < 1 ||
+        !hhdm_request.response || !memmap_request.response) {
+        serial_puts("missing bootloader response\n");
+        halt_forever();
+    }
+
+    gdt_init();
+    idt_init();
+    mem_init(hhdm_request.response->offset, memmap_request.response);
+    vmm_init();
+    sched_init();
+    linux_init();
+    if (ahci_init() && fs_init()) serial_puts("storage ready\n");
+    else                           serial_puts("no usable disk/filesystem (Files app will be empty)\n");
+
+    char msg[64];
+    ksnprintf(msg, sizeof msg, "memory: %lu MB total, %lu MB free\n",
+              (unsigned long)(mem_total_kb() / 1024), (unsigned long)(mem_free_kb() / 1024));
+    serial_puts(msg);
+
+    struct limine_framebuffer *f = fb_request.response->framebuffers[0];
+    gfx_init((volatile uint32_t *)f->address, (uint32_t)f->width, (uint32_t)f->height,
+             (uint32_t)(f->pitch / 4));
+    wm_init();
+
+    pic_init();
+    pit_init(100);
+    kbd_init();
+    friday_init();
+    audio_init();
+    net_init();
+    if (mouse_init()) serial_puts("mouse ready\n");
+    else              serial_puts("PS/2 mouse init failed\n");
+
+    wm_launch(0);                      /* start with a terminal open */
+    wm_draw();
+    gfx_flip();
+    cursor_show(mouse.x, mouse.y);
+    __asm__ volatile ("sti");
+
+    uint64_t last_blink = ticks / 50;
+
+    for (;;) {
+        bool dirty = false, moved = false;
+        int  mx = mouse.x, my = mouse.y;
+
+        mouse_event_t ev;
+        while (mouse_pop(&ev)) {          /* process every queued event in order */
+            moved = true;
+            mx = ev.x; my = ev.y;
+            if (wm_mouse(ev.x, ev.y, ev.buttons, ev.dz)) dirty = true;
+        }
+
+        int k;
+        while ((k = kbd_get()) >= 0)
+            if (wm_key(k)) { dirty = true; wm_damage_all(); }
+
+        if (friday_poll()) { dirty = true; wm_damage_all(); }
+        if (gui_pump()) { dirty = true; wm_damage_all(); }
+        audio_poll();
+        net_poll_bg();
+        static uint64_t anim_t;
+        if ((wm_animating() || friday_status()) && ticks >= anim_t + 3) { anim_t = ticks; dirty = true; wm_damage_all(); }
+
+        uint64_t blink = ticks / 50;
+        if (blink != last_blink) { last_blink = blink; dirty = true; wm_damage_all(); }
+
+        if (dirty) {
+            uint64_t t0 = prof_tsc();
+            wm_draw();
+            uint64_t t1 = prof_tsc();
+            cursor_hide();                 /* the flip only writes changed pixels, so lift the cursor first */
+            gfx_flip();
+            uint64_t t2 = prof_tsc();
+            prof_frame(t1 - t0, t2 - t1);
+            cur_x = -1;                /* flip overwrote the cursor pixels */
+            cursor_show(mx, my);
+            if (wm_poll()) {                    /* e.g. the browser fetched a page: show it right away */
+                wm_damage_all(); wm_draw(); cursor_hide(); gfx_flip(); cur_x = -1; cursor_show(mx, my);
+            }
+        } else if (moved) {
+            cursor_hide();
+            cursor_show(mx, my);
+        } else {
+            __asm__ volatile ("sti; hlt");
+        }
+    }
+}

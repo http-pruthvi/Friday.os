@@ -1,0 +1,142 @@
+#include "kernel.h"
+
+/* ---------------- GDT + TSS ---------------- */
+struct __attribute__((packed)) gdtr { uint16_t limit; uint64_t base; };
+
+struct __attribute__((packed)) tss {
+    uint32_t reserved0;
+    uint64_t rsp0, rsp1, rsp2;
+    uint64_t reserved1;
+    uint64_t ist[7];
+    uint64_t reserved2;
+    uint16_t reserved3;
+    uint16_t iopb;
+};
+
+static struct tss tss;
+
+/* 0x00 null | 0x08 kernel code | 0x10 kernel data | 0x18 user data | 0x20 user code | 0x28 TSS (2 slots) */
+static uint64_t gdt[7] = {
+    0x0000000000000000ULL,
+    0x00AF9A000000FFFFULL,
+    0x00CF92000000FFFFULL,
+    0x00CFF2000000FFFFULL,
+    0x00AFFA000000FFFFULL,
+    0, 0,
+};
+
+extern void gdt_load(struct gdtr *g);
+
+extern uint64_t sc_kstack;
+void tss_set_rsp0(uint64_t rsp0) { tss.rsp0 = rsp0; sc_kstack = rsp0; }
+
+void gdt_init(void) {
+    uint64_t base = (uint64_t)&tss, limit = sizeof(tss) - 1;
+    tss.iopb = sizeof(tss);
+    gdt[5] = (limit & 0xFFFF) | ((base & 0xFFFFFF) << 16) | (0x89ULL << 40) |
+             (((limit >> 16) & 0xF) << 48) | (((base >> 24) & 0xFF) << 56);
+    gdt[6] = base >> 32;
+
+    struct gdtr g = { sizeof(gdt) - 1, (uint64_t)&gdt };
+    gdt_load(&g);
+    __asm__ volatile ("ltr %w0" : : "r"((uint16_t)0x28));
+}
+
+/* ---------------- IDT ---------------- */
+struct __attribute__((packed)) idt_entry {
+    uint16_t off_lo;
+    uint16_t sel;
+    uint8_t  ist;
+    uint8_t  attr;
+    uint16_t off_mid;
+    uint32_t off_hi;
+    uint32_t zero;
+};
+
+static struct idt_entry idt[256];
+
+extern uint64_t exc_stub_table[32];
+extern void irq0_stub(void);
+extern void irq1_stub(void);
+extern void irq12_stub(void);
+extern void irq3_stub(void);
+extern void isr_syscall(void);
+
+static void idt_set(int v, uint64_t handler, uint8_t attr) {
+    idt[v].off_lo  = handler & 0xFFFF;
+    idt[v].sel     = 0x08;
+    idt[v].ist     = 0;
+    idt[v].attr    = attr;
+    idt[v].off_mid = (handler >> 16) & 0xFFFF;
+    idt[v].off_hi  = (uint32_t)(handler >> 32);
+    idt[v].zero    = 0;
+}
+
+void idt_init(void) {
+    for (int i = 0; i < 32; i++) idt_set(i, exc_stub_table[i], 0x8E);
+    idt_set(32, (uint64_t)irq0_stub,  0x8E);    /* IRQ0  timer    (PIC remapped to 32) */
+    idt_set(33, (uint64_t)irq1_stub,  0x8E);    /* IRQ1  keyboard */
+    idt_set(35, (uint64_t)irq3_stub,  0x8E);    /* IRQ3  COM2: Friday voice bridge */
+    idt_set(44, (uint64_t)irq12_stub, 0x8E);    /* IRQ12 mouse */
+    idt_set(0x80, (uint64_t)isr_syscall, 0xEE); /* syscalls: DPL 3 so ring 3 may `int 0x80` */
+
+    struct gdtr r = { sizeof(idt) - 1, (uint64_t)&idt };
+    __asm__ volatile ("lidt %0" : : "m"(r));
+}
+
+/* ---------------- PIC ---------------- */
+void pic_init(void) {
+    outb(0x20, 0x11); io_wait();   /* ICW1: init, expect ICW4 */
+    outb(0xA0, 0x11); io_wait();
+    outb(0x21, 32);   io_wait();   /* ICW2: master offset 32 */
+    outb(0xA1, 40);   io_wait();   /* ICW2: slave offset 40 */
+    outb(0x21, 0x04); io_wait();   /* ICW3: slave on IRQ2 */
+    outb(0xA1, 0x02); io_wait();
+    outb(0x21, 0x01); io_wait();   /* ICW4: 8086 mode */
+    outb(0xA1, 0x01); io_wait();
+
+    outb(0x21, 0xF0);              /* unmask IRQ0-3 (timer, keyboard, cascade, COM2) */
+    outb(0xA1, 0xEF);              /* unmask only IRQ12 (mouse) */
+}
+
+/* ---------------- PIT timer ---------------- */
+volatile uint64_t ticks;
+extern void sched_tick(void);
+
+void pit_init(uint32_t hz) {
+    uint32_t div = 1193182 / hz;
+    outb(0x43, 0x36);              /* channel 0, lobyte/hibyte, rate generator */
+    outb(0x40, div & 0xFF);
+    outb(0x40, (div >> 8) & 0xFF);
+}
+
+void timer_irq_c(void) {
+    ticks++;
+    sched_tick();
+    outb(0x20, 0x20);              /* EOI first: the next thread must be able to get timer IRQs */
+    schedule();                    /* preemptive round-robin */
+}
+
+/* ---------------- exceptions ---------------- */
+struct exc_frame { uint64_t vec, err, rip, cs, rflags, rsp, ss; };
+
+void exception_handler(uint64_t vector, struct exc_frame *f) {
+    uint64_t cr2;
+    __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2));
+    char m[128];
+
+    if ((f->cs & 3) == 3) {
+        /* a user program misbehaved: kill it, the kernel keeps running */
+        int n = ksnprintf(m, sizeof m,
+                          "[pid %d] killed: exception %d (err 0x%lx) rip=0x%lx addr=0x%lx\n",
+                          sched_current_id(), (int)vector, (unsigned long)f->err,
+                          (unsigned long)f->rip, (unsigned long)cr2);
+        console_write(m, (size_t)n);
+        sched_exit_current();
+    }
+
+    ksnprintf(m, sizeof m, "KERNEL EXCEPTION %d err=0x%lx rip=0x%lx cr2=0x%lx\n",
+              (int)vector, (unsigned long)f->err, (unsigned long)f->rip, (unsigned long)cr2);
+    serial_puts(m);
+    panic_screen(0x00AA0000);      /* red screen */
+}
