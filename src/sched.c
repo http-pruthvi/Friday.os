@@ -1,0 +1,285 @@
+#include "kernel.h"
+
+#define MAX_THREADS  32
+#define KSTACK_PAGES 4
+
+typedef enum { T_UNUSED = 0, T_READY, T_SLEEP, T_DEAD } tstate_t;
+
+typedef struct {
+    uint64_t rsp;                  /* saved kernel stack pointer (must stay first) */
+    uint64_t kstack_top;
+    void    *kstack;
+    uint64_t cr3;
+    tstate_t state;
+    uint64_t wake;
+    int      id;
+    char     name[16];
+    bool     user;
+    uint64_t user_rip, user_rsp;
+    uint64_t cpu_ticks;
+    void    *priv;                 /* Linux-compat process state (lsys.c) */
+    uint64_t fs_base;
+    uint64_t clear_tid;            /* CLONE_CHILD_CLEARTID address: zeroed + futex-woken at thread exit */
+    uint8_t  fx[512] __attribute__((aligned(16)));   /* FXSAVE area: user programs (glibc) use SSE */
+} thread_t;
+
+static thread_t threads[MAX_THREADS];
+static thread_t *current;
+static int next_id = 1;
+
+extern void switch_to(uint64_t *old_rsp, uint64_t new_rsp);
+extern void thread_trampoline(void);
+extern void jump_user(uint64_t rip, uint64_t rsp);
+
+/* ---------------- console log (shown in the Tasks window) ---------------- */
+#define CON_SIZE 4096
+static char con_buf[CON_SIZE];
+static size_t con_len;
+
+void console_write(const char *s, size_t n) {
+    uint64_t fl = irq_save();
+    for (size_t i = 0; i < n; i++) {
+        if (con_len == CON_SIZE) {                    /* drop the oldest quarter */
+            memmove(con_buf, con_buf + CON_SIZE / 4, CON_SIZE - CON_SIZE / 4);
+            con_len = CON_SIZE - CON_SIZE / 4;
+        }
+        con_buf[con_len++] = s[i];
+    }
+    irq_restore(fl);
+    for (size_t i = 0; i < n; i++) {                  /* mirror to serial */
+        char c[2] = { s[i], 0 };
+        serial_puts(c);
+    }
+}
+
+size_t console_copy(char *dst, size_t max) {
+    uint64_t fl = irq_save();
+    size_t n = con_len < max ? con_len : max;
+    memcpy(dst, con_buf + (con_len - n), n);
+    irq_restore(fl);
+    return n;
+}
+
+/* ---------------- scheduler ---------------- */
+void sched_init(void) {
+    memset(threads, 0, sizeof threads);
+    threads[0].state = T_READY;
+    threads[0].cr3 = vmm_kernel_cr3();
+    threads[0].id = 0;
+    kstrcpy_n(threads[0].name, "kernel", sizeof threads[0].name);
+    current = &threads[0];
+}
+
+static void reap(thread_t *t) {
+    if (t->kstack) pmm_free(t->kstack, KSTACK_PAGES);
+    if (t->cr3 && t->cr3 != vmm_kernel_cr3()) {
+        bool shared = false;                                   /* threads of one process share an address space */
+        for (int i = 0; i < MAX_THREADS; i++)
+            if (&threads[i] != t && threads[i].cr3 == t->cr3 && threads[i].state != T_UNUSED && threads[i].state != T_DEAD) shared = true;
+        if (!shared) {
+            vmm_destroy_space(t->cr3);
+            for (int i = 0; i < MAX_THREADS; i++) if (threads[i].cr3 == t->cr3) threads[i].cr3 = 0;   /* dead siblings must not free it again */
+        }
+    }
+    memset(t, 0, sizeof *t);
+}
+
+void schedule(void) {
+    uint64_t fl = irq_save();
+
+    for (int i = 0; i < MAX_THREADS; i++) {
+        thread_t *t = &threads[i];
+        if (t->state == T_SLEEP && ticks >= t->wake) t->state = T_READY;
+        if (t->state == T_DEAD && t != current) reap(t);
+    }
+
+    int cur = (int)(current - threads);
+    thread_t *next = NULL;
+    for (int i = 1; i <= MAX_THREADS; i++) {
+        thread_t *t = &threads[(cur + i) % MAX_THREADS];
+        if (t->state == T_READY) { next = t; break; }
+    }
+    if (!next || next == current) { irq_restore(fl); return; }
+
+    thread_t *prev = current;
+    current = next;
+    tss_set_rsp0(next->kstack_top);
+    if (next->fs_base != prev->fs_base) wrmsr(0xC0000100, next->fs_base);
+    if (next->cr3 != prev->cr3)
+        __asm__ volatile ("mov %0, %%cr3" : : "r"(next->cr3) : "memory");
+    __asm__ volatile ("fxsave %0" : "=m"(*(uint8_t (*)[512])prev->fx));
+    __asm__ volatile ("fxrstor %0" : : "m"(*(uint8_t (*)[512])next->fx));
+    switch_to(&prev->rsp, next->rsp);
+    irq_restore(fl);                                  /* runs when this thread is resumed */
+}
+
+static void user_entry(void *arg) {
+    (void)arg;
+    jump_user(current->user_rip, current->user_rsp);
+}
+
+int sched_spawn(const char *name, void (*fn)(void *), void *arg,
+                uint64_t cr3, uint64_t user_rip, uint64_t user_rsp, bool user) {
+    uint64_t fl = irq_save();
+    thread_t *t = NULL;
+    for (int i = 1; i < MAX_THREADS; i++)
+        if (threads[i].state == T_UNUSED) { t = &threads[i]; break; }
+    if (!t) { irq_restore(fl); return -1; }
+
+    void *stack = pmm_alloc_contig(KSTACK_PAGES);
+    if (!stack) { irq_restore(fl); return -1; }
+
+    memset(t, 0, sizeof *t);
+    t->kstack = stack;
+    t->kstack_top = (uint64_t)stack + KSTACK_PAGES * 4096ULL;
+    t->cr3 = cr3 ? cr3 : vmm_kernel_cr3();
+    t->id = next_id++;
+    t->user = user;
+    t->user_rip = user_rip;
+    t->user_rsp = user_rsp;
+    if (user) t->priv = arg;
+    *(uint16_t *)(t->fx + 0) = 0x037F;                 /* x87 control word */
+    *(uint32_t *)(t->fx + 24) = 0x1F80;                /* MXCSR: all exceptions masked */
+    kstrcpy_n(t->name, name, sizeof t->name);
+
+    uint64_t *sp = (uint64_t *)t->kstack_top;
+    *--sp = 0;                                        /* alignment dummy */
+    *--sp = (uint64_t)thread_trampoline;              /* "return" address for switch_to */
+    *--sp = 0;                                        /* rbp */
+    *--sp = 0;                                        /* rbx */
+    *--sp = (uint64_t)(user ? (void (*)(void *))user_entry : fn);   /* r12 */
+    *--sp = (uint64_t)arg;                            /* r13 */
+    *--sp = 0;                                        /* r14 */
+    *--sp = 0;                                        /* r15 */
+    t->rsp = (uint64_t)sp;
+    t->state = T_READY;
+
+    int id = t->id;
+    irq_restore(fl);
+    return id;
+}
+
+extern __attribute__((noreturn)) void jump_regs(struct regs *r);
+static void fork_entry(void *arg) {
+    struct regs local = *(struct regs *)arg;           /* copy onto this thread's kernel stack */
+    kfree(arg);
+    jump_regs(&local);
+}
+
+/* fork: new thread that resumes in user mode with the given register frame (rax already 0). */
+int sched_spawn_fork(const char *name, void *priv, uint64_t cr3, const struct regs *r, bool set_fs, uint64_t fs, uint64_t clear_tid) {
+    struct regs *cp = kmalloc(sizeof *cp);
+    if (!cp) return -1;
+    *cp = *r;
+    int id = sched_spawn(name, fork_entry, cp, cr3, 0, 0, false);
+    if (id < 0) { kfree(cp); return -1; }
+    uint64_t fl = irq_save();
+    for (int i = 1; i < MAX_THREADS; i++)
+        if (threads[i].id == id) {
+            threads[i].user = true;
+            threads[i].priv = priv;
+            threads[i].fs_base = set_fs ? fs : current->fs_base;
+            threads[i].clear_tid = clear_tid;
+            memcpy(threads[i].fx, current->fx, 512);
+        }
+    irq_restore(fl);
+    return id;
+}
+
+/* execve: swap the current thread's address space, returns the old one (caller destroys it). */
+uint64_t sched_swap_cr3(uint64_t cr3) {
+    uint64_t fl = irq_save();
+    uint64_t old = current->cr3;
+    current->cr3 = cr3;
+    __asm__ volatile ("mov %0, %%cr3" : : "r"(cr3) : "memory");
+    irq_restore(fl);
+    return old;
+}
+
+uint64_t sched_clear_tid(void) { return current->clear_tid; }
+void sched_set_clear_tid(uint64_t a) { current->clear_tid = a; }
+
+/* kill every user thread of one process (except the caller / the given id) */
+int sched_kill_priv(void *priv, int except_id) {
+    int n = 0;
+    uint64_t fl = irq_save();
+    for (int i = 1; i < MAX_THREADS; i++) {
+        thread_t *t = &threads[i];
+        if (t->user && t->priv == priv && t->id != except_id && t != current && (t->state == T_READY || t->state == T_SLEEP)) { t->state = T_DEAD; n++; }
+    }
+    irq_restore(fl);
+    return n;
+}
+
+bool sched_alive(int id) {
+    for (int i = 1; i < MAX_THREADS; i++)
+        if (threads[i].id == id && (threads[i].state == T_READY || threads[i].state == T_SLEEP)) return true;
+    return false;
+}
+
+__attribute__((noreturn)) void sched_exit_current(void) {
+    __asm__ volatile ("cli");
+    current->state = T_DEAD;
+    schedule();
+    for (;;) __asm__ volatile ("hlt");
+}
+
+void sched_sleep_ms(uint64_t ms) {
+    uint64_t fl = irq_save();
+    uint64_t t = ms / 10;
+    current->wake = ticks + (t ? t : 1);
+    current->state = T_SLEEP;
+    schedule();
+    irq_restore(fl);
+}
+
+int  sched_current_id(void)      { return current->id; }
+bool sched_current_is_user(void) { return current->user; }
+uint64_t sched_current_cr3(void) { return current->cr3; }
+
+int sched_snapshot(thread_info_t *out, int max) {
+    uint64_t fl = irq_save();
+    int n = 0;
+    for (int i = 0; i < MAX_THREADS && n < max; i++) {
+        thread_t *t = &threads[i];
+        if (t->state == T_UNUSED) continue;
+        out[n].id = t->id;
+        kstrcpy_n(out[n].name, t->name, sizeof out[n].name);
+        out[n].state = t->state == T_READY ? (t == current ? "running" : "ready")
+                     : t->state == T_SLEEP ? "sleeping" : "exiting";
+        out[n].cpu_ticks = t->cpu_ticks;
+        out[n].user = t->user;
+        n++;
+    }
+    irq_restore(fl);
+    return n;
+}
+
+bool sched_kill(int id) {
+    uint64_t fl = irq_save();
+    bool ok = false;
+    for (int i = 1; i < MAX_THREADS; i++) {
+        thread_t *t = &threads[i];
+        if (t->id == id && t->user && t != current &&
+            (t->state == T_READY || t->state == T_SLEEP)) {
+            t->state = T_DEAD;
+            ok = true;
+            break;
+        }
+    }
+    irq_restore(fl);
+    if (ok) {
+        char m[48];
+        int n = ksnprintf(m, sizeof m, "[pid %d] killed by user\n", id);
+        console_write(m, (size_t)n);
+    }
+    return ok;
+}
+
+/* called from the timer IRQ */
+void sched_tick(void) {
+    current->cpu_ticks++;
+}
+
+void *sched_priv(void) { return current->priv; }
+void sched_set_fs(uint64_t base) { current->fs_base = base; wrmsr(0xC0000100, base); }

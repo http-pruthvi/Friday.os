@@ -1,0 +1,190 @@
+# Friday OS - Master Checklist + Estimate
+Last updated: 2026-11-05 (plan revised: Office suite + student apps; 2-month window)
+Legend: [x] done  [~] partly done  [ ] not started  |  Test column: Q = QEMU only, V = VirtualBox verified, H = real hardware verified, - = not testable/none
+Rule: after EVERY task I update (1) the item rows, (2) the Changelog at the bottom (what was done, what did NOT work, what is still unverified), (3) Known issues.
+
+## 0. Honest estimate: "how far from Windows?"
+Size reality: Windows is tens of millions of lines of code, built over 30+ years by thousands of engineers, plus an ecosystem (drivers from every vendor, millions of apps).
+Friday OS today: ~17,000 lines of C in the kernel + apps, built mostly in the last ~4 days of 64-bit work, tested only in QEMU.
+
+My pace: about 2-4 roadmap items per day when you reply "Next". That pace holds for things I can write AND test in QEMU (protocols, file formats, syscalls, UI).
+It does NOT hold for: real hardware drivers (needs your PC tests), GPU acceleration, big ports (browser engine), anything that needs hardware I cannot emulate.
+So the true bottleneck is testing on real machines/VirtualBox, not typing code.
+
+| Level | What it means | Rough time at current pace | Confidence |
+|---|---|---|---|
+| A. Daily-usable simple PC | Boots on a real PC, USB kb/mouse, NVMe/SATA, ethernet, files/notes/terminal/media, stable, no crashes in a day of use | 1-2 months (30-60 days) | medium (depends on real-HW testing by you) |
+| B. Useful power-user OS | Linux CLI tools + dev tools, Python, SDL/X11-style GUI apps, simple JS browser (port a small engine), installer, multi-user, clipboard/drag-drop, Wi-Fi for 1-2 chipsets | 4-8 months | low-medium |
+| C. Modern-app OS | Chrome/Firefox, VS Code (Electron), games with GPU: needs GPU driver or software GL, full threading/epoll/AF_UNIX/X11 or Wayland, sandboxing | 1.5-3 years | low |
+| D. "As good as Windows" | Win32 app compatibility (Wine-class), vendor driver breadth, security model, updates, accessibility, huge app ecosystem | 10+ years for a team; not reachable solo at any pace. Wine alone took ~30 years | high that it is NOT reachable |
+Realistic target: level A in ~2 months, level B in under a year. "Feels like Apple/Windows for a narrow set of tasks" is achievable; "runs everything Windows runs" is not.
+Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (never verified so far!), (2) picking ONE goal (browser OR Linux GUI apps OR Windows apps) instead of all three.
+
+## 1. Boot / kernel
+| Item | Status | Test | Notes |
+|---|---|---|---|
+| Limine + UEFI/GPT boot, long mode, higher-half | [x] | Q | VirtualBox boot never confirmed by me |
+| GDT/IDT/PIC, PIT, RTC | [x] | Q | |
+| Physical + virtual memory, kernel heap (48 MiB) | [x] | Q | |
+| Preemptive scheduler, threads, sleep | [x] | Q | single core only |
+| User mode (ring 3), ELF64 loader, syscalls | [x] | Q | |
+| Per-process address spaces, fault isolation | [x] | Q | |
+| Demand paging / lazy allocation | [ ] | - | memory is allocated eagerly |
+| Copy-on-write fork | [ ] | - | fork copies |
+| Swap | [ ] | - | |
+| APIC / IOAPIC / HPET | [ ] | - | needed for multi-core |
+| SMP (multi-core) | [ ] | - | one CPU used |
+| Process priorities, power saving | [ ] | - | |
+| Panic screen / crash dumps / kernel debugger | [ ] | - | serial log only |
+| BIOS (legacy) boot | [ ] | - | UEFI only |
+
+## 2. Storage / filesystem
+| FAT32 read/write + long file names | [x] | Q | |
+| AHCI (SATA) polled DMA | [x] | Q | |
+| GPT/MBR | [x] | Q | |
+| Block cache | [ ] | - | |
+| NVMe | [ ] | - | many modern PCs need it |
+| USB mass storage | [ ] | - | |
+| Own FS (journaling, permissions) | [ ] | - | |
+| Mount/unmount, multiple disks | [ ] | - | |
+
+## 3. Hardware drivers
+| PS/2 keyboard + mouse | [x] | Q | |
+| e1000 Ethernet | [x] | Q | VirtualBox "Intel PRO/1000 MT Desktop" |
+| AC97 audio | [x] | Q (wav capture) | |
+| Intel HDA audio | [~] | Q | real Realtek codecs untested |
+| Framebuffer (diff flip) | [x] | Q | no GPU acceleration |
+| USB xHCI (USB keyboard/mouse) | [ ] | - | NEXT hardware item; real PCs often have no PS/2 |
+| ACPI (battery, power, sleep) | [ ] | - | |
+| Wi-Fi, Bluetooth | [ ] | - | |
+| Touchpad, touchscreen | [ ] | - | |
+| GPU acceleration | [ ] | - | very large |
+| Printer / webcam / mic | [ ] | - | |
+
+## 4. Networking
+| ARP, IPv4, ICMP, UDP, DHCP, DNS | [x] | Q | sandbox DNS to real internet not tested |
+| TCP client | [x] | Q | one global connection at a time |
+| HTTP/1.x GET, redirects, chunked | [x] | Q | keep-alive missing |
+| TLS 1.2 (ECDHE x25519, AES-128-GCM) | [x] | Q | |
+| TLS cert verification (RSA, ECDSA P-256/P-384, /CA.PEM 122 roots) | [x] | Q | |
+| TLS 1.3 (AES-128-GCM, x25519), RSA-PSS | [x] | Q | vs openssl only; real sites untested |
+| TLS ChaCha20 / AES-256 / HelloRetryRequest / resumption / revocation | [ ] | - | some sites will fail until added |
+| Listen/accept (server sockets) | [ ] | - | |
+| IPv6, firewall | [ ] | - | |
+| Multiple simultaneous TCP connections | [ ] | - | blocks browsers/real apps |
+
+## 5. Desktop / GUI
+| Glass UI, dock, launcher, top bar, widgets, notifications | [x] | Q | |
+| Window manager (drag, focus, z-order, damage rects) | [x] | Q | |
+| Resize/maximize: Browser, Notepad, Photos, Terminal, Files | [x] | Q | Paint, Music missing |
+| Settings app | [~] | Q | few real settings |
+| Clipboard, drag-and-drop | [ ] | - | |
+| Multi-user, login screen, lock screen | [ ] | - | |
+| Installer | [ ] | - | |
+| Accessibility, multi-monitor, HiDPI | [ ] | - | |
+| Original theme-matching icon set | [~] | Q | generated icons for installed apps; hand-drawn set missing |
+| TTF fonts | [~] | Q | Inter bitmap-AA only |
+
+## 6. Built-in apps
+| Terminal, Files (search), Notepad, Paint, Photos (BMP/PNG/Adam7/JPEG baseline), Music, Calculator, Tasks, About, Breakout, Packages store | [x] | Q | |
+| Progressive JPEG | [ ] | - | |
+| Browser: HTML/CSS basic, images | [~] | Q | no JavaScript, limited CSS |
+| JavaScript engine / modern web | [ ] | - | biggest item |
+| PDF viewer, office suite | [ ] | - | |
+| Video player (codec) | [ ] | - | |
+| Mail, calendar apps | [ ] | - | |
+
+## 7. App compatibility
+| Linux x86-64 syscalls (~100), static + dynamic ELF, glibc | [x] | Q | |
+| fork/exec/pipes/signals/threads/futex | [x] | Q | |
+| BusyBox shell, Python 3.12, Lua, C++ programs | [x] | Q | |
+| Sockets (TCP/UDP), poll/select, /dev, /etc stubs | [x] | Q | |
+| munmap/mremap/sendfile | [x] | Q | |
+| Linux GUI path (syscalls 500-503 + SDK) | [x] | Q | custom, not X11 |
+| Package store (Packages app) | [x] | Q | real package downloads over internet untested |
+| Real job control (setpgid, tcsetpgrp, SIGTSTP) | [ ] | - | ash warns "job control turned off" |
+| epoll, timed futex, listen/accept, AF_UNIX, /proc | [ ] | - | blocks many real apps |
+| X11 / Wayland / SDL backend | [ ] | - | needed for GTK/Qt apps |
+| Chrome / Firefox | [ ] | - | level C |
+| Windows apps (PE loader + Win32 shim) | [ ] | - | level D, research only |
+
+## 8. Quality / process
+| Automated tests / CI | [ ] | - | tests are manual QEMU scripts in /tmp |
+| Real VirtualBox verification of friday.vdi | [ ] | - | ASK USER: please test every release |
+| Real hardware verification | [ ] | - | |
+| Documentation | [~] | - | ROADMAP.md, this file |
+
+## 9. REVISED PLAN (2026-11-05): 2-month window, goal = "power-user OS" with own Office suite (non-negotiable) + student apps
+Decision log: user chose B-lite + Word/PowerPoint/Excel equivalents as NON-NEGOTIABLE. Dropped/postponed to make room: SDL2 backend, QuickJS/JavaScript, epoll/AF_UNIX/COW fork, NVMe, multi-user login. USB xHCI only if user wants real-PC use (OPEN QUESTION).
+Honest limits: not full Microsoft Office; core features + basic .docx/.xlsx/.pptx import/export. Complex files (SmartArt, macros, tracked changes, complex tables) will not open fully at first.
+
+### 9a. Weekly schedule
+| Week | Work | Status |
+|---|---|---|
+| 1 | Shared UI toolkit (text box, menus, scrollbars, dialogs, tabs), rich-text engine, clipboard, undo/redo, zip (inflate/deflate) + XML reader | [ ] |
+| 2-3 | Writer (Word-like) + .docx read/write + PDF export | [ ] |
+| 4-5 | Sheets (Excel-like) + formulas + charts + .xlsx/CSV | [ ] |
+| 6-7 | Slides (PowerPoint-like) + present mode + .pptx | [ ] |
+| 8 | Student apps (Tier 1), bug fixes, tests, docs, demo build, VirtualBox pass | [ ] |
+(Student apps may be slotted between weeks if a day is free; user tests friday.vdi every week.)
+
+### 9b. Office suite feature checklist
+Writer: [ ] fonts/size/colour [ ] bold/italic/underline [ ] alignment [ ] headings/styles [ ] bullet+numbered lists [ ] simple tables [ ] images [ ] page layout [ ] undo/redo [ ] find/replace [ ] copy/paste [ ] .docx open/save (basic) [ ] PDF export
+Sheets: [ ] grid + cell formatting [ ] formulas SUM/AVERAGE/IF/VLOOKUP/COUNT/MIN/MAX [ ] cell refs + fill-down [ ] sort/filter [ ] basic charts [ ] .xlsx open/save [ ] CSV
+Slides: [ ] slide list [ ] text boxes/shapes/images [ ] themes [ ] present mode [ ] simple transitions [ ] .pptx open/save (basic)
+Shared foundation: [ ] text box widget [ ] menus [ ] scrollbars [ ] dialogs/file picker [ ] rich-text engine [ ] clipboard [ ] undo stack [ ] zip + XML parser
+
+### 9c. Student apps (user said: add ALL; tiered so the most useful come first)
+Tier 1 (do first, 1-3 days each):
+[ ] Code editor (syntax highlight, line numbers, tabs, find/replace) + Run button (Python/C via tcc)
+[ ] Scientific + programmer calculator (hex/bin/oct) + unit converter
+[ ] PDF viewer (text + images)
+[ ] Terminal tabs/split
+[ ] Markdown notes with preview
+[ ] Process/memory monitor (Tasks v2)
+Tier 2:
+[ ] Logic gate / circuit simulator, truth table + K-map solver
+[ ] Algorithm visualizer (sorting, graphs, trees)
+[ ] Hex viewer / objdump viewer
+[ ] Todo / timetable / calendar app, Pomodoro timer
+[ ] Flashcards / quiz app
+[ ] Plot/graph tool
+[ ] Screenshot tool, clipboard manager, zip archiver
+Tier 3:
+[ ] SQLite viewer (static sqlite3 + GUI)
+[ ] Network tools (traceroute, port scan, packet viewer)
+[ ] Paint v2 (layers, crop, filters)
+[ ] Games: Snake, Tetris, Minesweeper, 2048, Chess
+[ ] Widgets: weather, world clock, sticky notes
+[ ] git + make + tcc as installable packages (needs syscall coverage; may fail)
+Not planned: modern Chrome-class browser, VS Code, Photoshop, Android Studio, Windows apps, video player (codec), JavaScript.
+Risk: ALL tiers will NOT fit in 8 weeks together with the Office suite. Order of cuts if time runs out: Tier 3 -> Tier 2 -> Tier 1 tail. Office suite is protected.
+
+### 9d. Previously planned, now postponed
+USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNIX, real job control, demand paging + COW, multi-connection TCP, TLS leftovers (ChaCha20, AES-256, HRR), SDL2 backend, QuickJS, multi-user login, installer.
+
+## Changelog (newest first) - what was done / what did NOT work / still unverified
+### 2026-11-05 - Planning: 2-month scope
+- Done: estimate (levels A-D), B-lite plan, then user made Office suite non-negotiable; plan rewritten in section 9. No code changed. Nothing new to verify.
+### 2026-11-05 - TLS 1.3 + RSA-PSS
+- Done: TLS 1.3 client (AES-128-GCM, x25519, HKDF schedule, CertificateVerify, Finished, KeyUpdate); RSA-PSS verify in TLS 1.2 and 1.3.
+- Tested (QEMU vs host openssl s_server): TLS1.3+RSA, TLS1.3+P-256, TLS1.3+P-384 chain, TLS1.2+RSA-PSS: all downloaded a file.
+- Not working / missing: ChaCha20-only servers, HelloRetryRequest, resumption, client certs. Not tested against real internet (sandbox cannot reach external hosts).
+### 2026-11-05 - ECDSA P-384
+- Done: generic P-256/P-384 ECDSA, SHA-384, sigalg 0x0503, group 0x0018 advertised.
+- Problem found: first QEMU try failed "no shared cipher" because the P-384 group was not advertised; fixed. Test servers also die after one error (harness issue, not OS).
+### 2026-11-05 - Intel HDA audio
+- Done: controller reset, CORB/RIRB, codec path search, 48 kHz stream. Problem: QEMU stalled CORB when RINTCNT=0; fixed. Real Realtek codecs untested.
+### 2026-11-05 - Terminal/Files resize, Adam7 PNG, Files search
+- Done and QEMU-tested. Bug fixed: scroll became -1 when selection was -1 (blank row).
+### 2026-11-04 - munmap/mremap/sendfile, speed pass 2, GUI v1, Packages app, sockets, cert verification, dynamic linking, Python
+- Done and QEMU-tested. Problems fixed: 24 MB download alloc failure (now falls back to smaller), dock-zone made drag redraws full (margin tuned).
+### Earlier
+- Boot, kernel, FAT32, glass desktop, apps, e1000/TCP/HTTP/TLS1.2, Linux compat (fork/exec/signals/threads), see ROADMAP.md.
+
+## Known issues / unverified
+- NEVER verified in real VirtualBox or on real hardware (only QEMU/OVMF).
+- Real internet HTTPS/DNS untested (sandbox has no external network).
+- Only one TCP connection at a time.
+- ash prints "can't access tty; job control turned off".
+- Memory is eagerly allocated (large programs waste RAM).

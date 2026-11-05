@@ -1,0 +1,465 @@
+#include "kernel.h"
+#include "crypto.h"
+#include "pki.h"
+
+/* Minimal TLS 1.2 client: ECDHE (X25519) + AES-128-GCM, cipher suites 0xC02F / 0xC02B.
+ * The server certificate chain is validated against /CA.PEM (pki.c) and the ServerKeyExchange signature is
+ * checked against the leaf key. `tls_verify = false` (terminal: "tlsverify off") disables this for testing. */
+bool tls_verify = true;
+const char *tls_err = "";
+
+#define REC_MAX   (16384 + 512)
+#define HS_MAX    (28 * 1024)
+
+static struct {
+    aesgcm_t cw, sw;
+    uint8_t civ[4], siv[4];
+    uint64_t cseq, sseq;
+    bool txenc, rxenc, open;
+    sha256_t hs;
+    uint8_t rec[REC_MAX];               /* last decrypted record */
+    uint8_t wire[REC_MAX + 32];
+    uint8_t hsbuf[HS_MAX];
+    int hsn;
+    uint8_t app[REC_MAX];               /* pending application data */
+    int appn, appp;
+    bool closed;
+    bool t13;                           /* TLS 1.3 record layer */
+    uint8_t civ13[12], siv13[12], cap[32], sap[32];
+} T;
+
+/* ---- randomness: TSC + tick counter + MAC folded through SHA-256 (not a certified entropy source) ---- */
+static uint8_t rng_state[32];
+static uint64_t rdtsc(void) { uint32_t lo, hi; __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi)); return ((uint64_t)hi << 32) | lo; }
+static void rng_bytes(uint8_t *out, int n) {
+    static uint32_t ctr;
+    while (n > 0) {
+        sha256_t c; uint8_t in[32];
+        uint64_t t = rdtsc(), k = ticks;
+        sha256_init(&c);
+        sha256_update(&c, rng_state, 32);
+        sha256_update(&c, &t, 8); sha256_update(&c, &k, 8); sha256_update(&c, net.mac, 6); sha256_update(&c, &ctr, 4);
+        ctr++;
+        sha256_final(&c, in);
+        for (int i = 0; i < 32; i++) rng_state[i] ^= in[i];
+        for (int i = 0; i < 32 && n > 0; i++, n--) *out++ = in[i];
+    }
+}
+
+/* ---- transport helpers ---- */
+static int read_exact(uint8_t *buf, int n, int timeout_ms) {     /* 1 ok, 0 closed before first byte, -1 error */
+    int got = 0;
+    while (got < n) {
+        int r = tcp_recv(buf + got, n - got, timeout_ms);
+        if (r == 0) return got == 0 ? 0 : -1;
+        if (r < 0) return -1;
+        got += r;
+    }
+    return 1;
+}
+
+static void be64(uint8_t *p, uint64_t v) { for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (56 - 8 * i)); }
+
+static bool send_record(uint8_t type, const uint8_t *d, int n) {
+    uint8_t *w = T.wire;
+    int len = n;
+    w[0] = type; w[1] = 3; w[2] = 3;
+    if (T.txenc && T.t13) {
+        static uint8_t tmp[REC_MAX];
+        uint8_t iv[12], aad[5];
+        if (n > 16384) return false;
+        for (int i = 0; i < n; i++) tmp[i] = d[i];
+        tmp[n] = type;
+        w[0] = 23;
+        len = n + 1 + 16;
+        aad[0] = 23; aad[1] = 3; aad[2] = 3; aad[3] = (uint8_t)(len >> 8); aad[4] = (uint8_t)len;
+        for (int i = 0; i < 12; i++) iv[i] = T.civ13[i];
+        for (int i = 0; i < 8; i++) iv[4 + i] ^= (uint8_t)(T.cseq >> (56 - 8 * i));
+        aesgcm_seal(&T.cw, iv, aad, 5, tmp, (size_t)n + 1, w + 5, w + 5 + n + 1);
+        T.cseq++;
+    } else if (T.txenc) {
+        uint8_t iv[12], aad[13];
+        for (int i = 0; i < 4; i++) iv[i] = T.civ[i];
+        be64(iv + 4, T.cseq);
+        be64(aad, T.cseq); aad[8] = type; aad[9] = 3; aad[10] = 3; aad[11] = (uint8_t)(n >> 8); aad[12] = (uint8_t)n;
+        be64(w + 5, T.cseq);
+        aesgcm_seal(&T.cw, iv, aad, 13, d, (size_t)n, w + 13, w + 13 + n);
+        T.cseq++;
+        len = 8 + n + 16;
+    } else for (int i = 0; i < n; i++) w[5 + i] = d[i];
+    w[3] = (uint8_t)(len >> 8); w[4] = (uint8_t)len;
+    return tcp_send(w, 5 + len) >= 0;
+}
+
+static bool send_hs(const uint8_t *msg, int n) {                 /* a complete handshake message, hashed then sent */
+    sha256_update(&T.hs, msg, (size_t)n);
+    return send_record(22, msg, n);
+}
+
+/* Read one record into T.rec. Returns plaintext length (>=0), -1 error, -2 closed. *type set. */
+static int read_record(uint8_t *type, int timeout_ms) {
+    uint8_t h[5];
+    int r = read_exact(h, 5, timeout_ms);
+    if (r == 0) return -2;
+    if (r < 0) return -1;
+    int len = (h[3] << 8) | h[4];
+    if (len > REC_MAX + 8 + 16 || len > (int)sizeof T.wire) return -1;
+    if (read_exact(T.wire, len, timeout_ms) <= 0) return -1;
+    *type = h[0];
+    if (T.t13 && T.rxenc && h[0] != 20) {
+        if (h[0] != 23 || len < 17) return -1;
+        int pl = len - 16;
+        uint8_t iv[12];
+        for (int i = 0; i < 12; i++) iv[i] = T.siv13[i];
+        for (int i = 0; i < 8; i++) iv[4 + i] ^= (uint8_t)(T.sseq >> (56 - 8 * i));
+        if (!aesgcm_open(&T.sw, iv, h, 5, T.wire, (size_t)pl, T.rec, T.wire + pl)) return -1;
+        T.sseq++;
+        while (pl > 0 && T.rec[pl - 1] == 0) pl--;
+        if (pl == 0) return -1;
+        *type = T.rec[pl - 1];
+        return pl - 1;
+    }
+    if (!T.rxenc || h[0] == 20) {
+        for (int i = 0; i < len; i++) T.rec[i] = T.wire[i];
+        return len;
+    }
+    if (len < 8 + 16) return -1;
+    int pl = len - 8 - 16;
+    uint8_t iv[12], aad[13];
+    for (int i = 0; i < 4; i++) iv[i] = T.siv[i];
+    for (int i = 0; i < 8; i++) iv[4 + i] = T.wire[i];
+    be64(aad, T.sseq); aad[8] = h[0]; aad[9] = 3; aad[10] = 3; aad[11] = (uint8_t)(pl >> 8); aad[12] = (uint8_t)pl;
+    if (!aesgcm_open(&T.sw, iv, aad, 13, T.wire + 8, (size_t)pl, T.rec, T.wire + 8 + pl)) return -1;
+    T.sseq++;
+    return pl;
+}
+
+static int put16(uint8_t *p, int v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; return 2; }
+
+/* ---- TLS 1.3 (RFC 8446): TLS_AES_128_GCM_SHA256, x25519 ---- */
+static void expand_label(const uint8_t *secret, const char *label, const uint8_t *ctx, int cl, uint8_t *out, int ol) {
+    uint8_t info[2 + 1 + 6 + 12 + 1 + 32 + 1];
+    int ll = (int)kstrlen(label), p = 0;
+    info[p++] = (uint8_t)(ol >> 8); info[p++] = (uint8_t)ol;
+    info[p++] = (uint8_t)(6 + ll);
+    for (int i = 0; i < 6; i++) info[p++] = (uint8_t)"tls13 "[i];
+    for (int i = 0; i < ll; i++) info[p++] = (uint8_t)label[i];
+    info[p++] = (uint8_t)cl;
+    for (int i = 0; i < cl; i++) info[p++] = ctx[i];
+    info[p++] = 1;
+    uint8_t t[32]; hmac_sha256(secret, 32, info, (size_t)p, t);
+    for (int i = 0; i < ol; i++) out[i] = t[i];
+}
+static void set_keys(const uint8_t *secret, aesgcm_t *g, uint8_t *iv) {
+    uint8_t key[16];
+    expand_label(secret, "key", 0, 0, key, 16);
+    aesgcm_init(g, key);
+    expand_label(secret, "iv", 0, 0, iv, 12);
+}
+static void hash_now(uint8_t out[32]) { sha256_t c = T.hs; sha256_final(&c, out); }
+
+static bool tls13_finish(const char *host, const uint8_t *priv, const uint8_t *spub, int timeout_ms) {
+    uint8_t shared[32], zero[32] = {0}, eh[32], early[32], derived[32], hs[32], chs[32], shs[32], th[32], master[32];
+    pubkey_t leaf; bool have_leaf = false, got_fin = false, got_cv = false;
+    x25519(shared, priv, spub);
+    { uint8_t z = 0; for (int i = 0; i < 32; i++) z |= shared[i]; if (!z) return false; }
+    { sha256_t c; sha256_init(&c); sha256_final(&c, eh); }
+    hmac_sha256(zero, 32, zero, 32, early);
+    expand_label(early, "derived", eh, 32, derived, 32);
+    hmac_sha256(derived, 32, shared, 32, hs);
+    hash_now(th);
+    expand_label(hs, "c hs traffic", th, 32, chs, 32);
+    expand_label(hs, "s hs traffic", th, 32, shs, 32);
+    set_keys(shs, &T.sw, T.siv13); set_keys(chs, &T.cw, T.civ13);
+    T.t13 = true; T.rxenc = true; T.sseq = 0; T.cseq = 0; T.txenc = false; T.hsn = 0;
+
+    uint8_t type;
+    while (!got_fin) {
+        while (T.hsn < 4 || T.hsn < 4 + ((T.hsbuf[1] << 16) | (T.hsbuf[2] << 8) | T.hsbuf[3])) {
+            int n = read_record(&type, timeout_ms);
+            if (n < 0) return false;
+            if (type == 21) { tls_err = "server sent an alert"; return false; }
+            if (T.rxenc && type == 20) continue;                             /* middlebox-compat CCS */
+            if (type != 22 || T.hsn + n > HS_MAX) return false;
+            for (int i = 0; i < n; i++) T.hsbuf[T.hsn + i] = T.rec[i];
+            T.hsn += n;
+            if (T.hsn >= 4 && ((T.hsbuf[1] << 16) | (T.hsbuf[2] << 8) | T.hsbuf[3]) > HS_MAX - 4) return false;
+        }
+        int mt = T.hsbuf[0], ml = (T.hsbuf[1] << 16) | (T.hsbuf[2] << 8) | T.hsbuf[3];
+        uint8_t *b = T.hsbuf + 4;
+        bool hashed = false;
+        if (mt == 8) {                                                        /* EncryptedExtensions */
+        } else if (mt == 11) {                                                /* Certificate */
+            sha256_update(&T.hs, T.hsbuf, (size_t)(4 + ml)); hashed = true;
+            if (tls_verify) {
+                if (ml < 4 || b[0] + 1 + 3 > ml) { tls_err = "bad certificate message"; return false; }
+                const uint8_t *rp = b + 1 + b[0]; const uint8_t *re = b + ml;
+                int ll = (rp[0] << 16) | (rp[1] << 8) | rp[2]; rp += 3;
+                if (rp + ll > re) { tls_err = "bad certificate message"; return false; }
+                re = rp + ll;
+                uint8_t *wp = b + 3;
+                while (rp < re) {
+                    if (re - rp < 3) return false;
+                    int cl = (rp[0] << 16) | (rp[1] << 8) | rp[2];
+                    if (rp + 3 + cl + 2 > re) return false;
+                    for (int i = 0; i < 3 + cl; i++) wp[i] = rp[i];
+                    wp += 3 + cl; rp += 3 + cl;
+                    int xl = (rp[0] << 8) | rp[1]; rp += 2;
+                    if (rp + xl > re) return false;
+                    rp += xl;
+                }
+                int tot = (int)(wp - (b + 3));
+                b[0] = (uint8_t)(tot >> 16); b[1] = (uint8_t)(tot >> 8); b[2] = (uint8_t)tot;
+                const char *why = pki_verify_chain(host, b, tot + 3, &leaf);
+                if (why) { tls_err = why; return false; }
+                have_leaf = true;
+            }
+        } else if (mt == 15) {                                                /* CertificateVerify */
+            if (tls_verify) {
+                if (!have_leaf || ml < 4) { tls_err = "server sent no usable certificate"; return false; }
+                int alg = (b[0] << 8) | b[1], sl = (b[2] << 8) | b[3];
+                if (4 + sl > ml || (alg != 0x0804 && alg != 0x0805 && alg != 0x0806 && alg != 0x0403 && alg != 0x0503)) { tls_err = "unsupported signature type"; return false; }
+                static const char ctxs[] = "TLS 1.3, server CertificateVerify";
+                uint8_t sd[64 + 33 + 1 + 32];
+                for (int i = 0; i < 64; i++) sd[i] = 0x20;
+                for (int i = 0; i < 33; i++) sd[64 + i] = (uint8_t)ctxs[i];
+                sd[97] = 0;
+                hash_now(sd + 98);
+                if (!pki_verify_sig(&leaf, alg, sd, 130, b + 4, sl)) { tls_err = "handshake signature is invalid"; return false; }
+            }
+            got_cv = true;
+        } else if (mt == 20) {                                                /* Finished */
+            if (ml != 32 || (tls_verify && !got_cv)) return false;
+            uint8_t fk[32], exp[32], d = 0;
+            expand_label(shs, "finished", 0, 0, fk, 32);
+            hash_now(th);
+            hmac_sha256(fk, 32, th, 32, exp);
+            for (int i = 0; i < 32; i++) d |= exp[i] ^ b[i];
+            if (d) { tls_err = "server Finished does not match"; return false; }
+            got_fin = true;
+        } else return false;
+        if (!hashed) sha256_update(&T.hs, T.hsbuf, (size_t)(4 + ml));
+        for (int i = 4 + ml; i < T.hsn; i++) T.hsbuf[i - 4 - ml] = T.hsbuf[i];
+        T.hsn -= 4 + ml;
+    }
+    /* application secrets (transcript through server Finished), then our Finished under the handshake keys */
+    hash_now(th);
+    expand_label(hs, "derived", eh, 32, derived, 32);
+    hmac_sha256(derived, 32, zero, 32, master);
+    expand_label(master, "c ap traffic", th, 32, T.cap, 32);
+    expand_label(master, "s ap traffic", th, 32, T.sap, 32);
+    uint8_t fk[32], fin[36];
+    expand_label(chs, "finished", 0, 0, fk, 32);
+    fin[0] = 20; fin[1] = 0; fin[2] = 0; fin[3] = 32;
+    hmac_sha256(fk, 32, th, 32, fin + 4);
+    T.txenc = true; T.cseq = 0;
+    if (!send_hs(fin, 36)) return false;
+    set_keys(T.cap, &T.cw, T.civ13); T.cseq = 0;
+    set_keys(T.sap, &T.sw, T.siv13); T.sseq = 0;
+    T.open = true;
+    return true;
+}
+
+bool tls_connect(const char *host, int timeout_ms) {
+    uint8_t cr[32], sr[32], priv[32], pub[32], spub[32], pms[32], ms[48], kb[40];
+    static const uint8_t base[32] = { 9 };
+    bool have_spub = false, have_leaf = false;
+    pubkey_t leaf;
+    tls_err = "";
+    T.txenc = T.rxenc = T.closed = T.t13 = false; T.cseq = T.sseq = 0; T.hsn = 0; T.appn = T.appp = 0; T.open = false;
+    sha256_init(&T.hs);
+    rng_bytes(cr, 32); rng_bytes(priv, 32);
+    x25519(pub, priv, base);
+
+    /* ClientHello */
+    uint8_t ch[512]; int p = 4;
+    ch[p++] = 3; ch[p++] = 3;
+    for (int i = 0; i < 32; i++) ch[p++] = cr[i];
+    ch[p++] = 0;                                            /* no session id */
+    p += put16(ch + p, 6); p += put16(ch + p, 0x1301); p += put16(ch + p, 0xC02F); p += put16(ch + p, 0xC02B);
+    ch[p++] = 1; ch[p++] = 0;                               /* null compression */
+    int ext = p; p += 2;
+    int hl = (int)kstrlen(host);
+    p += put16(ch + p, 0);  p += put16(ch + p, hl + 5); p += put16(ch + p, hl + 3); ch[p++] = 0; p += put16(ch + p, hl);
+    for (int i = 0; i < hl; i++) ch[p++] = (uint8_t)host[i];
+    p += put16(ch + p, 10); p += put16(ch + p, 8); p += put16(ch + p, 6); p += put16(ch + p, 0x001d); p += put16(ch + p, 0x0017); p += put16(ch + p, 0x0018);   /* groups: x25519 (used), P-256 (so ECDSA P-256 certs are allowed) */
+    p += put16(ch + p, 11); p += put16(ch + p, 2); ch[p++] = 1; ch[p++] = 0;                                   /* point formats */
+    p += put16(ch + p, 13); p += put16(ch + p, 18); p += put16(ch + p, 16);
+    p += put16(ch + p, 0x0804); p += put16(ch + p, 0x0805); p += put16(ch + p, 0x0806); p += put16(ch + p, 0x0403); p += put16(ch + p, 0x0503);
+    p += put16(ch + p, 0x0401); p += put16(ch + p, 0x0501); p += put16(ch + p, 0x0601);                                                                              /* sig algs */
+    p += put16(ch + p, 43); p += put16(ch + p, 5); ch[p++] = 4; p += put16(ch + p, 0x0304); p += put16(ch + p, 0x0303);                                              /* supported_versions */
+    p += put16(ch + p, 51); p += put16(ch + p, 38); p += put16(ch + p, 36); p += put16(ch + p, 0x001d); p += put16(ch + p, 32);                                       /* key_share x25519 */
+    for (int i = 0; i < 32; i++) ch[p++] = pub[i];
+    put16(ch + ext, p - ext - 2);
+    ch[0] = 1; ch[1] = 0; put16(ch + 2, p - 4);
+    if (!send_hs(ch, p)) return false;
+
+    /* server flight */
+    bool done = false, sh = false, t13 = false;
+    uint8_t type;
+    while (!done) {
+        /* make sure a complete handshake message is buffered */
+        while (T.hsn < 4 || T.hsn < 4 + ((T.hsbuf[1] << 16) | (T.hsbuf[2] << 8) | T.hsbuf[3])) {
+            int n = read_record(&type, timeout_ms);
+            if (n < 0) return false;
+            if (type == 21) return false;                    /* alert */
+            if (type == 20) { T.rxenc = true; T.sseq = 0; continue; }
+            if (type != 22 || T.hsn + n > HS_MAX) return false;
+            for (int i = 0; i < n; i++) T.hsbuf[T.hsn + i] = T.rec[i];
+            T.hsn += n;
+            if (T.hsn >= 4 && ((T.hsbuf[1] << 16) | (T.hsbuf[2] << 8) | T.hsbuf[3]) > HS_MAX - 4) return false;
+        }
+        int mt = T.hsbuf[0], ml = (T.hsbuf[1] << 16) | (T.hsbuf[2] << 8) | T.hsbuf[3];
+        uint8_t *b = T.hsbuf + 4;
+        if (mt == 2) {                                                  /* ServerHello */
+            if (ml < 38 || b[0] != 3 || b[1] != 3) return false;
+            for (int i = 0; i < 32; i++) sr[i] = b[2 + i];
+            int sl = b[34];
+            int cs = (b[35 + sl] << 8) | b[36 + sl];
+            int eo = 35 + sl + 3;                                       /* extensions (TLS 1.3 detection) */
+            int ver = 0, kgrp = 0, klen = 0; const uint8_t *kptr = 0;
+            if (eo + 2 <= ml) {
+                int el = (b[eo] << 8) | b[eo + 1]; eo += 2;
+                int ee = eo + el < ml ? eo + el : ml;
+                while (eo + 4 <= ee) {
+                    int et = (b[eo] << 8) | b[eo + 1], xl = (b[eo + 2] << 8) | b[eo + 3];
+                    if (eo + 4 + xl > ee) break;
+                    if (et == 43 && xl == 2) ver = (b[eo + 4] << 8) | b[eo + 5];
+                    if (et == 51 && xl >= 4) { kgrp = (b[eo + 4] << 8) | b[eo + 5]; klen = (b[eo + 6] << 8) | b[eo + 7]; kptr = b + eo + 8; if (klen + 4 != xl) kptr = 0; }
+                    eo += 4 + xl;
+                }
+            }
+            if (ver == 0x0304) {
+                static const uint8_t hrr[8] = { 0xCF,0x21,0xAD,0x74,0xE5,0x9A,0x61,0x11 };
+                int same = 1; for (int i = 0; i < 8; i++) if (sr[i] != hrr[i]) same = 0;
+                if (same) { tls_err = "server asked for another key share (unsupported)"; return false; }
+                if (cs != 0x1301 || kgrp != 0x001d || klen != 32 || !kptr) { tls_err = "unsupported TLS 1.3 parameters"; return false; }
+                for (int i = 0; i < 32; i++) spub[i] = kptr[i];
+                t13 = true;
+            } else if (cs != 0xC02F && cs != 0xC02B) return false;
+            sh = true;
+        } else if (mt == 12) {                                          /* ServerKeyExchange */
+            if (!sh || ml < 37 || b[0] != 3 || b[1] != 0 || b[2] != 0x1d || b[3] != 32) return false;
+            for (int i = 0; i < 32; i++) spub[i] = b[4 + i];
+            have_spub = true;
+            if (tls_verify) {                                           /* signature over client_random + server_random + ECDH params */
+                if (!have_leaf || ml < 37 + 4) { tls_err = "server sent no usable certificate"; return false; }
+                int alg = (b[36] << 8) | b[37], sl = (b[38] << 8) | b[39];
+                static uint8_t sd[64 + 36];
+                for (int i = 0; i < 32; i++) { sd[i] = cr[i]; sd[32 + i] = sr[i]; }
+                for (int i = 0; i < 36; i++) sd[64 + i] = b[i];
+                if (40 + sl > ml || !pki_verify_sig(&leaf, alg, sd, 100, b + 40, sl)) { tls_err = "key-exchange signature is invalid"; return false; }
+            }
+        } else if (mt == 14) {
+            done = true;
+        } else if (mt == 11) {
+            if (tls_verify) {
+                const char *why = pki_verify_chain(host, b, ml, &leaf);
+                if (why) { tls_err = why; return false; }
+                have_leaf = true;
+            }
+        } else if (mt == 13) {
+            /* CertificateRequest: hashed but not interpreted */
+        } else return false;
+        sha256_update(&T.hs, T.hsbuf, (size_t)(4 + ml));
+        for (int i = 4 + ml; i < T.hsn; i++) T.hsbuf[i - 4 - ml] = T.hsbuf[i];
+        T.hsn -= 4 + ml;
+        if (t13) break;
+    }
+    if (t13) return tls13_finish(host, priv, spub, timeout_ms);
+    if (!have_spub) return false;
+
+    /* key exchange + key schedule */
+    uint8_t cke[37];
+    cke[0] = 16; cke[1] = 0; cke[2] = 0; cke[3] = 33; cke[4] = 32;
+    for (int i = 0; i < 32; i++) cke[5 + i] = pub[i];
+    if (!send_hs(cke, 37)) return false;
+    x25519(pms, priv, spub);
+    uint8_t seed[64];
+    for (int i = 0; i < 32; i++) { seed[i] = cr[i]; seed[32 + i] = sr[i]; }
+    tls12_prf(pms, 32, "master secret", seed, 64, ms, 48);
+    for (int i = 0; i < 32; i++) { seed[i] = sr[i]; seed[32 + i] = cr[i]; }
+    tls12_prf(ms, 48, "key expansion", seed, 64, kb, 40);
+    aesgcm_init(&T.cw, kb); aesgcm_init(&T.sw, kb + 16);
+    for (int i = 0; i < 4; i++) { T.civ[i] = kb[32 + i]; T.siv[i] = kb[36 + i]; }
+
+    uint8_t one = 1;
+    if (!send_record(20, &one, 1)) return false;               /* ChangeCipherSpec */
+    T.txenc = true; T.cseq = 0;
+    uint8_t hh[32], fin[16];
+    sha256_t cp = T.hs; sha256_final(&cp, hh);
+    fin[0] = 20; fin[1] = 0; fin[2] = 0; fin[3] = 12;
+    tls12_prf(ms, 48, "client finished", hh, 32, fin + 4, 12);
+    if (!send_hs(fin, 16)) return false;
+
+    cp = T.hs; sha256_final(&cp, hh);
+    uint8_t expect[12];
+    tls12_prf(ms, 48, "server finished", hh, 32, expect, 12);
+    for (;;) {
+        int n = read_record(&type, timeout_ms);
+        if (n < 0) return false;
+        if (type == 20) { T.rxenc = true; T.sseq = 0; continue; }
+        if (type != 22 || n != 16 || T.rec[0] != 20 || !T.rxenc) return false;
+        uint8_t d = 0;
+        for (int i = 0; i < 12; i++) d |= T.rec[4 + i] ^ expect[i];
+        if (d) return false;
+        break;
+    }
+    T.open = true;
+    return true;
+}
+
+int tls_send(const void *data, int len) {
+    const uint8_t *d = data;
+    int sent = 0;
+    if (!T.open) return -1;
+    while (sent < len) {
+        int n = len - sent > 4096 ? 4096 : len - sent;
+        if (!send_record(23, d + sent, n)) return -1;
+        sent += n;
+    }
+    return sent;
+}
+
+int tls_recv(void *buf, int max, int timeout_ms) {                /* >0 bytes, 0 closed, <0 error/timeout */
+    uint8_t *o = buf;
+    if (!T.open) return -1;
+    while (T.appp >= T.appn) {
+        if (T.closed) return 0;
+        uint8_t type;
+        int n = read_record(&type, timeout_ms);
+        if (n == -2) { T.closed = true; return 0; }              /* TCP FIN without close_notify */
+        if (n < 0) return -1;
+        if (type == 21) { T.closed = true; return 0; }
+        if (T.t13 && type == 22) {                                    /* post-handshake: tickets are ignored, KeyUpdate is honoured */
+            int o = 0;
+            while (o + 4 <= n) {
+                int ml = (T.rec[o + 1] << 16) | (T.rec[o + 2] << 8) | T.rec[o + 3];
+                if (T.rec[o] == 24 && ml == 1 && o + 5 <= n) {
+                    expand_label(T.sap, "traffic upd", 0, 0, T.sap, 32);
+                    set_keys(T.sap, &T.sw, T.siv13); T.sseq = 0;
+                    if (T.rec[o + 4] == 1) {
+                        uint8_t ku[5] = { 24, 0, 0, 1, 0 };
+                        send_record(22, ku, 5);
+                        expand_label(T.cap, "traffic upd", 0, 0, T.cap, 32);
+                        set_keys(T.cap, &T.cw, T.civ13); T.cseq = 0;
+                    }
+                }
+                o += 4 + ml;
+            }
+            continue;
+        }
+        if (type != 23) continue;
+        for (int i = 0; i < n; i++) T.app[i] = T.rec[i];
+        T.appn = n; T.appp = 0;
+    }
+    int k = T.appn - T.appp; if (k > max) k = max;
+    for (int i = 0; i < k; i++) o[i] = T.app[T.appp + i];
+    T.appp += k;
+    return k;
+}
+
+void tls_close(void) {
+    if (T.open && !T.closed) { uint8_t al[2] = { 1, 0 }; send_record(21, al, 2); }
+    T.open = false;
+}
