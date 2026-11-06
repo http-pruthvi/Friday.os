@@ -46,7 +46,7 @@ PART_START := 2048
 PART_SECT  := $(shell echo $$(( $(IMG_MB) * 2048 - 2048 - 2048 )))
 OFFSET     := $(shell echo $$(( $(PART_START) * 512 )))
 
-build/friday.img: build/kernel.elf limine.conf $(UPROGS) disk/README.TXT disk/CA.PEM disk/APPS.TXT disk/PKGS.TXT $(wildcard disk/PICS/*) $(wildcard disk/BIN/*) $(wildcard disk/LIB/*) $(shell find disk/PY -type f 2>/dev/null) $(wildcard disk/MUSIC/*.WAV) tools/mkgpt.py
+build/friday.img: build/kernel.elf limine.conf $(UPROGS) disk/README.TXT disk/CA.PEM disk/APPS.TXT disk/PKGS.TXT $(wildcard disk/PICS/*) $(wildcard disk/BIN/*) $(wildcard disk/LIB/*) $(shell find disk/PY disk/U -type f 2>/dev/null) $(wildcard disk/MUSIC/*.WAV) tools/mkgpt.py
 	dd if=/dev/zero of=$@ bs=1M count=$(IMG_MB) status=none
 	python3 tools/mkgpt.py $@ $(PART_START) $(PART_SECT)
 	mkfs.fat -F 32 --offset $(PART_START) $@ $$(( $(PART_SECT) / 2 )) >/dev/null
@@ -63,6 +63,7 @@ build/friday.img: build/kernel.elf limine.conf $(UPROGS) disk/README.TXT disk/CA
 	mcopy -i $@@@$(OFFSET) disk/PICS/* ::/PICS/
 	mcopy -i $@@@$(OFFSET) disk/LIB/* ::/LIB/
 	mcopy -s -i $@@@$(OFFSET) disk/PY ::/
+	mcopy -s -i $@@@$(OFFSET) disk/U ::/
 	mcopy -i $@@@$(OFFSET) disk/MUSIC/*.WAV ::/MUSIC/
 
 image: build/friday.img

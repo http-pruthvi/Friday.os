@@ -84,6 +84,14 @@ void wm_launch(int app) {
     if (w) { wm_open(w); w->app = app; }
 }
 
+void wm_launch_user(int i) {                           /* apps registered in u_apps.c (id 2000+i) */
+    static int cascade;
+    if (i < 0 || i >= u_napps) return;
+    window_t *w = u_apps[i].open(260 + (cascade % 6) * 30, BAR_H + 190 + (cascade % 6) * 22);
+    cascade++;
+    if (w) { wm_open(w); w->app = 2000 + i; }
+}
+
 int wm_app_windows(int app) {
     int n = 0;
     for (int i = 0; i < zn; i++) if (z[i]->app == app) n++;
