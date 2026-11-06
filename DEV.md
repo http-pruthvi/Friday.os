@@ -44,3 +44,10 @@ After the toolkit lands (Claude announces it), Pruthvi can switch his apps to th
     make run                      # opens QEMU with the OS; click the launcher (top-left grid icon), search your app name, Enter
     git add -A && git commit -m "calc: first version"
     git format-patch main~N       # N = number of commits to send; or send src/u_*.c + src/u_apps.c as a zip
+
+## Versions and branches (marked 2026-11-06)
+- Tag `v0.6-split` = the common starting point of both of us. Everything before it is shared history.
+- Branch `pruthvi` = Pruthvi's work (starts at v0.6-split). Branch `claude` = Claude's work (starts at v0.6-split). `main` = the merged, booting version.
+- Start: `git checkout pruthvi` (after `git clone -b main friday.bundle friday && cd friday && git fetch origin '+refs/heads/*:refs/heads/*'` or just `git checkout -b pruthvi v0.6-split`).
+- Merge: Claude merges `pruthvi` into `main` when `make run` boots; because file ownership is disjoint (only src/u_apps.c is touched by Pruthvi among shared files) conflicts should not happen.
+- See what changed since the split: `git diff v0.6-split --stat`.

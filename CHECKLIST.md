@@ -167,6 +167,8 @@ Risk: ALL tiers will NOT fit in 8 weeks together with the Office suite. Order of
 USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNIX, real job control, demand paging + COW, multi-connection TCP, TLS leftovers (ChaCha20, AES-256, HRR), SDL2 backend, QuickJS, multi-user login, installer.
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
+### 2026-11-06 - Version marked: tag v0.6-split, branches pruthvi / claude / main
+- Baseline for independent work. Nothing functional changed.
 ### 2026-11-06 - Work split + user app registry
 - Done: src/u_apps.c registry (+ launcher/search integration via ids 2000+ in desk.c, wm_launch_user in wm.c), src/u_example.c template app, disk/U copied to /U, DEV.md ownership + task split. QEMU-tested: Example launches from launcher search and counts clicks.
 - Not done: user apps do not appear in the dock (launcher only); no shared widgets yet.
