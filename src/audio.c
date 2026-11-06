@@ -144,6 +144,8 @@ static void render(int16_t *o, int frames) {
 
 static inline uint16_t inw_(uint16_t port) { uint16_t v; __asm__ volatile ("inw %1, %0" : "=a"(v) : "Nd"(port)); return v; }
 /* ----------------------------------------------------------------- driver */
+const char *audio_name(void) { return !ok ? "none (no working AC97/HD Audio controller)" : use_hda ? "Intel HD Audio" : "AC97"; }
+
 bool audio_init(void) {
     uint8_t b, d, f;
     bool ac97 = pci_find_class(0x04, 0x01, 0x00, &b, &d, &f);

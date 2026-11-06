@@ -168,6 +168,12 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-06 First VirtualBox test by Pruthvi + ACPI shutdown fix
+- VirtualBox result (Pruthvi): boots straight to the desktop; apps work; menu hover works; launcher problem seen (may have been the old VDI - needs recheck with the "41 apps" counter build); Music gives NO sound; Shutdown (power menu) FREEZES.
+- FIX (not yet verified in VirtualBox): shutdown now reads the real ACPI tables (Limine RSDP -> RSDT/XSDT -> FADT PM1a/PM1b ports + DSDT `_S5_` sleep type) instead of guessing port 0x4004. Limine base revision 3 does not map ACPI memory in the HHDM, so tables are mapped with vmm_map_mmio (first attempt faulted at boot - found by QEMU test). QEMU: serial prints `acpi: pm1a=0x604 slp=0` and "shutdown confirm" exits QEMU. Old port guesses kept as fallback.
+- NEW terminal command `audio` prints the detected sound card (AC97 / Intel HD Audio / none). QEMU without audio device prints "none".
+- Sound in VirtualBox: cause unknown. To check: VM Settings > Audio enabled, host driver DirectSound, controller Intel HD Audio or ICH AC97; run `audio` in Friday's terminal and report the line. Driver bring-up on VirtualBox's AC97/HDA is UNTESTED.
+
 ### 2026-11-06 Merge of Pruthvi's 24 apps (branch pruthvi -> claude)
 - DONE: merged friday-apps.zip (25 entries in u_apps.c incl. App Hub; Snake, Calculator, Units, 2048, Minesweeper, Tetris, Chess, Todo, Pomodoro, Sticky, World Clock, Flashcards, Logic Gates, K-Map, Algorithms, Hex Viewer, Plotter, Markdown, Spreadsheet, SysMon, Contacts, Piano, Pixel Art, Sound Lab). Build is warning-free. UAPP_MAX raised 24 -> 64 (25 apps overflowed the launcher list by one).
 - QEMU: launcher shows 41 apps and scrolls (Down key); every app launched from the launcher and received a few keys (Down/Right/A/Enter/Esc): 0 kernel exceptions. NOT done: playing each app properly (games, chess moves, saving Todo/Sticky/Contacts), 3 windows at once, sound apps (Piano/Sound Lab) audio check, VirtualBox.
