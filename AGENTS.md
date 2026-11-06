@@ -7,7 +7,7 @@ FORBIDDEN (ask Pruthvi to request it from Claude instead): every other file - ke
 If a task seems to need a forbidden file, STOP and write the needed change as a request (what API/bug, why) instead of editing.
 
 ## 2. Environment and build
-- Freestanding C (gnu11), no libc, no malloc/printf/float. Kernel code is built with `-mgeneral-regs-only`: **NO float/double, no SSE, no division by zero, no 64-bit division helpers beyond what kernel provides - use integers / fixed-point (e.g. value*256).**
+- Freestanding C (gnu11), no libc, no malloc/printf/float. Kernel code is built with `-mgeneral-regs-only`: **NO float/double, no SSE, no division by zero (guard it) - use integers / fixed-point (e.g. value*256).**
 - Use only what `src/kernel.h` declares: `kzalloc/kmalloc/kfree`, `memcpy/memset`, `kstrlen/kstrcmp/kstrncmp/kstrcpy_n`, `ksnprintf(buf,n,fmt,...)`, `ticks` (100 Hz counter), `rtc_get/rtc_date`, `fs_*` (FAT32 file API), `gfx_*`, `kbd`/`KEY_*`.
 - Build+run: `make run` (needs WSL/Linux with: build-essential nasm qemu-system-x86 qemu-utils ovmf mtools dosfstools python3 python3-pil). It opens QEMU. Open your app via the launcher (grid icon, bottom-left of the dock), type its name, Enter.
 - Compile warnings are errors in spirit: the tree builds with `-Wall -Wextra`; keep it warning-free.
@@ -22,7 +22,7 @@ An app is a `window_t` built by `window_t *app_xxx(int x, int y)`; allocate with
 - Resizable windows: set `w->resize = fn(w, cw, ch)`, `w->minw`, `w->minh`.
 - State lives in a struct you allocate into `w->priv`. No global mutable state except `static` constants (several windows of the same app can be open).
 - Drawing: `gfx_fill_rect, gfx_rrect, gfx_line, gfx_circle, gfx_text(&font_ui, x, y, str, 0x00RRGGBB)`; fonts `font_sm/ui/ub/med/big/huge`; colours as `0x00RRGGBB` (`COL_BLUE`, `COL_WIN` window bg, `COL_INK` text, ...). Theme: light "liquid glass" macOS look, rounded corners (r 8-12), COL_WIN backgrounds, COL_BLUE accents. Match it.
-- Files: `fs_read_file`, `fs_write_file(fs_root_dir..., "NAME.EXT", data, size)` - FAT32 **8.3 names, uppercase** (e.g. `NOTES.MD`). Put your data in `disk/U/` (appears as `/U` on the disk).
+- Files (FAT32, see `fs_*` in kernel.h): find your folder with `fs_find(fs_root(), "U", &ent)`, list with `fs_list(dir, ...)`, read with `fs_read_file`, write with `fs_write_file(dir, "NOTES.MD", data, size)`. Keep file names short and uppercase. Put your data in `disk/U/` (appears as `/U` on the disk). Writes persist only in the running disk image.
 - Sound: `beep(hz, ms)`; notifications: `notify(title, body)`.
 
 ## 4. Quality bar (do not skip)
