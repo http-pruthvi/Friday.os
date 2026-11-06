@@ -15,7 +15,8 @@ If a task seems to need a forbidden file, STOP and write the needed change as a 
 ## 3. How an app works (copy `src/u_example.c`)
 An app is a `window_t` built by `window_t *app_xxx(int x, int y)`; allocate with `kzalloc`, fill callbacks, return it. Register it in `src/u_apps.c` (declare prototype, add `{ "Name", app_xxx }`). Nothing else.
 - `draw(window_t *w, int cx, int cy)`: paint the content area; (cx,cy) = top-left of the content (below the title bar). Content size is `w->w` x `w->h - TITLE_H`. Called every redraw; keep it cheap (no allocation, no loops over thousands of items).
-- `key(window_t *w, int ch)`: ASCII (8 backspace, 10 enter, 27 esc) or `KEY_UP/DOWN/LEFT/RIGHT/HOME/END/PGUP/PGDN/DEL` (0x7F, 0x80-0x87).
+- `key(window_t *w, int ch)`: ASCII (8 backspace, 10 enter, 27 esc) or `KEY_UP/DOWN/LEFT/RIGHT/HOME/END/PGUP/PGDN/DEL` (0x7F, 0x80-0x87). Ctrl+letter = `KEY_CTRL | 'a'..'z'`; `kbd_shift_down()` / `kbd_ctrl_down()` give modifier state.
+- Ready-made helpers: clipboard `clip_set/clip_get` (office.h), multi-line text editor engine `ued_*` (ui.h: caret, selection, undo, Ctrl+C/V). Read GETTING_STARTED.md for the workflow and debugging tips.
 - `mouse(window_t *w, int lx, int ly, int buttons, int ev)`: lx/ly relative to the content; `ev` 0=move 1=press 2=release; buttons bit0 = left. Act on `ev == 1`.
 - `wheel(w, dz)`, `destroy(w)` (free what YOU allocated in priv; `w->priv` itself and `w` are freed by the window manager), `poll(w)` (return true to request a redraw, for timers/animation).
 - Games/animation: set `w->animate = true` and update state from `ticks` (not from frame count) so speed is the same on every PC.
