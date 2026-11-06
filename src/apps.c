@@ -207,6 +207,9 @@ static void t_exec(term_t *t) {
     } else if (!kstrcmp(c, "open tasks"))    { wm_launch(3);
     } else if (!kstrcmp(c, "open files"))    { wm_launch(4);
     } else if (!kstrcmp(c, "open notepad"))  { wm_launch(5);
+    } else if (!kstrcmp(c, "audio")) {
+        ksnprintf(out, sizeof out, "sound card: %s\n", audio_name());
+        t_puts(t, out);
     } else if (!kstrncmp(c, "tlsverify", 9)) {
         if (!kstrcmp(c, "tlsverify off")) tls_verify = false;
         else if (!kstrcmp(c, "tlsverify on")) tls_verify = true;

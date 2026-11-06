@@ -98,9 +98,73 @@ void power_reboot(void) {
     for (;;) __asm__ volatile ("cli; hlt");
 }
 
+/* ---- ACPI shutdown: RSDP -> RSDT/XSDT -> FADT (PM1a/PM1b control ports) + DSDT "_S5_" (sleep type) ---- */
+static uint16_t acpi_pm1a, acpi_pm1b;
+static int acpi_slp_a = -1, acpi_slp_b = -1;
+
+/* Limine (base revision 3) does not map ACPI memory in the HHDM, so map each table ourselves (header first, then the whole table). */
+static const uint8_t *acpi_map(uint64_t a) {
+    if (a >= mem_hhdm()) a -= mem_hhdm();
+    const uint8_t *h = vmm_map_mmio(a, 64);
+    if (!h) return NULL;
+    uint32_t len = (h[4] | (h[5] << 8) | (h[6] << 16) | ((uint32_t)h[7] << 24));
+    if (len > 64 && len <= (1u << 20)) { const uint8_t *f = vmm_map_mmio(a, len); if (f) return f; }
+    return h;
+}
+static uint32_t rd32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
+static uint64_t rd64(const uint8_t *p) { return rd32(p) | ((uint64_t)rd32(p + 4) << 32); }
+
+static void acpi_parse_dsdt(const uint8_t *d) {
+    uint32_t len = rd32(d + 4);
+    if (len < 44 || len > (16u << 20)) return;
+    for (uint32_t i = 36; i + 12 < len; i++) {
+        if (d[i] == '_' && d[i + 1] == 'S' && d[i + 2] == '5' && d[i + 3] == '_' && d[i + 4] == 0x12) {
+            uint32_t p = i + 5;
+            p += ((d[p] >> 6) & 3) + 1;                 /* PkgLength */
+            p++;                                        /* NumElements */
+            int v[2] = { -1, -1 };
+            for (int k = 0; k < 2 && p < len; k++) {
+                if (d[p] == 0x0A) { v[k] = d[p + 1]; p += 2; }          /* BytePrefix */
+                else if (d[p] == 0x00 || d[p] == 0x01) { v[k] = d[p]; p++; }   /* ZeroOp / OneOp */
+                else break;
+            }
+            acpi_slp_a = v[0]; acpi_slp_b = v[1];
+            return;
+        }
+    }
+}
+
+void acpi_init(uint64_t rsdp_addr) {
+    if (!rsdp_addr) return;
+    const uint8_t *r = vmm_map_mmio(rsdp_addr >= mem_hhdm() ? rsdp_addr - mem_hhdm() : rsdp_addr, 40);
+    if (!r || kstrncmp((const char *)r, "RSD PTR ", 8)) return;
+    bool x = r[15] >= 2;
+    const uint8_t *root = acpi_map(x ? rd64(r + 24) : rd32(r + 16));
+    if (!root) return;
+    uint32_t esz = x ? 8 : 4, n = (rd32(root + 4) - 36) / esz;
+    for (uint32_t i = 0; i < n && i < 64; i++) {
+        const uint8_t *t = acpi_map(x ? rd64(root + 36 + i * 8) : rd32(root + 36 + i * 4));
+        if (!t || kstrncmp((const char *)t, "FACP", 4)) continue;
+        uint32_t tl = rd32(t + 4);
+        if (tl < 72) return;
+        acpi_pm1a = (uint16_t)rd32(t + 64);
+        acpi_pm1b = (uint16_t)rd32(t + 68);
+        uint64_t dsdt = tl >= 148 ? rd64(t + 140) : 0;
+        if (!dsdt) dsdt = rd32(t + 40);
+        if (dsdt) { const uint8_t *d = acpi_map(dsdt); if (d && !kstrncmp((const char *)d, "DSDT", 4)) acpi_parse_dsdt(d); }
+        char m[64]; ksnprintf(m, sizeof m, "acpi: pm1a=0x%x slp=%d\n", acpi_pm1a, acpi_slp_a);
+        serial_puts(m);
+        return;
+    }
+}
+
 void power_shutdown(void) {
+    if (acpi_pm1a && acpi_slp_a >= 0) {
+        outw(acpi_pm1a, (uint16_t)((acpi_slp_a << 10) | 0x2000));
+        if (acpi_pm1b) outw(acpi_pm1b, (uint16_t)(((acpi_slp_b >= 0 ? acpi_slp_b : acpi_slp_a) << 10) | 0x2000));
+    }
     outw(0x604, 0x2000);                   /* QEMU (q35) */
     outw(0xB004, 0x2000);                  /* older QEMU / Bochs */
-    outw(0x4004, 0x3400);                  /* VirtualBox */
+    outw(0x4004, 0x3400);                  /* VirtualBox (classic port) */
     for (;;) __asm__ volatile ("cli; hlt");
 }

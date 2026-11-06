@@ -20,6 +20,11 @@ static volatile struct limine_memmap_request memmap_request = {
     .id = LIMINE_MEMMAP_REQUEST, .revision = 0
 };
 
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_rsdp_request rsdp_request = {
+    .id = LIMINE_RSDP_REQUEST, .revision = 0
+};
+
 __attribute__((used, section(".limine_requests_start")))
 static volatile LIMINE_REQUESTS_START_MARKER
 
@@ -175,6 +180,7 @@ void kmain(void) {
     idt_init();
     mem_init(hhdm_request.response->offset, memmap_request.response);
     vmm_init();
+    if (rsdp_request.response) acpi_init((uint64_t)rsdp_request.response->address);
     sched_init();
     linux_init();
     if (ahci_init() && fs_init()) serial_puts("storage ready\n");

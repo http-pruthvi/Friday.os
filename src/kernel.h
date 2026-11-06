@@ -65,6 +65,7 @@ void   rtc_get(int *h, int *m, int *s);
 void   rtc_date(int *y, int *mo, int *d);
 void   power_reboot(void);
 void   power_shutdown(void);
+void   acpi_init(uint64_t rsdp);     /* finds the ACPI PM1 control port + S5 sleep type for a real shutdown */
 
 /* ---- graphics (gfx.c, font.c) ---- */
 #define GFX_TRANSPARENT 0xFF000000u
@@ -346,6 +347,7 @@ bool  hda_init(uint8_t b, uint8_t d, uint8_t f, uint64_t buf_phys, int nbuf, int
 void  hda_start(void);
 int   hda_index(void);
 bool  audio_ready(void);
+const char *audio_name(void);                  /* "AC97", "Intel HD Audio" or "none ..." */
 void  audio_poll(void);                        /* keep the DMA ring filled; call often */
 int   tune_count(void);
 const char *tune_name(int i);
