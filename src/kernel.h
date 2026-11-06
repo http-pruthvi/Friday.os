@@ -326,6 +326,13 @@ window_t *wm_front(void);
 bool wm_animating(void);
 bool wm_poll(void);
 
+/* ---- extra apps: register them in src/u_apps.c only (no other shared file needs touching) ---- */
+#define UAPP_MAX 24
+typedef struct { const char *name; window_t *(*open)(int x, int y); } uapp_t;
+extern const uapp_t u_apps[];
+extern const int u_napps;
+void wm_launch_user(int i);
+
 enum { APP_TERMINAL = 0, APP_PAINT, APP_ABOUT, APP_TASKS, APP_FILES, APP_NOTEPAD, APP_BREAKOUT, APP_SETTINGS, APP_PHOTOS, APP_PLAYER, APP_BROWSER, APP_STORE, NAPPS };
 extern const char *app_names[NAPPS];
 

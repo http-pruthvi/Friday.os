@@ -167,6 +167,9 @@ Risk: ALL tiers will NOT fit in 8 weeks together with the Office suite. Order of
 USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNIX, real job control, demand paging + COW, multi-connection TCP, TLS leftovers (ChaCha20, AES-256, HRR), SDL2 backend, QuickJS, multi-user login, installer.
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
+### 2026-11-06 - Work split + user app registry
+- Done: src/u_apps.c registry (+ launcher/search integration via ids 2000+ in desk.c, wm_launch_user in wm.c), src/u_example.c template app, disk/U copied to /U, DEV.md ownership + task split. QEMU-tested: Example launches from launcher search and counts clicks.
+- Not done: user apps do not appear in the dock (launcher only); no shared widgets yet.
 ### 2026-11-05 - Week 1 part 1: zip + XML + clipboard store
 - Done: src/inflate.c (raw DEFLATE, moved out of image.c; PNG still decodes - checked Adam7 PNG in Photos, QEMU), src/zip.c (reader with CRC check, writer with stored entries), src/xml.c (DOM, entities, CDATA, prefix-insensitive lookups), src/clip.c, src/office.h.
 - Tested on host (gcc, not in kernel): real .docx/.xlsx/.pptx made by python-docx/openpyxl/python-pptx and a LibreOffice .odt all open, all parts CRC-OK, all XML parts parse; 300-paragraph docx text extracted; our zip writer output passes python zipfile testzip. Kernel build clean (no warnings). Parsers not yet run INSIDE the OS because no app calls them yet.

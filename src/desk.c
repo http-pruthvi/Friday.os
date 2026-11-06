@@ -582,9 +582,9 @@ static bool match(const char *name) {
     return false;
 }
 
-static int lc_list[NAPPS + PKG_MAX], lc_n;
-static const char *lc_name(int id) { return id >= 1000 ? pkg_title(id - 1000) : app_names[id]; }
-static void lc_launch(int id) { if (id >= 1000) pkg_run(id - 1000); else wm_launch(id); }
+static int lc_list[NAPPS + PKG_MAX + UAPP_MAX], lc_n;
+static const char *lc_name(int id) { return id >= 2000 ? u_apps[id - 2000].name : id >= 1000 ? pkg_title(id - 1000) : app_names[id]; }
+static void lc_launch(int id) { if (id >= 2000) wm_launch_user(id - 2000); else if (id >= 1000) pkg_run(id - 1000); else wm_launch(id); }
 static void lc_pos(int i, int *x, int *y) {
     int cols = 6, cw = 130;
     int gx = (SW - cols * cw) / 2;
@@ -611,12 +611,14 @@ static void draw_launcher(void) {
     }
     lc_n = 0;
     for (int i = 0; i < NAPPS; i++) if (match(app_names[lc_order[i]])) lc_list[lc_n++] = lc_order[i];
+    for (int i = 0; i < u_napps; i++) if (match(u_apps[i].name)) lc_list[lc_n++] = 2000 + i;
     for (int i = 0; i < pkg_count(); i++) if (match(pkg_title(i))) lc_list[lc_n++] = 1000 + i;
     for (int i = 0; i < lc_n; i++) {
         int x, y; lc_pos(i, &x, &y);
         bool hot = in_rect(mouse.x, mouse.y, x - 20, y - 10, 104, 104);
         if (hot || (i == 0 && qlen)) gfx_rrect(x - 20, y - 10, 104, 104, 18, 0x00FFFFFF, 40);
-        if (lc_list[i] >= 1000) pkg_icon(x, y, 64, pkg_title(lc_list[i] - 1000)); else draw_app_icon(lc_list[i], x, y, 64);
+        if (lc_list[i] >= 2000) pkg_icon(x, y, 64, u_apps[lc_list[i] - 2000].name);
+        else if (lc_list[i] >= 1000) pkg_icon(x, y, 64, pkg_title(lc_list[i] - 1000)); else draw_app_icon(lc_list[i], x, y, 64);
         gfx_text_shadow(&font_ui, x + 32 - gfx_text_w(&font_ui, lc_name(lc_list[i])) / 2, y + 74, lc_name(lc_list[i]), 0x00FFFFFF);
     }
 }
@@ -642,6 +644,7 @@ bool desk_key(int ch) {
         else if (ch == '\n') {
             lc_n = 0;
             for (int i = 0; i < NAPPS && !lc_n; i++) if (match(app_names[lc_order[i]])) lc_list[lc_n++] = lc_order[i];
+            for (int i = 0; i < u_napps && !lc_n; i++) if (match(u_apps[i].name)) lc_list[lc_n++] = 2000 + i;
             for (int i = 0; i < pkg_count() && !lc_n; i++) if (match(pkg_title(i))) lc_list[lc_n++] = 1000 + i;
             if (lc_n) { int a = lc_list[0]; launcher_close(); lc_launch(a); } else launcher_close();
         }
