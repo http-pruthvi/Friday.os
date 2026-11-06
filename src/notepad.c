@@ -21,7 +21,7 @@ static const ui_menu_t menus[] = { { "File", file_items, 2 }, { "Edit", edit_ite
 
 typedef struct {
     uint32_t dir;
-    char name[16];
+    char name[48];
     ued_t *ed;
     int  top;
     char msg[40];
@@ -229,7 +229,7 @@ window_t *app_notepad(int x, int y, uint32_t dir, const char *name) {
     }
     w->x = x; w->y = y; w->w = n->cw + 2; w->h = n->ch + TITLE_H + 1;
     ksnprintf(w->title, sizeof w->title, "Notepad%s%s", name ? " - " : "", name ? name : "");
-    w->draw = np_draw; w->key = np_key; w->mouse = np_mouse; w->wheel = np_wheel; w->destroy = np_destroy; w->resize = np_resize; w->minw = 380; w->minh = 220;
+    w->draw = np_draw; w->key = np_key; w->mouse = np_mouse; w->wheel = np_wheel; w->destroy = np_destroy; w->resize = np_resize; w->minw = 380; w->minh = 220; w->want_hover = true;
     w->priv = n;
     return w;
 }

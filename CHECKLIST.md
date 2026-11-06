@@ -167,6 +167,11 @@ Risk: ALL tiers will NOT fit in 8 weeks together with the Office suite. Order of
 USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNIX, real job control, demand paging + COW, multi-connection TCP, TLS leftovers (ChaCha20, AES-256, HRR), SDL2 backend, QuickJS, multi-user login, installer.
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
+
+### 2026-11-06 Week 1 part 4: hover + launcher scroll
+- DONE: `want_hover` window flag, wm delivers ev=0 moves without a button (Notepad menus now highlight on hover). Launcher grid: starts below the search bar, only visible rows drawn, scroll by mouse wheel / Up / Down / PgUp / PgDn, scroll bar, "N apps" counter, scroll resets on search/open/close. QEMU: layout checked with 17 apps; scrolling checked by forcing 2 visible rows (Down key moved the grid, scroll bar drawn), then reverted.
+- NOT DONE yet: file picker dialog (ui_filedlg.c), Notepad Open/Save As. Not verified: mouse-wheel scrolling in the launcher (only the keyboard path was exercised), hover highlight screenshot, VirtualBox.
+- Reported by Pruthvi: launcher showed no scroll/search with 36 apps (his IDE built an "App Hub" app as workaround). Fixed here in desk.c/wm.c (my files); his apps not merged yet (waiting for his bundle/patch).
 ### 2026-11-06 - Week 1 part 3: widgets (button, text field, menu bar, scrollbar) + Notepad v3
 - Done: src/ui_widgets.c (+ ui.h): ui_button, ui_vscroll, ui_menubar, ui_field. Notepad now has File/Edit menus (New, Save, Undo, Redo, Cut, Copy, Paste, Select All, Find, Find Next), a Find bar (Ctrl+F, Enter = next, Esc closes, case-insensitive, wraps), a vertical scrollbar and a status bar (name, Ln/Col, char count).
 - Tested (QEMU): File/Edit menus open, Cut chosen from the menu removed the text; Ctrl+F finds and highlights the 2nd word; scrollbar thumb appears with 40+ lines and dragging it to the top scrolls the text. No kernel exceptions.

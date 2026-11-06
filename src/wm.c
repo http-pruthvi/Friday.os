@@ -263,6 +263,7 @@ bool wm_mouse(int mx, int my, int buttons, int dz) {
     if (desk_modal() && !dragging) {                      /* menus / launcher swallow everything */
         bool press = buttons && !prev_buttons;
         prev_buttons = buttons;
+        if (dz) desk_wheel(dz);
         if (press) desk_press(mx, my);
         return true;
     }
@@ -296,6 +297,9 @@ bool wm_mouse(int mx, int my, int buttons, int dz) {
         capture->mouse(capture, mx - (capture->x + 1), my - (capture->y + TITLE_H), buttons, ev);
         if (release) capture = NULL;
         dirty = true;
+    } else if (!buttons) {                                /* plain pointer move: hover for windows that ask for it */
+        window_t *hw = window_at(mx, my);
+        if (hw && hw->want_hover && hw->mouse && my >= hw->y + TITLE_H) { hw->mouse(hw, mx - (hw->x + 1), my - (hw->y + TITLE_H), 0, 0); dirty = true; }
     } else if (press) {
         dirty = true;
         if (desk_press(mx, my)) { prev_buttons = buttons; return true; }

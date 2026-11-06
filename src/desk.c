@@ -585,12 +585,19 @@ static bool match(const char *name) {
 static int lc_list[NAPPS + PKG_MAX + UAPP_MAX], lc_n;
 static const char *lc_name(int id) { return id >= 2000 ? u_apps[id - 2000].name : id >= 1000 ? pkg_title(id - 1000) : app_names[id]; }
 static void lc_launch(int id) { if (id >= 2000) wm_launch_user(id - 2000); else if (id >= 1000) pkg_run(id - 1000); else wm_launch(id); }
+static int lc_scroll;                                   /* first visible row of the app grid */
+#define LC_Y0 170
+static int lc_vis_rows(void) { int r = (SH - LC_Y0 - 30) / 120; return r < 1 ? 1 : r; }
+static int lc_max_scroll(void) { int rows = (lc_n + 5) / 6, m = rows - lc_vis_rows(); return m < 0 ? 0 : m; }
+static void lc_clamp(void) { int m = lc_max_scroll(); if (lc_scroll > m) lc_scroll = m; if (lc_scroll < 0) lc_scroll = 0; }
+static bool lc_visible(int i) { int r = i / 6 - lc_scroll; return r >= 0 && r < lc_vis_rows(); }
 static void lc_pos(int i, int *x, int *y) {
     int cols = 6, cw = 130;
     int gx = (SW - cols * cw) / 2;
     *x = gx + (i % cols) * cw + (cw - 64) / 2;
-    *y = SH / 2 - 60 + (i / cols) * 120;
+    *y = LC_Y0 + (i / cols - lc_scroll) * 120;
 }
+void desk_wheel(int dz) { if (launcher_open) { lc_scroll += dz > 0 ? 1 : -1; lc_clamp(); } }
 static const int lc_order[NAPPS] = { APP_TERMINAL, APP_BROWSER, APP_FILES, APP_NOTEPAD, APP_PHOTOS, APP_PLAYER, APP_PAINT, APP_BREAKOUT, APP_STORE, APP_TASKS, APP_SETTINGS, APP_ABOUT };
 
 static void draw_launcher(void) {
@@ -613,7 +620,9 @@ static void draw_launcher(void) {
     for (int i = 0; i < NAPPS; i++) if (match(app_names[lc_order[i]])) lc_list[lc_n++] = lc_order[i];
     for (int i = 0; i < u_napps; i++) if (match(u_apps[i].name)) lc_list[lc_n++] = 2000 + i;
     for (int i = 0; i < pkg_count(); i++) if (match(pkg_title(i))) lc_list[lc_n++] = 1000 + i;
+    lc_clamp();
     for (int i = 0; i < lc_n; i++) {
+        if (!lc_visible(i)) continue;
         int x, y; lc_pos(i, &x, &y);
         bool hot = in_rect(mouse.x, mouse.y, x - 20, y - 10, 104, 104);
         if (hot || (i == 0 && qlen)) gfx_rrect(x - 20, y - 10, 104, 104, 18, 0x00FFFFFF, 40);
@@ -621,10 +630,18 @@ static void draw_launcher(void) {
         else if (lc_list[i] >= 1000) pkg_icon(x, y, 64, pkg_title(lc_list[i] - 1000)); else draw_app_icon(lc_list[i], x, y, 64);
         gfx_text_shadow(&font_ui, x + 32 - gfx_text_w(&font_ui, lc_name(lc_list[i])) / 2, y + 74, lc_name(lc_list[i]), 0x00FFFFFF);
     }
+    if (lc_max_scroll() > 0) {                                  /* scroll bar + count */
+        int th = SH - LC_Y0 - 30, bh = th * lc_vis_rows() / ((lc_n + 5) / 6);
+        int by2 = LC_Y0 + (th - bh) * lc_scroll / lc_max_scroll();
+        gfx_rrect(SW - 20, LC_Y0, 6, th, 3, 0x00FFFFFF, 30);
+        gfx_rrect(SW - 20, by2, 6, bh, 3, 0x00FFFFFF, 140);
+    }
+    char cnt[32]; ksnprintf(cnt, sizeof cnt, "%d apps", lc_n);
+    gfx_text(&font_sm, bx + bw - gfx_text_w(&font_sm, cnt), by + 46, cnt, 0x00A8B4CC);
 }
 
-void desk_toggle_launcher(void) { if (!launcher_open) pkg_reload(); launcher_open = !launcher_open; qlen = 0; query[0] = 0; power_open = false; }
-static void launcher_close(void) { launcher_open = false; qlen = 0; query[0] = 0; }
+void desk_toggle_launcher(void) { if (!launcher_open) pkg_reload(); launcher_open = !launcher_open; qlen = 0; query[0] = 0; lc_scroll = 0; power_open = false; }
+static void launcher_close(void) { launcher_open = false; qlen = 0; query[0] = 0; lc_scroll = 0; }
 
 /* ---------------------------------------------------------------- interface */
 void desk_draw_shell(void) {
@@ -648,8 +665,12 @@ bool desk_key(int ch) {
             for (int i = 0; i < pkg_count() && !lc_n; i++) if (match(pkg_title(i))) lc_list[lc_n++] = 1000 + i;
             if (lc_n) { int a = lc_list[0]; launcher_close(); lc_launch(a); } else launcher_close();
         }
-        else if (ch == '\b') { if (qlen) query[--qlen] = 0; }
-        else if (ch >= 32 && ch < 127 && qlen < (int)sizeof query - 1) { query[qlen++] = (char)ch; query[qlen] = 0; }
+        else if (ch == KEY_DOWN) { lc_scroll++; lc_clamp(); }
+        else if (ch == KEY_UP) { lc_scroll--; lc_clamp(); }
+        else if (ch == KEY_PGDN) { lc_scroll += lc_vis_rows(); lc_clamp(); }
+        else if (ch == KEY_PGUP) { lc_scroll -= lc_vis_rows(); lc_clamp(); }
+        else if (ch == '\b') { if (qlen) query[--qlen] = 0; lc_scroll = 0; }
+        else if (ch >= 32 && ch < 127 && qlen < (int)sizeof query - 1) { query[qlen++] = (char)ch; query[qlen] = 0; lc_scroll = 0; }
         return true;
     }
     if (power_open && ch == 27) { power_open = false; return true; }
@@ -659,6 +680,7 @@ bool desk_key(int ch) {
 bool desk_press(int mx, int my) {
     if (launcher_open) {
         for (int i = 0; i < lc_n; i++) {
+            if (!lc_visible(i)) continue;
             int x, y; lc_pos(i, &x, &y);
             if (in_rect(mx, my, x - 20, y - 10, 104, 104)) { int a = lc_list[i]; launcher_close(); lc_launch(a); return true; }
         }
@@ -679,7 +701,7 @@ bool desk_press(int mx, int my) {
     dock_layout(mx, my);
     int hit = dock_hit(mx, my);
     if (hit >= 0) {
-        if (dock_app[hit] < 0) { pkg_reload(); launcher_open = true; qlen = 0; query[0] = 0; }
+        if (dock_app[hit] < 0) { pkg_reload(); launcher_open = true; qlen = 0; query[0] = 0; lc_scroll = 0; }
         else wm_toggle_app(dock_app[hit]);
         return true;
     }
