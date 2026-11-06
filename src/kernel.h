@@ -331,7 +331,7 @@ bool wm_animating(void);
 bool wm_poll(void);
 
 /* ---- extra apps: register them in src/u_apps.c only (no other shared file needs touching) ---- */
-#define UAPP_MAX 24
+#define UAPP_MAX 64
 typedef struct { const char *name; window_t *(*open)(int x, int y); } uapp_t;
 extern const uapp_t u_apps[];
 extern const int u_napps;
