@@ -1,10 +1,12 @@
 #include "kernel.h"
 
 #define QSIZE 64
-static volatile uint8_t q[QSIZE];
+static volatile uint16_t q[QSIZE];
 static volatile uint32_t q_head, q_tail;
 
-static bool shift;
+static bool shift, ctrl;
+bool kbd_shift_down(void) { return shift; }
+bool kbd_ctrl_down(void) { return ctrl; }
 static bool ext;                       /* saw 0xE0 prefix */
 
 /* scancode set 1 (the PS/2 controller translates set 2 to this by default) */
@@ -13,7 +15,7 @@ static const char normal_map[0x3A] =
 static const char shift_map[0x3A] =
     "\0\033" "!@#$%^&*()_+\b\t" "QWERTYUIOP{}\n\0" "ASDFGHJKL:\"~\0|" "ZXCVBNM<>?\0*\0 ";
 
-static void push(uint8_t c) {
+static void push(uint16_t c) {
     uint32_t next = (q_head + 1) % QSIZE;
     if (next == q_tail) return;        /* full: drop */
     q[q_head] = c;
@@ -22,7 +24,7 @@ static void push(uint8_t c) {
 
 int kbd_get(void) {
     if (q_tail == q_head) return -1;
-    uint8_t c = q[q_tail];
+    uint16_t c = q[q_tail];
     q_tail = (q_tail + 1) % QSIZE;
     return c;
 }
@@ -39,7 +41,8 @@ void kbd_irq_c(void) {
         else {
             bool release = sc & 0x80;
             uint8_t code = sc & 0x7F;
-            if (ext) {
+            if (ext && code == 0x1D) ctrl = !release;                /* right Ctrl */
+            else if (ext) {
                 if (!release) {
                     switch (code) {
                     case 0x48: push(KEY_UP);    break;
@@ -56,9 +59,11 @@ void kbd_irq_c(void) {
                 }
             } else {
                 if (code == 0x2A || code == 0x36) shift = !release;
+                else if (code == 0x1D) ctrl = !release;                    /* left Ctrl */
                 else if (!release && code < 0x3A) {
                     char c = shift ? shift_map[code] : normal_map[code];
-                    if (c) push((uint8_t)c);
+                    if (ctrl && normal_map[code] >= 'a' && normal_map[code] <= 'z') push((uint16_t)(KEY_CTRL | (uint8_t)normal_map[code]));   /* Ctrl+letter */
+                    else if (c) push((uint8_t)c);
                 }
             }
             ext = false;

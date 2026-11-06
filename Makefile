@@ -22,7 +22,7 @@ all: image
 
 build/%.o: src/%.c src/kernel.h
 	@mkdir -p build
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
 build/user/%.elf: user/%.c user/ulib.h user/user.ld
 	@mkdir -p build/user
@@ -80,3 +80,5 @@ run: image
 
 clean:
 	rm -rf build
+
+-include $(wildcard build/*.d)
