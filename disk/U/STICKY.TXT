@@ -1,0 +1,15 @@
+[YELLOW]
+Welcome to Friday OS Sticky Notes!
+- Type your notes freely
+- Pick pastel colors (Yellow/Mint/Blue/Pink)
+- Automatically saves to /U/STICKY.TXT
+===
+[MINT]
+Semester Goals:
+1. Master OS Kernel Development
+2. Complete all Friday apps
+3. Test in QEMU and VirtualBox
+===
+[BLUE]
+Remember to take a 5 min break every 25 minutes! (Pomodoro)
+
