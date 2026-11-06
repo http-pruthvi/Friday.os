@@ -309,6 +309,7 @@ struct window {
     void (*resize)(window_t *, int cw, int ch);   /* non-NULL = resizable (grip + maximize); cw/ch = content size */
     int  minw, minh;                 /* minimum outer size for resizable windows */
     bool maxed; int sx, sy, sw, sh;  /* maximize state (wm) */
+    bool want_hover;                 /* also deliver ev=0 moves while no button is pressed (menus, hover effects) */
 };
 
 bool gui_pump(void);                                            /* Linux GUI windows (gui.c), main loop */
@@ -414,6 +415,7 @@ bool desk_bg_press(int mx, int my);  /* desktop icons (below windows) */
 bool desk_key(int ch);               /* launcher search / menus */
 bool desk_hover(int mx, int my);     /* true if the pointer is over something that animates */
 bool desk_modal(void);
+void desk_wheel(int dz);             /* launcher grid scroll */
 void desk_toggle_launcher(void);
 extern bool set_magnify, set_depth;     /* Settings app */
 void desk_rebuild(void);
