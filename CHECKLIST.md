@@ -168,6 +168,11 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-06 Merge of Pruthvi's 24 apps (branch pruthvi -> claude)
+- DONE: merged friday-apps.zip (25 entries in u_apps.c incl. App Hub; Snake, Calculator, Units, 2048, Minesweeper, Tetris, Chess, Todo, Pomodoro, Sticky, World Clock, Flashcards, Logic Gates, K-Map, Algorithms, Hex Viewer, Plotter, Markdown, Spreadsheet, SysMon, Contacts, Piano, Pixel Art, Sound Lab). Build is warning-free. UAPP_MAX raised 24 -> 64 (25 apps overflowed the launcher list by one).
+- QEMU: launcher shows 41 apps and scrolls (Down key); every app launched from the launcher and received a few keys (Down/Right/A/Enter/Esc): 0 kernel exceptions. NOT done: playing each app properly (games, chess moves, saving Todo/Sticky/Contacts), 3 windows at once, sound apps (Piano/Sound Lab) audio check, VirtualBox.
+- Seen: Hex Viewer header row overlaps slightly (Pruthvi's file).
+
 ### 2026-11-06 Week 1 part 4: hover + launcher scroll
 - DONE: `want_hover` window flag, wm delivers ev=0 moves without a button (Notepad menus now highlight on hover). Launcher grid: starts below the search bar, only visible rows drawn, scroll by mouse wheel / Up / Down / PgUp / PgDn, scroll bar, "N apps" counter, scroll resets on search/open/close. QEMU: layout checked with 17 apps; scrolling checked by forcing 2 visible rows (Down key moved the grid, scroll bar drawn), then reverted.
 - NOT DONE yet: file picker dialog (ui_filedlg.c), Notepad Open/Save As. Not verified: mouse-wheel scrolling in the launcher (only the keyboard path was exercised), hover highlight screenshot, VirtualBox.
