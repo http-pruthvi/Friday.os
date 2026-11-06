@@ -1,0 +1,11 @@
+What is the x86_64 page size?|4096 bytes (4 KB)
+Which register holds the page table root in x86?|CR3 register
+What is the RTC CMOS status register port?|0x70 (address) and 0x71 (data)
+What does FAT in FAT32 stand for?|File Allocation Table
+What frequency is the Friday OS PIT timer set to?|100 Hz (10 ms per tick)
+What is the x86 interrupt number for PS/2 mouse?|IRQ 12 (Vector 0x2C)
+What is the function of Limine in Friday OS?|64-bit UEFI Bootloader
+What CPU flag enables hardware interrupts?|IF flag in RFLAGS (sti / cli)
+What is the UEFI default GOP display resolution?|1024x768 with 32-bit color
+How does Friday OS evaluate Chess depth-2 AI?|Minimax with Piece-Square Tables (PST)
+

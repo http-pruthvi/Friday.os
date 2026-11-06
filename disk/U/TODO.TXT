@@ -1,0 +1,7 @@
+[ ] 09:00 OS Architecture Lecture
+[x] 11:00 Implement Chess Depth-2 AI
+[ ] 14:00 Kernel Memory & FAT32 Review
+[ ] 16:30 Tea Break & Walk
+[ ] 18:00 Friday OS Todo & Timetable
+[ ] 21:00 Dinner & Study
+

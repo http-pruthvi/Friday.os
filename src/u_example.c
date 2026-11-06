@@ -11,10 +11,8 @@ static void ex_draw(window_t *w, int cx, int cy) {   /* cx,cy = top-left of the 
     gfx_text(&font_ui, cx + 24, cy + 60, "Click anywhere in this window", 0x00606060);
 }
 static void ex_mouse(window_t *w, int lx, int ly, int buttons, int ev) {
-    (void)lx; (void)ly; (void)ev;
-    static int prev;
-    if ((buttons & 1) && !(prev & 1)) ((ex_t *)w->priv)->clicks++;
-    prev = buttons;
+    (void)lx; (void)ly;
+    if (ev == 1 && (buttons & 1)) ((ex_t *)w->priv)->clicks++;     /* ev: 0 move, 1 press, 2 release */
 }
 
 window_t *app_example(int x, int y) {
