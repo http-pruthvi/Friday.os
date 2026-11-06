@@ -31,3 +31,28 @@ int    ued_pos(const ued_t *e, int row, int col);             /* row/col -> byte
 int    ued_rows(const ued_t *e);
 void   ued_click(ued_t *e, int row, int col, bool extend);    /* place caret (Shift/drag extends the selection) */
 #endif
+
+/* ================= widgets (ui_widgets.c) =================
+ * Immediate-style helpers: the app keeps the small state structs, calls *_draw() from draw() and feeds
+ * mouse and key events to the matching ui_*_mouse / ui_*_key functions. All coordinates are window-content coordinates unless stated. */
+bool ui_hit(int x, int y, int w, int h, int px, int py);
+void ui_button(int x, int y, int w, int h, const char *label, bool primary, bool hot);   /* draw only; test clicks with ui_hit */
+
+/* vertical scrollbar (track at x,y,h; 12 px wide) */
+typedef struct { int x, y, h; int total, view, pos; bool drag; int grab; } ui_vscroll_t;
+void ui_vscroll_draw(const ui_vscroll_t *s);
+bool ui_vscroll_mouse(ui_vscroll_t *s, int lx, int ly, int buttons, int ev);             /* true if the event was used; updates s->pos */
+
+/* menu bar with drop-downs */
+typedef struct { const char *label; int id; const char *hint; } ui_menuitem_t;           /* label NULL = separator; hint e.g. "Ctrl+S" */
+typedef struct { const char *title; const ui_menuitem_t *items; int n; } ui_menu_t;
+typedef struct { const ui_menu_t *menus; int nmenus; int open; int hot; } ui_menubar_t;   /* open = -1 when closed */
+#define UI_MENU_H 24
+void ui_menubar_draw(const ui_menubar_t *b, int cx, int cy, int width);                  /* call at the very END of draw(): the open menu overlaps the content */
+int  ui_menubar_mouse(ui_menubar_t *b, int lx, int ly, int buttons, int ev);             /* >=0 chosen item id, -1 ignored (not on the menu), -2 used (menu opened/closed) */
+
+/* single-line text field */
+typedef struct { char buf[96]; int len, caret; bool focus; } ui_field_t;
+void ui_field_draw(const ui_field_t *f, int x, int y, int w, int h);
+bool ui_field_key(ui_field_t *f, int ch);                                                 /* typing, Backspace/Delete, arrows, Home/End, Ctrl+V/A; Enter is left to the caller */
+void ui_field_click(ui_field_t *f, int x, int lx);                                        /* x = field's left edge */

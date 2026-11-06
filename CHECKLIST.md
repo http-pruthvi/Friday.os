@@ -134,7 +134,7 @@ Update (2026-11-05 evening): user keeps specs ambitious and will code too from 2
 Writer: [ ] fonts/size/colour [ ] bold/italic/underline [ ] alignment [ ] headings/styles [ ] bullet+numbered lists [ ] simple tables [ ] images [ ] page layout [ ] undo/redo [ ] find/replace [ ] copy/paste [ ] .docx open/save (basic) [ ] PDF export
 Sheets: [ ] grid + cell formatting [ ] formulas SUM/AVERAGE/IF/VLOOKUP/COUNT/MIN/MAX [ ] cell refs + fill-down [ ] sort/filter [ ] basic charts [ ] .xlsx open/save [ ] CSV
 Slides: [ ] slide list [ ] text boxes/shapes/images [ ] themes [ ] present mode [ ] simple transitions [ ] .pptx open/save (basic)
-Shared foundation: [ ] text box widget [ ] menus [ ] scrollbars [ ] dialogs/file picker [ ] rich-text engine [x] clipboard (Notepad Ctrl+C/X/V works; other apps not wired) [x] undo stack (in text engine) [x] zip reader/writer (stored entries only on write) [x] XML DOM parser [x] raw inflate split out (inflate.c)
+Shared foundation: [x] single-line text field [x] buttons [x] menu bar + drop-downs [x] vertical scrollbar [ ] horizontal scrollbar [ ] dialogs/file picker [ ] tabs [ ] dropdown/combo [ ] checkbox/radio [ ] rich-text engine [x] clipboard (Notepad Ctrl+C/X/V works; other apps not wired) [x] undo stack (in text engine) [x] zip reader/writer (stored entries only on write) [x] XML DOM parser [x] raw inflate split out (inflate.c)
 
 ### 9c. Student apps (user said: add ALL; tiered so the most useful come first)
 Tier 1 (do first, 1-3 days each):
@@ -167,6 +167,10 @@ Risk: ALL tiers will NOT fit in 8 weeks together with the Office suite. Order of
 USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNIX, real job control, demand paging + COW, multi-connection TCP, TLS leftovers (ChaCha20, AES-256, HRR), SDL2 backend, QuickJS, multi-user login, installer.
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
+### 2026-11-06 - Week 1 part 3: widgets (button, text field, menu bar, scrollbar) + Notepad v3
+- Done: src/ui_widgets.c (+ ui.h): ui_button, ui_vscroll, ui_menubar, ui_field. Notepad now has File/Edit menus (New, Save, Undo, Redo, Cut, Copy, Paste, Select All, Find, Find Next), a Find bar (Ctrl+F, Enter = next, Esc closes, case-insensitive, wraps), a vertical scrollbar and a status bar (name, Ln/Col, char count).
+- Tested (QEMU): File/Edit menus open, Cut chosen from the menu removed the text; Ctrl+F finds and highlights the 2nd word; scrollbar thumb appears with 40+ lines and dragging it to the top scrolls the text. No kernel exceptions.
+- Not working / unverified: hovering a menu item does not highlight it in my test (hover without a pressed button may not reach the window - needs a look in wm.c); File > Save and New not exercised this round; no horizontal scrollbar; text field has no selection; widgets untested in VirtualBox.
 ### 2026-11-06 - Week 1 part 2: keyboard Ctrl/Shift, text edit engine, Notepad rebuilt on it
 - Done: kbd.c tracks Ctrl/Shift (Ctrl+letter = KEY_CTRL|letter, queue widened to 16 bit); src/ui.h + ui_edit.c (buffer, caret, selection, clipboard, 200-step undo/redo, up/down column memory); Notepad rewritten on it: mouse drag + Shift+click/arrows selection, Ctrl+A/C/X/V/Z/Y/S. Terminal: Ctrl+C/Ctrl+D now work from the keyboard (they never did before; found while testing). Makefile now tracks header dependencies (-MMD).
 - Tested (QEMU): type, Ctrl+A/C/V/V/Z, Shift+Left selection highlight; `cat` interrupted by Ctrl+C. Host ASan test of the engine passed.
