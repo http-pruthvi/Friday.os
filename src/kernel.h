@@ -282,6 +282,9 @@ int  kbd_get(void);                  /* -1 if empty, else ASCII (8=backspace, 10
 #define KEY_PGUP  0x86
 #define KEY_PGDN  0x87
 #define KEY_DEL   0x7F
+#define KEY_CTRL  0x200               /* Ctrl+letter arrives as KEY_CTRL | 'a'..'z' (Terminal turns it into ^A..^Z) */
+bool kbd_shift_down(void);          /* modifier state right now (for Shift+arrow selection etc.) */
+bool kbd_ctrl_down(void);
 
 /* ---- window manager (wm.c) ---- */
 #define TITLE_H     30

@@ -134,7 +134,7 @@ Update (2026-11-05 evening): user keeps specs ambitious and will code too from 2
 Writer: [ ] fonts/size/colour [ ] bold/italic/underline [ ] alignment [ ] headings/styles [ ] bullet+numbered lists [ ] simple tables [ ] images [ ] page layout [ ] undo/redo [ ] find/replace [ ] copy/paste [ ] .docx open/save (basic) [ ] PDF export
 Sheets: [ ] grid + cell formatting [ ] formulas SUM/AVERAGE/IF/VLOOKUP/COUNT/MIN/MAX [ ] cell refs + fill-down [ ] sort/filter [ ] basic charts [ ] .xlsx open/save [ ] CSV
 Slides: [ ] slide list [ ] text boxes/shapes/images [ ] themes [ ] present mode [ ] simple transitions [ ] .pptx open/save (basic)
-Shared foundation: [ ] text box widget [ ] menus [ ] scrollbars [ ] dialogs/file picker [ ] rich-text engine [~] clipboard (store done in clip.c; NOT yet wired to any app, no Ctrl+C/V) [ ] undo stack [x] zip reader/writer (stored entries only on write) [x] XML DOM parser [x] raw inflate split out (inflate.c)
+Shared foundation: [ ] text box widget [ ] menus [ ] scrollbars [ ] dialogs/file picker [ ] rich-text engine [x] clipboard (Notepad Ctrl+C/X/V works; other apps not wired) [x] undo stack (in text engine) [x] zip reader/writer (stored entries only on write) [x] XML DOM parser [x] raw inflate split out (inflate.c)
 
 ### 9c. Student apps (user said: add ALL; tiered so the most useful come first)
 Tier 1 (do first, 1-3 days each):
@@ -167,6 +167,11 @@ Risk: ALL tiers will NOT fit in 8 weeks together with the Office suite. Order of
 USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNIX, real job control, demand paging + COW, multi-connection TCP, TLS leftovers (ChaCha20, AES-256, HRR), SDL2 backend, QuickJS, multi-user login, installer.
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
+### 2026-11-06 - Week 1 part 2: keyboard Ctrl/Shift, text edit engine, Notepad rebuilt on it
+- Done: kbd.c tracks Ctrl/Shift (Ctrl+letter = KEY_CTRL|letter, queue widened to 16 bit); src/ui.h + ui_edit.c (buffer, caret, selection, clipboard, 200-step undo/redo, up/down column memory); Notepad rewritten on it: mouse drag + Shift+click/arrows selection, Ctrl+A/C/X/V/Z/Y/S. Terminal: Ctrl+C/Ctrl+D now work from the keyboard (they never did before; found while testing). Makefile now tracks header dependencies (-MMD).
+- Tested (QEMU): type, Ctrl+A/C/V/V/Z, Shift+Left selection highlight; `cat` interrupted by Ctrl+C. Host ASan test of the engine passed.
+- Bug found: Ctrl+V crashed the kernel (page fault) because the Makefile did not rebuild ui_edit.o after a header change (stale object saw clip_get as returning int). Fixed by dependency tracking.
+- Not done: word-jump (Ctrl+arrows), double-click word select, find/replace, Notepad word wrap, text field / button / menu / scrollbar widgets (next), Ctrl combos for non-letters.
 ### 2026-11-06 - Version marked: tag v0.6-split, branches pruthvi / claude / main
 - Baseline for independent work. Nothing functional changed.
 ### 2026-11-06 - Work split + user app registry

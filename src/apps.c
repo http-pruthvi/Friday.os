@@ -242,6 +242,7 @@ static void t_exec(term_t *t) {
 
 static void term_key(window_t *w, int ch) {
     term_t *t = w->priv;
+    if (ch & KEY_CTRL) ch = (ch & 0x1F);                      /* Ctrl+C -> 3, Ctrl+D -> 4, ... */
     if (t->busy) {                                    /* a Linux program owns the keyboard */
         tty_t *tt = t->tty;
         if (ch == 3) { lproc_kill(tt); sched_kill(tt->pid); tt->running = false; t_puts(t, "^C\n"); return; }
