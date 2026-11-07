@@ -64,11 +64,20 @@ void gfx_put_pixel(int x, int y, uint32_t color) {
     fb.base[(size_t)y * fb.width + x] = color;
 }
 
+/* optional clip rectangle for text/rect primitives (used by document views); gfx_clip_reset() restores the full screen */
+static int clip_x0, clip_y0, clip_x1 = 0x7FFFFFFF, clip_y1 = 0x7FFFFFFF;
+void gfx_clip(int x, int y, int w, int h) { clip_x0 = x; clip_y0 = y; clip_x1 = x + w; clip_y1 = y + h; }
+void gfx_clip_reset(void) { clip_x0 = clip_y0 = 0; clip_x1 = clip_y1 = 0x7FFFFFFF; }
+
 void gfx_fill_rect(int x, int y, int w, int h, uint32_t color) {
-    int x0 = x < 0 ? 0 : x;
-    int y0 = y < 0 ? 0 : y;
+    int x0 = x < clip_x0 ? clip_x0 : x;
+    int y0 = y < clip_y0 ? clip_y0 : y;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
     int x1 = x + w > (int)fb.width  ? (int)fb.width  : x + w;
     int y1 = y + h > (int)fb.height ? (int)fb.height : y + h;
+    if (x1 > clip_x1) x1 = clip_x1;
+    if (y1 > clip_y1) y1 = clip_y1;
     for (int yy = y0; yy < y1; yy++) {
         uint32_t *row = fb.base + (size_t)yy * fb.width;
         for (int xx = x0; xx < x1; xx++) row[xx] = color;
@@ -159,9 +168,13 @@ void gfx_blend_px(int x, int y, uint32_t c, int a) {
 
 void gfx_fill_rect_a(int x, int y, int w, int h, uint32_t c, int a) {
     if (a >= 255) { gfx_fill_rect(x, y, w, h, c); return; }
-    int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
+    int x0 = x < clip_x0 ? clip_x0 : x, y0 = y < clip_y0 ? clip_y0 : y;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
     int x1 = x + w > (int)fb.width ? (int)fb.width : x + w;
     int y1 = y + h > (int)fb.height ? (int)fb.height : y + h;
+    if (x1 > clip_x1) x1 = clip_x1;
+    if (y1 > clip_y1) y1 = clip_y1;
     for (int yy = y0; yy < y1; yy++) {
         uint32_t *row = fb.base + (size_t)yy * fb.width;
         for (int xx = x0; xx < x1; xx++) row[xx] = mix(row[xx], c, a);
@@ -189,7 +202,7 @@ static int corner_cov(int r, int i, int j) {
 }
 
 static inline void put_a(int x, int y, uint32_t c, int a) {
-    if (a > 0 && x >= 0 && y >= 0 && x < (int)fb.width && y < (int)fb.height) {
+    if (a > 0 && x >= 0 && y >= 0 && x < (int)fb.width && y < (int)fb.height && x >= clip_x0 && x < clip_x1 && y >= clip_y0 && y < clip_y1) {
         uint32_t *p = &fb.base[(size_t)y * fb.width + x];
         *p = mix(*p, c, a);
     }

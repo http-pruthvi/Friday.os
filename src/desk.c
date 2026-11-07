@@ -28,8 +28,8 @@ static int  qlen;
 static int  hover_sig;
 
 /* dock items: 0 = launcher, 1.. = apps */
-#define NDOCK 12
-static const int dock_app[NDOCK] = { -1, APP_TERMINAL, APP_BROWSER, APP_FILES, APP_NOTEPAD, APP_PHOTOS, APP_PLAYER, APP_PAINT, APP_BREAKOUT, APP_TASKS, APP_SETTINGS, APP_ABOUT };
+#define NDOCK 13
+static const int dock_app[NDOCK] = { -1, APP_TERMINAL, APP_BROWSER, APP_FILES, APP_NOTEPAD, APP_WRITER, APP_PHOTOS, APP_PLAYER, APP_PAINT, APP_BREAKOUT, APP_TASKS, APP_SETTINGS, APP_ABOUT };
 #define ICON   44
 #define GAP    10
 #define DOCK_PAD 12
@@ -350,6 +350,12 @@ static void draw_app_icon(int kind, int x, int y, int s) {
         gfx_rrect(x + P(11), y + P(7), P(22), P(30), 3, 0x00FFFFFF, 250);
         for (int k = 0; k < 4; k++) gfx_rrect(x + P(15), y + P(13) + k * P(6), P(14) - (k == 3 ? P(5) : 0), 2, 1, 0x00B8BCC6, 255);
         break;
+    case APP_WRITER:
+        gfx_rrect_v(x, y, s, s, r, 0x005AB0FF, 0x000A5AD6, 255);
+        gfx_rrect(x + P(10), y + P(6), P(24), P(32), 3, 0x00FFFFFF, 250);
+        gfx_text_c(&font_med, x + P(22), y + P(8), "W", 0x000A5AD6);
+        for (int k = 0; k < 2; k++) gfx_rrect(x + P(14), y + P(28) + k * P(5), P(16) - (k ? P(6) : 0), 2, 1, 0x00B8BCC6, 255);
+        break;
     case APP_PAINT:
         gfx_rrect_v(x, y, s, s, r, 0x00C77DFF, 0x005E5CE6, 255);
         gfx_circle(x + P(15), y + P(16), P(5), COL_RED, 255);
@@ -598,7 +604,7 @@ static void lc_pos(int i, int *x, int *y) {
     *y = LC_Y0 + (i / cols - lc_scroll) * 120;
 }
 void desk_wheel(int dz) { if (launcher_open) { lc_scroll += dz > 0 ? 1 : -1; lc_clamp(); } }
-static const int lc_order[NAPPS] = { APP_TERMINAL, APP_BROWSER, APP_FILES, APP_NOTEPAD, APP_PHOTOS, APP_PLAYER, APP_PAINT, APP_BREAKOUT, APP_STORE, APP_TASKS, APP_SETTINGS, APP_ABOUT };
+static const int lc_order[NAPPS] = { APP_TERMINAL, APP_BROWSER, APP_FILES, APP_NOTEPAD, APP_WRITER, APP_PHOTOS, APP_PLAYER, APP_PAINT, APP_BREAKOUT, APP_STORE, APP_TASKS, APP_SETTINGS, APP_ABOUT };
 
 static void draw_launcher(void) {
     gfx_blur_region(0, 0, SW, SH, 12);

@@ -79,6 +79,8 @@ extern fb_t fb;
 void     gfx_init(volatile uint32_t *hw, uint32_t w, uint32_t h, uint32_t pitch_px);
 void     gfx_flip(void);
 void     gfx_fill_rect(int x, int y, int w, int h, uint32_t color);
+void     gfx_clip(int x, int y, int w, int h);   /* restrict fills + text to this rectangle (always pair with gfx_clip_reset) */
+void     gfx_clip_reset(void);
 void     gfx_rect_outline(int x, int y, int w, int h, uint32_t color);
 void     gfx_put_pixel(int x, int y, uint32_t color);
 void     gfx_flip_invalidate(void);
@@ -340,7 +342,7 @@ extern const uapp_t u_apps[];
 extern const int u_napps;
 void wm_launch_user(int i);
 
-enum { APP_TERMINAL = 0, APP_PAINT, APP_ABOUT, APP_TASKS, APP_FILES, APP_NOTEPAD, APP_BREAKOUT, APP_SETTINGS, APP_PHOTOS, APP_PLAYER, APP_BROWSER, APP_STORE, NAPPS };
+enum { APP_TERMINAL = 0, APP_PAINT, APP_ABOUT, APP_TASKS, APP_FILES, APP_NOTEPAD, APP_BREAKOUT, APP_SETTINGS, APP_PHOTOS, APP_PLAYER, APP_BROWSER, APP_STORE, APP_WRITER, NAPPS };
 extern const char *app_names[NAPPS];
 
 /* ---- audio: Intel AC97 + chiptune sequencer + WAV (audio.c) ---- */
@@ -452,6 +454,7 @@ window_t *app_browser(int x, int y, const char *url);                  /* url NU
 window_t *app_player(int x, int y, uint32_t dir, const char *name);   /* name NULL = just open */
 window_t *app_photos(int x, int y, uint32_t dir, const char *name);   /* name NULL = first picture in /PICS */
 window_t *app_files(int x, int y);
+window_t *app_writer(int x, int y);
 window_t *app_notepad(int x, int y, uint32_t dir, const char *name);   /* name NULL = new file */
 
 /* ---- debug / panic ---- */

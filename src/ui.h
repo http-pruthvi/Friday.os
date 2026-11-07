@@ -62,3 +62,9 @@ void ui_field_click(ui_field_t *f, int x, int lx);                              
  * dir = FAT32 directory cluster (use with fs_find / fs_write_file), name = 8.3-style name (upper case in save mode). */
 typedef void (*ui_file_cb)(window_t *owner, uint32_t dir, const char *name);
 void ui_filedlg(int x, int y, bool save, uint32_t dir, const char *deflt, window_t *owner, ui_file_cb cb);
+
+/* ================= Writer font family (wfont.c, data in wfonts.bin) =================
+ * style bits: 1 = bold, 2 = italic.  size index 0..WF_SIZES-1 -> WF_PT[] (point sizes shown to the user). */
+#define WF_SIZES 8
+extern const int WF_PT[WF_SIZES];                 /* 9 10 11 12 14 18 24 36 */
+const font_t *wfont(int style, int size_idx);     /* never NULL (falls back to font_ui) */

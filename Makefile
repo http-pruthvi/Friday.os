@@ -9,7 +9,7 @@ CFLAGS  := -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector \
 LDFLAGS := -nostdlib -static -z max-page-size=0x1000 -T linker.ld
 
 UPROGS := build/user/hello.elf build/user/counter.elf build/user/spin.elf build/user/crash.elf
-OBJ := $(patsubst src/%.c,build/%.o,$(wildcard src/*.c)) build/cpu.o build/userprogs.o
+OBJ := $(patsubst src/%.c,build/%.o,$(wildcard src/*.c)) build/cpu.o build/userprogs.o build/wfonts.o
 
 UCFLAGS := -std=gnu11 -O2 -ffreestanding -fno-pic -fno-pie -fno-stack-protector \
            -mno-red-zone -mgeneral-regs-only -Iuser
@@ -32,6 +32,10 @@ build/user/%.elf: user/%.c user/ulib.h user/user.ld
 build/userprogs.o: src/userprogs.asm $(UPROGS)
 	@mkdir -p build
 	$(NASM) -f elf64 $< -o $@
+
+build/wfonts.o: src/wfonts.S src/wfonts.bin
+	@mkdir -p build
+	$(CC) -c src/wfonts.S -o $@
 
 build/%.o: src/%.asm
 	@mkdir -p build
