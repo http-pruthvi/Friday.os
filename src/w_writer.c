@@ -1,16 +1,16 @@
 #include "rich.h"
 
 /* Friday Writer: rich text documents (native .FWD and Word .docx; PDF export comes later). */
-enum { M_NEW = 1, M_OPEN, M_SAVE, M_SAVEAS, M_EXPTXT, M_UNDO, M_REDO, M_CUT, M_COPY, M_PASTE, M_ALL, M_FIND,
+enum { M_NEW = 1, M_OPEN, M_SAVE, M_SAVEAS, M_EXPTXT, M_EXPPDF, M_UNDO, M_REDO, M_CUT, M_COPY, M_PASTE, M_ALL, M_FIND,
        M_BOLD, M_ITAL, M_UND, M_STRIKE, M_LEFT, M_CENTER, M_RIGHT, M_JUST, M_BUL, M_NUM, M_IND, M_OUTD, M_BIG, M_SMALL };
 
-static const ui_menuitem_t file_items[] = { { "New", M_NEW, "" }, { "Open...", M_OPEN, "Ctrl+O" }, { "Save", M_SAVE, "Ctrl+S" }, { "Save As...", M_SAVEAS, "" }, { NULL, 0, NULL }, { "Export as text...", M_EXPTXT, "" } };
+static const ui_menuitem_t file_items[] = { { "New", M_NEW, "" }, { "Open...", M_OPEN, "Ctrl+O" }, { "Save", M_SAVE, "Ctrl+S" }, { "Save As...", M_SAVEAS, "" }, { NULL, 0, NULL }, { "Export as text...", M_EXPTXT, "" }, { "Export as PDF...", M_EXPPDF, "" } };
 static const ui_menuitem_t edit_items[] = { { "Undo", M_UNDO, "Ctrl+Z" }, { "Redo", M_REDO, "Ctrl+Y" }, { NULL, 0, NULL }, { "Cut", M_CUT, "Ctrl+X" }, { "Copy", M_COPY, "Ctrl+C" }, { "Paste", M_PASTE, "Ctrl+V" }, { "Select All", M_ALL, "Ctrl+A" }, { NULL, 0, NULL }, { "Find...", M_FIND, "Ctrl+F" } };
 static const ui_menuitem_t fmt_items[] = { { "Bold", M_BOLD, "Ctrl+B" }, { "Italic", M_ITAL, "Ctrl+I" }, { "Underline", M_UND, "Ctrl+U" }, { "Strikethrough", M_STRIKE, "" }, { NULL, 0, NULL },
                                            { "Align left", M_LEFT, "Ctrl+L" }, { "Center", M_CENTER, "Ctrl+E" }, { "Align right", M_RIGHT, "Ctrl+R" }, { "Justify", M_JUST, "Ctrl+J" }, { NULL, 0, NULL },
                                            { "Bullet list", M_BUL, "" }, { "Numbered list", M_NUM, "" }, { "Increase indent", M_IND, "" }, { "Decrease indent", M_OUTD, "" }, { NULL, 0, NULL },
                                            { "Bigger text", M_BIG, "" }, { "Smaller text", M_SMALL, "" } };
-static const ui_menu_t menus[] = { { "File", file_items, 6 }, { "Edit", edit_items, 9 }, { "Format", fmt_items, 17 } };
+static const ui_menu_t menus[] = { { "File", file_items, 7 }, { "Edit", edit_items, 9 }, { "Format", fmt_items, 17 } };
 
 #define TB_Y   UI_MENU_H
 #define TB_H   36
@@ -75,17 +75,18 @@ static bool is_docx(const char *s) {
     int l = (int)kstrlen(s);
     return l > 5 && s[l - 5] == '.' && (s[l - 4] | 32) == 'd' && (s[l - 3] | 32) == 'o' && (s[l - 2] | 32) == 'c' && (s[l - 1] | 32) == 'x';
 }
-static void wr_save(window_t *win, wr_t *w, bool text) {
+static void wr_save(window_t *win, wr_t *w, int text) {   /* 0 native/docx by extension, 1 plain text, 2 pdf */
     uint8_t *buf = NULL; int n;
     char fname[48]; kstrcpy_n(fname, w->name, sizeof fname);
-    if (text) { buf = kmalloc((size_t)w->d->len + 1); if (!buf) return; n = rdoc_plain(w->d, (char *)buf, w->d->len); }
+    if (text == 2) { size_t pn = 0; n = pdf_export(w->d, &buf, &pn) ? (int)pn : -1; }
+    else if (text) { buf = kmalloc((size_t)w->d->len + 1); if (!buf) return; n = rdoc_plain(w->d, (char *)buf, w->d->len); }
     else if (is_docx(fname)) { size_t dn = 0; n = docx_export(w->d, &buf, &dn) ? (int)dn : -1; }
     else n = rdoc_save_native(w->d, &buf);
     if (n < 0) { kstrcpy_n(w->msg, "out of memory", sizeof w->msg); return; }
     bool ok = fs_write_file(w->dir, fname, buf, (uint32_t)n);
     kfree(buf);
-    if (ok && !text) { w->d->modified = false; kstrcpy_n(w->msg, "saved", sizeof w->msg); }
-    else if (ok) kstrcpy_n(w->msg, "text exported", sizeof w->msg);
+    if (ok && text == 0) { w->d->modified = false; kstrcpy_n(w->msg, "saved", sizeof w->msg); }
+    else if (ok) kstrcpy_n(w->msg, text == 2 ? "PDF exported" : "text exported", sizeof w->msg);
     else kstrcpy_n(w->msg, "save failed", sizeof w->msg);
     set_title(win, w);
 }
@@ -108,14 +109,23 @@ static void cb_save(window_t *win, uint32_t dir, const char *name) {
     wr_t *w = win->priv;
     w->dir = dir; kstrcpy_n(w->name, name, sizeof w->name);
     if (!has_dot(w->name)) { int l = (int)kstrlen(w->name); if (l < 40) kstrcpy_n(w->name + l, ".FWD", 5); }
-    wr_save(win, w, false);
+    wr_save(win, w, 0);
+}
+static void cb_exppdf(window_t *win, uint32_t dir, const char *name) {
+    wr_t *w = win->priv;
+    char keep[48]; uint32_t kd = w->dir; kstrcpy_n(keep, w->name, sizeof keep);
+    w->dir = dir; kstrcpy_n(w->name, name, sizeof w->name);
+    if (!has_dot(w->name)) { int l = (int)kstrlen(w->name); if (l < 40) kstrcpy_n(w->name + l, ".PDF", 5); }
+    wr_save(win, w, 2);
+    w->dir = kd; kstrcpy_n(w->name, keep, sizeof w->name);
+    set_title(win, w);
 }
 static void cb_export(window_t *win, uint32_t dir, const char *name) {
     wr_t *w = win->priv;
     char keep[48]; uint32_t kd = w->dir; kstrcpy_n(keep, w->name, sizeof keep);
     w->dir = dir; kstrcpy_n(w->name, name, sizeof w->name);
     if (!has_dot(w->name)) { int l = (int)kstrlen(w->name); if (l < 40) kstrcpy_n(w->name + l, ".TXT", 5); }
-    wr_save(win, w, true);
+    wr_save(win, w, 1);
     w->dir = kd; kstrcpy_n(w->name, keep, sizeof w->name);
     set_title(win, w);
 }
@@ -126,8 +136,9 @@ static void act(window_t *win, wr_t *w, int id) {
     switch (id) {
     case M_NEW: rdoc_clear(d); w->name[0] = 0; w->scroll = 0; break;
     case M_OPEN: ui_filedlg(win->x + 40, win->y + 40, false, w->dir, NULL, win, cb_open); return;
-    case M_SAVE: if (w->name[0]) wr_save(win, w, false); else ui_filedlg(win->x + 40, win->y + 40, true, w->dir, "DOC.FWD", win, cb_save); return;
+    case M_SAVE: if (w->name[0]) wr_save(win, w, 0); else ui_filedlg(win->x + 40, win->y + 40, true, w->dir, "DOC.FWD", win, cb_save); return;
     case M_SAVEAS: ui_filedlg(win->x + 40, win->y + 40, true, w->dir, w->name[0] ? w->name : "DOC.FWD", win, cb_save); return;
+    case M_EXPPDF: ui_filedlg(win->x + 40, win->y + 40, true, w->dir, "DOC.PDF", win, cb_exppdf); return;
     case M_EXPTXT: ui_filedlg(win->x + 40, win->y + 40, true, w->dir, "DOC.TXT", win, cb_export); return;
     case M_UNDO: rdoc_undo(d); break;
     case M_REDO: rdoc_redo(d); break;

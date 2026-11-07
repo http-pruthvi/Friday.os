@@ -80,6 +80,7 @@ int     rdoc_pick_color(uint32_t rgb);                           /* nearest pale
 /* Word documents (fmt_docx.c) */
 bool    docx_export(const rdoc_t *d, uint8_t **out, size_t *n);  /* kmalloc'd .docx file, caller kfree's */
 bool    docx_import(rdoc_t *d, const uint8_t *buf, size_t len);
+bool    pdf_export(const rdoc_t *d, uint8_t **out, size_t *n);   /* fmt_pdf.c: A4 PDF, kmalloc'd, caller kfree's */
 
 extern const uint32_t RD_PALETTE[16];
 #endif
