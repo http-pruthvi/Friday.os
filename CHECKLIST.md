@@ -168,6 +168,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-07 VirtualBox test by Pruthvi of the Writer v0.4 VDI (reported "sab theek chala" + "shutdown ab kaam karta hai")
+- VERIFIED in VirtualBox: ACPI shutdown fix (VM powers off, no freeze); Writer .docx open/save, PDF export and the unsaved-changes prompt worked (he reported no problems).
+- STILL UNKNOWN: sound on VirtualBox (he did not report it this time; `audio` terminal command output never received), launcher scroll with 41 apps, file-dialog subfolders.
+
 ### 2026-11-07 Writer v0.4: unsaved-changes prompt (+ new `can_close` hook in window_t)
 - DONE: closing the Writer, File > New or File > Open with unsaved changes shows "Save changes to X?" with Save / Don't save / Cancel (mouse, Enter = Save, Esc = Cancel). Save with no name opens the Save As dialog and then continues the pending action. New generic hook `window_t.can_close` (wm title-bar close button calls it; return false to veto, then set `close_req` to close later) - other apps can use it.
 - Verified in QEMU: type text -> click red close button -> prompt appears; "Don't save" closes the window and leaves the other windows alone.
