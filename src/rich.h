@@ -70,5 +70,16 @@ int     rdoc_find(rdoc_t *d, const char *needle, int from, bool select);   /* ca
 /* native file format (FWD1) */
 int     rdoc_save_native(const rdoc_t *d, uint8_t **out);       /* kmalloc'd buffer, caller kfree's; returns size or -1 */
 bool    rdoc_load_native(rdoc_t *d, const uint8_t *buf, int n);
+/* building a document from an importer (docx etc.) */
+void    rdoc_import_text(rdoc_t *d, const char *s, int n, uint16_t style);   /* append at the end (no undo) */
+void    rdoc_import_break(rdoc_t *d, rpara_t pa_of_finished, uint16_t mark_style);   /* finish the current paragraph, start a new one */
+void    rdoc_import_done(rdoc_t *d, rpara_t pa_of_last);
+int     rdoc_pick_size(int pt);                                  /* nearest WF_PT index */
+int     rdoc_pick_color(uint32_t rgb);                           /* nearest palette index */
+
+/* Word documents (fmt_docx.c) */
+bool    docx_export(const rdoc_t *d, uint8_t **out, size_t *n);  /* kmalloc'd .docx file, caller kfree's */
+bool    docx_import(rdoc_t *d, const uint8_t *buf, size_t len);
+
 extern const uint32_t RD_PALETTE[16];
 #endif

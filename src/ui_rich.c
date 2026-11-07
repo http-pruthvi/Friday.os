@@ -591,3 +591,30 @@ bool rdoc_load_native(rdoc_t *d, const uint8_t *b, int n) {
     d->len = len; d->npa = npa; d->caret = d->anchor = 0; d->dirty = true; d->modified = false;
     return true;
 }
+
+/* ---------- importer helpers (append-only, O(1) per call) ---------- */
+void rdoc_import_text(rdoc_t *d, const char *s, int n, uint16_t style) {
+    if (n <= 0 || d->len > 8000000 || !grow(d, d->len + n + 1)) return;
+    memcpy(d->t + d->len, s, (size_t)n);
+    for (int i = 0; i < n; i++) d->s[d->len + i] = style;
+    d->len += n; d->dirty = true;
+}
+void rdoc_import_break(rdoc_t *d, rpara_t pa, uint16_t mark) {
+    if (d->len > 8000000 || !grow(d, d->len + 2) || !grow_pa(d, d->npa + 1)) return;
+    d->pa[d->npa - 1] = pa;
+    d->t[d->len] = '\n'; d->s[d->len] = mark; d->len++;
+    d->pa[d->npa++] = (rpara_t){ 0, 0, 0 };
+    d->dirty = true;
+}
+void rdoc_import_done(rdoc_t *d, rpara_t pa) { d->pa[d->npa - 1] = pa; d->caret = d->anchor = 0; d->dirty = true; d->modified = false; }
+int rdoc_pick_size(int pt) { int best = 0; for (int i = 0; i < WF_SIZES; i++) if ((WF_PT[i] - pt) * (WF_PT[i] - pt) < (WF_PT[best] - pt) * (WF_PT[best] - pt)) best = i; return best; }
+int rdoc_pick_color(uint32_t rgb) {
+    int best = 0; long bd = 1L << 40;
+    for (int i = 0; i < 16; i++) {
+        if (i == 8) continue;
+        long dr = (long)((rgb >> 16) & 255) - (long)((RD_PALETTE[i] >> 16) & 255), dg = (long)((rgb >> 8) & 255) - (long)((RD_PALETTE[i] >> 8) & 255), db = (long)(rgb & 255) - (long)(RD_PALETTE[i] & 255);
+        long dd = dr * dr + dg * dg + db * db;
+        if (dd < bd) { bd = dd; best = i; }
+    }
+    return best;
+}
