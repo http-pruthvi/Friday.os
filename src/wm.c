@@ -317,7 +317,7 @@ bool wm_mouse(int mx, int my, int buttons, int dz) {
                     int dx = mx - tl_cx(w, k), dy = my - cy;
                     hit[k] = dx * dx + dy * dy <= 8 * 8;
                 }
-                if (hit[0]) wm_close(w);
+                if (hit[0]) { if (!w->can_close || w->can_close(w)) wm_close(w); }
                 else if (hit[1]) w->minimized = true;
                 else if (hit[2]) win_toggle_max(w);
                 else if (buttons & 1) {

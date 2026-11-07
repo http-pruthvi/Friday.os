@@ -313,6 +313,7 @@ struct window {
     int  minw, minh;                 /* minimum outer size for resizable windows */
     bool maxed; int sx, sy, sw, sh;  /* maximize state (wm) */
     bool close_req;                  /* set by a window to ask the wm to close it safely (handled after the poll loop) */
+    bool (*can_close)(window_t *);   /* optional: called when the user clicks the close button; return false to veto (the app shows its own prompt, then sets close_req) */
     bool want_hover;                 /* also deliver ev=0 moves while no button is pressed (menus, hover effects) */
 };
 
