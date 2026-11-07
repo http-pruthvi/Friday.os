@@ -28,6 +28,7 @@ typedef struct {
     bool find_open; ui_field_t find; int popup;           /* popup: 0 none, 1 text colour, 2 highlight */
     bool dragging; int words, chars; char msg[40];
     int click_n; uint64_t click_t; int click_pos;
+    int confirm, after;                                   /* confirm: pending unsaved-changes prompt (1 close, 2 new, 3 open); after: action to run once a Save As finishes */
 } wr_t;
 
 /* geometry of the page area */
@@ -90,6 +91,15 @@ static void wr_save(window_t *win, wr_t *w, int text) {   /* 0 native/docx by ex
     else kstrcpy_n(w->msg, "save failed", sizeof w->msg);
     set_title(win, w);
 }
+static void cb_open(window_t *win, uint32_t dir, const char *name);
+static void cb_save(window_t *win, uint32_t dir, const char *name);
+static void do_new(wr_t *w) { rdoc_clear(w->d); w->name[0] = 0; w->scroll = 0; w->msg[0] = 0; }
+static void perform(window_t *win, wr_t *w, int what) {
+    if (what == 1) win->close_req = true;
+    else if (what == 2) { do_new(w); after_edit(win, w, false); }
+    else if (what == 3) ui_filedlg(win->x + 40, win->y + 40, false, w->dir, NULL, win, cb_open);
+}
+static bool guard(wr_t *w, int what) { if (w->d->modified) { w->confirm = what; return true; } return false; }
 static void cb_open(window_t *win, uint32_t dir, const char *name) {
     wr_t *w = win->priv;
     fs_dirent_t e;
@@ -110,6 +120,7 @@ static void cb_save(window_t *win, uint32_t dir, const char *name) {
     w->dir = dir; kstrcpy_n(w->name, name, sizeof w->name);
     if (!has_dot(w->name)) { int l = (int)kstrlen(w->name); if (l < 40) kstrcpy_n(w->name + l, ".FWD", 5); }
     wr_save(win, w, 0);
+    if (w->after && !w->d->modified) { int a = w->after; w->after = 0; perform(win, w, a); }
 }
 static void cb_exppdf(window_t *win, uint32_t dir, const char *name) {
     wr_t *w = win->priv;
@@ -133,9 +144,10 @@ static void cb_export(window_t *win, uint32_t dir, const char *name) {
 /* ---------- actions ---------- */
 static void act(window_t *win, wr_t *w, int id) {
     rdoc_t *d = w->d;
+    w->after = 0;
     switch (id) {
-    case M_NEW: rdoc_clear(d); w->name[0] = 0; w->scroll = 0; break;
-    case M_OPEN: ui_filedlg(win->x + 40, win->y + 40, false, w->dir, NULL, win, cb_open); return;
+    case M_NEW: if (guard(w, 2)) return; do_new(w); break;
+    case M_OPEN: if (guard(w, 3)) return; perform(win, w, 3); return;
     case M_SAVE: if (w->name[0]) wr_save(win, w, 0); else ui_filedlg(win->x + 40, win->y + 40, true, w->dir, "DOC.FWD", win, cb_save); return;
     case M_SAVEAS: ui_filedlg(win->x + 40, win->y + 40, true, w->dir, w->name[0] ? w->name : "DOC.FWD", win, cb_save); return;
     case M_EXPPDF: ui_filedlg(win->x + 40, win->y + 40, true, w->dir, "DOC.PDF", win, cb_exppdf); return;
@@ -202,6 +214,28 @@ static void draw_align_icon(int x, int y, int al) {
         gfx_fill_rect(lx, y + k * 4, lw, 2, COL_INK);
     }
 }
+
+#define CF_W 380
+#define CF_H 130
+static void confirm_draw(wr_t *w, int cx, int cy, int mx, int my) {
+    int bx = (w->cw - CF_W) / 2, by = (w->ch - CF_H) / 2;
+    gfx_fill_rect_a(cx, cy, w->cw, w->ch, 0x00000000, 70);
+    gfx_rrect(cx + bx, cy + by, CF_W, CF_H, 12, COL_WIN, 255);
+    char t[80]; ksnprintf(t, sizeof t, "Save changes to \"%s\"?", w->name[0] ? w->name : "Untitled");
+    gfx_text(&font_ub, cx + bx + 20, cy + by + 18, t, COL_INK);
+    gfx_text(&font_ui, cx + bx + 20, cy + by + 44, "Your changes will be lost if you don't save them.", COL_INK2);
+    ui_button(cx + bx + 16, cy + by + 84, 100, 30, "Save", true, ui_hit(bx + 16, by + 84, 100, 30, mx, my));
+    ui_button(cx + bx + 126, cy + by + 84, 130, 30, "Don't save", false, ui_hit(bx + 126, by + 84, 130, 30, mx, my));
+    ui_button(cx + bx + 266, cy + by + 84, 98, 30, "Cancel", false, ui_hit(bx + 266, by + 84, 98, 30, mx, my));
+}
+static void confirm_do(window_t *win, wr_t *w, int choice) {      /* 0 save, 1 don't save, 2 cancel */
+    int what = w->confirm; w->confirm = 0;
+    if (choice == 2) return;
+    if (choice == 1) { w->d->modified = false; perform(win, w, what); return; }
+    if (w->name[0]) { wr_save(win, w, 0); if (!w->d->modified) perform(win, w, what); }
+    else { w->after = what; ui_filedlg(win->x + 40, win->y + 40, true, w->dir, "DOC.FWD", win, cb_save); }
+}
+static bool wr_can_close(window_t *win) { wr_t *w = win->priv; if (w->d->modified) { w->confirm = 1; return false; } return true; }
 
 static void wr_draw(window_t *win, int cx, int cy) {
     wr_t *w = win->priv;
@@ -278,10 +312,12 @@ static void wr_draw(window_t *win, int cx, int cy) {
         }
     }
     ui_menubar_draw(&w->bar, cx, cy, w->cw);
+    if (w->confirm) confirm_draw(w, cx, cy, mouse.x - cx, mouse.y - cy);
 }
 
 static void wr_key(window_t *win, int ch) {
     wr_t *w = win->priv;
+    if (w->confirm) { if (ch == 10) confirm_do(win, w, 0); else if (ch == 27) confirm_do(win, w, 2); return; }
     if (w->popup) { w->popup = 0; if (ch == 27) return; }
     if (w->find_open && w->find.focus) {
         if (ch == 27) { w->find_open = false; w->find.focus = false; relayout(w); return; }
@@ -302,6 +338,15 @@ static void wr_key(window_t *win, int ch) {
 static void wr_mouse(window_t *win, int lx, int ly, int buttons, int ev) {
     wr_t *w = win->priv;
     rdoc_t *d = w->d;
+    if (w->confirm) {
+        if (ev == 1 && (buttons & 1)) {
+            int bx = (w->cw - CF_W) / 2, by = (w->ch - CF_H) / 2;
+            if (ui_hit(bx + 16, by + 84, 100, 30, lx, ly)) confirm_do(win, w, 0);
+            else if (ui_hit(bx + 126, by + 84, 130, 30, lx, ly)) confirm_do(win, w, 1);
+            else if (ui_hit(bx + 266, by + 84, 98, 30, lx, ly)) confirm_do(win, w, 2);
+        }
+        return;
+    }
     int vy = top_y(w), vh = view_h(w);
     int r = ui_menubar_mouse(&w->bar, lx, ly, buttons, ev);
     if (r >= 0) { w->popup = 0; act(win, w, r); return; }
@@ -386,7 +431,7 @@ window_t *app_writer(int x, int y) {
     w->dir = fs_root(); w->bar.menus = menus; w->bar.nmenus = 3; w->bar.open = -1; w->bar.hot = -1;
     win->x = x; win->y = y; win->w = 880; win->h = 520 + TITLE_H;
     w->cw = win->w - 2; w->ch = win->h - TITLE_H - 1;
-    win->draw = wr_draw; win->key = wr_key; win->mouse = wr_mouse; win->wheel = wr_wheel; win->destroy = wr_destroy; win->resize = wr_resize;
+    win->draw = wr_draw; win->key = wr_key; win->mouse = wr_mouse; win->wheel = wr_wheel; win->destroy = wr_destroy; win->resize = wr_resize; win->can_close = wr_can_close;
     win->minw = 560; win->minh = 380; win->want_hover = true; win->priv = w;
     relayout(w); set_title(win, w);
     return win;
