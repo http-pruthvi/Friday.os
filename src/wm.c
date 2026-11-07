@@ -25,9 +25,12 @@ void wm_open(window_t *w) {
     if (zn < MAX_WIN) { w->app = -1; z[zn++] = w; } else { if (w->destroy) w->destroy(w); kfree(w->priv); kfree(w); }
 }
 
+bool wm_alive(window_t *w) { for (int i = 0; i < zn; i++) if (z[i] == w) return true; return false; }
+
 bool wm_poll(void) {
     bool d = false;
     for (int i = 0; i < zn; i++) if (z[i]->poll && z[i]->poll(z[i])) d = true;
+    for (int i = 0; i < zn; i++) if (z[i]->close_req) { wm_close(z[i]); d = true; i = -1; }     /* windows asking to close themselves */
     return d;
 }
 

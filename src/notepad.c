@@ -9,15 +9,15 @@
 #define STATH  20
 #define FINDH  34
 
-enum { M_NEW = 1, M_SAVE, M_UNDO, M_REDO, M_CUT, M_COPY, M_PASTE, M_ALL, M_FIND, M_NEXT };
+enum { M_NEW = 1, M_OPEN, M_SAVE, M_SAVEAS, M_UNDO, M_REDO, M_CUT, M_COPY, M_PASTE, M_ALL, M_FIND, M_NEXT };
 
-static const ui_menuitem_t file_items[] = { { "New", M_NEW, "" }, { "Save", M_SAVE, "Ctrl+S" } };
+static const ui_menuitem_t file_items[] = { { "New", M_NEW, "" }, { "Open...", M_OPEN, "Ctrl+O" }, { "Save", M_SAVE, "Ctrl+S" }, { "Save As...", M_SAVEAS, "" } };
 static const ui_menuitem_t edit_items[] = {
     { "Undo", M_UNDO, "Ctrl+Z" }, { "Redo", M_REDO, "Ctrl+Y" }, { NULL, 0, NULL },
     { "Cut", M_CUT, "Ctrl+X" }, { "Copy", M_COPY, "Ctrl+C" }, { "Paste", M_PASTE, "Ctrl+V" }, { "Select All", M_ALL, "Ctrl+A" }, { NULL, 0, NULL },
     { "Find...", M_FIND, "Ctrl+F" }, { "Find Next", M_NEXT, "Enter in Find" },
 };
-static const ui_menu_t menus[] = { { "File", file_items, 2 }, { "Edit", edit_items, 10 } };
+static const ui_menu_t menus[] = { { "File", file_items, 4 }, { "Edit", edit_items, 10 } };
 
 typedef struct {
     uint32_t dir;
@@ -68,12 +68,34 @@ static void find_next(np_t *n) {
     kstrcpy_n(n->msg, "not found", sizeof n->msg);
 }
 
-static void act(np_t *n, int id) {
+static void np_load(window_t *w, np_t *n, uint32_t dir, const char *name) {
+    fs_dirent_t e;
+    if (!fs_find(dir, name, &e) || e.is_dir || e.size >= CAP) { kstrcpy_n(n->msg, e.size >= CAP ? "file too big" : "cannot open", sizeof n->msg); return; }
+    char *tmp = kmalloc(e.size + 1);
+    if (!tmp) return;
+    int got = fs_read_file(e.cluster, e.size, tmp, e.size), len = 0;
+    for (int i = 0; i < got; i++) if (tmp[i] != '\r') tmp[len++] = tmp[i];      /* normalise CRLF */
+    ued_set_text(n->ed, tmp, len);
+    kfree(tmp);
+    n->dir = dir; kstrcpy_n(n->name, name, sizeof n->name); n->top = 0; n->msg[0] = 0;
+    ksnprintf(w->title, sizeof w->title, "Notepad - %s", name);
+}
+static void np_opened(window_t *w, uint32_t dir, const char *name) { np_load(w, w->priv, dir, name); }
+static void np_saved_as(window_t *w, uint32_t dir, const char *name) {
+    np_t *n = w->priv;
+    n->dir = dir; kstrcpy_n(n->name, name, sizeof n->name);
+    np_save(n);
+    ksnprintf(w->title, sizeof w->title, "Notepad - %s", name);
+}
+
+static void act(window_t *w, np_t *n, int id) {
     ued_t *e = n->ed;
     n->msg[0] = 0;
     switch (id) {
     case M_NEW: ued_set_text(e, "", 0); n->name[0] = 0; n->top = 0; break;
-    case M_SAVE: np_save(n); break;
+    case M_OPEN: ui_filedlg(w->x + 40, w->y + 40, false, n->dir, NULL, w, np_opened); break;
+    case M_SAVE: if (n->name[0]) np_save(n); else ui_filedlg(w->x + 40, w->y + 40, true, n->dir, "NOTE.TXT", w, np_saved_as); break;
+    case M_SAVEAS: ui_filedlg(w->x + 40, w->y + 40, true, n->dir, n->name[0] ? n->name : "NOTE.TXT", w, np_saved_as); break;
     case M_UNDO: ued_undo(e); break;
     case M_REDO: ued_redo(e); break;
     case M_CUT: ued_key(e, KEY_CTRL | 'x', 1); break;
@@ -149,8 +171,9 @@ static void np_key(window_t *w, int ch) {
     if (n->bar.open >= 0) { if (ch == 27) n->bar.open = -1; return; }
     if (ch & KEY_CTRL) {
         int l = ch & 0xFF;
-        if (l == 's') { np_save(n); return; }
-        if (l == 'f') { act(n, M_FIND); return; }
+        if (l == 's') { act(w, n, M_SAVE); return; }
+        if (l == 'o') { act(w, n, M_OPEN); return; }
+        if (l == 'f') { act(w, n, M_FIND); return; }
     }
     if (n->find_open && n->find.focus) {
         if (ch == 27) { n->find_open = false; n->find.focus = false; return; }
@@ -165,7 +188,7 @@ static void np_key(window_t *w, int ch) {
 static void np_mouse(window_t *w, int lx, int ly, int buttons, int ev) {
     np_t *n = w->priv;
     int r = ui_menubar_mouse(&n->bar, lx, ly, buttons, ev);
-    if (r >= 0) { act(n, r); return; }
+    if (r >= 0) { act(w, n, r); return; }
     if (r == -2) return;
     if (ui_vscroll_mouse(&n->sb, lx, ly, buttons, ev)) { n->top = n->sb.pos; return; }
     if (ev == 2 || !(buttons & 1)) { n->dragging = false; return; }
