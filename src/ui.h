@@ -56,3 +56,9 @@ typedef struct { char buf[96]; int len, caret; bool focus; } ui_field_t;
 void ui_field_draw(const ui_field_t *f, int x, int y, int w, int h);
 bool ui_field_key(ui_field_t *f, int ch);                                                 /* typing, Backspace/Delete, arrows, Home/End, Ctrl+V/A; Enter is left to the caller */
 void ui_field_click(ui_field_t *f, int x, int lx);                                        /* x = field's left edge */
+
+/* ================= file dialog (ui_filedlg.c) =================
+ * Modeless Open / Save As window. When the user confirms, cb(owner, dir, name) is called (only if owner is still open).
+ * dir = FAT32 directory cluster (use with fs_find / fs_write_file), name = 8.3-style name (upper case in save mode). */
+typedef void (*ui_file_cb)(window_t *owner, uint32_t dir, const char *name);
+void ui_filedlg(int x, int y, bool save, uint32_t dir, const char *deflt, window_t *owner, ui_file_cb cb);

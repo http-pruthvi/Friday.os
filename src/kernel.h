@@ -310,6 +310,7 @@ struct window {
     void (*resize)(window_t *, int cw, int ch);   /* non-NULL = resizable (grip + maximize); cw/ch = content size */
     int  minw, minh;                 /* minimum outer size for resizable windows */
     bool maxed; int sx, sy, sw, sh;  /* maximize state (wm) */
+    bool close_req;                  /* set by a window to ask the wm to close it safely (handled after the poll loop) */
     bool want_hover;                 /* also deliver ev=0 moves while no button is pressed (menus, hover effects) */
 };
 
@@ -323,6 +324,7 @@ void gui_close_owner(int owner);
 void wm_init(void);
 void wm_open(window_t *w);
 void wm_close(window_t *w);
+bool wm_alive(window_t *w);          /* is this window still open? */
 void wm_launch(int app);             /* APP_* below */
 int  wm_app_windows(int app);        /* how many windows of this app are open */
 void wm_toggle_app(int app);         /* focus / restore / minimize / launch (dock click) */

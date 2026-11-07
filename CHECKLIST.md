@@ -168,6 +168,12 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-07 Week 1 part 5: file dialog (Open / Save As)
+- DONE: `ui_filedlg(x,y,save,dir,deflt,owner,cb)` in ui_filedlg.c (folder list, folders first, ".." up, scrollbar, wheel/keys, double-click, name field in save mode, Open/Save + Cancel). New window flag `close_req` (wm closes the window after the poll loop, so a dialog can close itself safely) and `wm_alive()` (callback only runs if the owner window still exists). Notepad: File > Open... (Ctrl+O), Save (asks for a name if none, Ctrl+S), Save As..., title shows the file name, CRLF normalised on open.
+- QEMU: dialog opens; keyboard selection; opened limine.conf from the root; Save with default NOTE.TXT then dialog reopened; 0 kernel exceptions.
+- NOT verified: navigating into subfolders (path label shows "(subfolder)" when started inside a folder), saving into a subfolder, mouse clicks/double-click in the dialog, scrollbar drag in the dialog, name field editing (only default name used), overwriting an existing file, VirtualBox.
+- Pruthvi's apps can use `ui_filedlg` now (see ui.h).
+
 ### 2026-11-06 First VirtualBox test by Pruthvi + ACPI shutdown fix
 - VirtualBox result (Pruthvi): boots straight to the desktop; apps work; menu hover works; launcher problem seen (may have been the old VDI - needs recheck with the "41 apps" counter build); Music gives NO sound; Shutdown (power menu) FREEZES.
 - FIX (not yet verified in VirtualBox): shutdown now reads the real ACPI tables (Limine RSDP -> RSDT/XSDT -> FADT PM1a/PM1b ports + DSDT `_S5_` sleep type) instead of guessing port 0x4004. Limine base revision 3 does not map ACPI memory in the HHDM, so tables are mapped with vmm_map_mmio (first attempt faulted at boot - found by QEMU test). QEMU: serial prints `acpi: pm1a=0x604 slp=0` and "shutdown confirm" exits QEMU. Old port guesses kept as fallback.
