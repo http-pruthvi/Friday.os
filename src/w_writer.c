@@ -1,6 +1,6 @@
 #include "rich.h"
 
-/* Friday Writer: rich text documents (native .FWD format; .docx import/export and PDF export come later). */
+/* Friday Writer: rich text documents (native .FWD and Word .docx; PDF export comes later). */
 enum { M_NEW = 1, M_OPEN, M_SAVE, M_SAVEAS, M_EXPTXT, M_UNDO, M_REDO, M_CUT, M_COPY, M_PASTE, M_ALL, M_FIND,
        M_BOLD, M_ITAL, M_UND, M_STRIKE, M_LEFT, M_CENTER, M_RIGHT, M_JUST, M_BUL, M_NUM, M_IND, M_OUTD, M_BIG, M_SMALL };
 
@@ -71,16 +71,21 @@ static void after_edit(window_t *win, wr_t *w, bool keep_visible) {
 
 /* ---------- files ---------- */
 static bool has_dot(const char *s) { for (; *s; s++) if (*s == '.') return true; return false; }
+static bool is_docx(const char *s) {
+    int l = (int)kstrlen(s);
+    return l > 5 && s[l - 5] == '.' && (s[l - 4] | 32) == 'd' && (s[l - 3] | 32) == 'o' && (s[l - 2] | 32) == 'c' && (s[l - 1] | 32) == 'x';
+}
 static void wr_save(window_t *win, wr_t *w, bool text) {
     uint8_t *buf = NULL; int n;
     char fname[48]; kstrcpy_n(fname, w->name, sizeof fname);
     if (text) { buf = kmalloc((size_t)w->d->len + 1); if (!buf) return; n = rdoc_plain(w->d, (char *)buf, w->d->len); }
+    else if (is_docx(fname)) { size_t dn = 0; n = docx_export(w->d, &buf, &dn) ? (int)dn : -1; }
     else n = rdoc_save_native(w->d, &buf);
     if (n < 0) { kstrcpy_n(w->msg, "out of memory", sizeof w->msg); return; }
-    int ok = fs_write_file(w->dir, fname, buf, (size_t)n);
+    bool ok = fs_write_file(w->dir, fname, buf, (uint32_t)n);
     kfree(buf);
-    if (ok >= 0 && !text) { w->d->modified = false; kstrcpy_n(w->msg, "saved", sizeof w->msg); }
-    else if (ok >= 0) kstrcpy_n(w->msg, "text exported", sizeof w->msg);
+    if (ok && !text) { w->d->modified = false; kstrcpy_n(w->msg, "saved", sizeof w->msg); }
+    else if (ok) kstrcpy_n(w->msg, "text exported", sizeof w->msg);
     else kstrcpy_n(w->msg, "save failed", sizeof w->msg);
     set_title(win, w);
 }
@@ -92,7 +97,9 @@ static void cb_open(window_t *win, uint32_t dir, const char *name) {
     if (!tmp) return;
     int got = fs_read_file(e.cluster, e.size, (char *)tmp, e.size);
     if (got < 0) got = 0;
-    if (!rdoc_load_native(w->d, tmp, got)) rdoc_set_plain(w->d, (const char *)tmp, got);
+    if (got >= 4 && tmp[0] == 'P' && tmp[1] == 'K') {
+        if (!docx_import(w->d, tmp, (size_t)got)) { kfree(tmp); kstrcpy_n(w->msg, "not a readable .docx", sizeof w->msg); return; }
+    } else if (!rdoc_load_native(w->d, tmp, got)) rdoc_set_plain(w->d, (const char *)tmp, got);
     kfree(tmp);
     w->dir = dir; kstrcpy_n(w->name, name, sizeof w->name); w->scroll = 0; w->msg[0] = 0;
     after_edit(win, w, false);

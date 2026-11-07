@@ -168,6 +168,13 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-07 Writer v0.2: .docx import + export (src/fmt_docx.c)
+- DONE: Save / Save As with a name ending `.DOCX` writes a real Word file (text, bold/italic/underline/strike, size, colour, highlight, alignment, indent, bullet + numbered lists, A4 page). Open detects any zip ("PK") and imports word/document.xml (+ numbering.xml): runs and styles, headings/Title as bold sizes, lists, alignment, indent, tables flattened to one paragraph per cell, smart quotes/dashes mapped to ASCII, other non-ASCII -> `?`.
+- Fixed: Writer save failures were never shown (`fs_write_file` returns bool).
+- Verified on host: 300 random documents export -> import roundtrip identical (text, styles, paragraph props) under ASan/UBSan; export opens in python-docx and converts to PDF in LibreOffice; docx made by python-docx imports correctly (heading, colour, italic, centered, bullet/number, table).
+- NOT verified: the Writer Open/Save As GUI path with a .docx inside QEMU/VirtualBox (only the module was tested on host), docs with images/headers/footnotes (ignored), fonts other than ASCII, very large docx (>4 MB refused).
+- Next: PDF export, unsaved-changes prompt.
+
 ### 2026-11-07 Week 2 start: Writer v0.1 (rich text engine + app)
 - DONE: Writer font family (tools/genwfonts.py -> src/wfonts.bin via .incbin; Inter Regular/Bold/Italic/BoldItalic x 8 sizes 9-36 pt; ASCII only), `gfx_clip()` rectangle, rich text engine (`rich.h`, `ui_rich.c`: per-char style, per-paragraph align/list/indent, word wrap, justify, selection, caret, up/down with remembered column, Ctrl+arrows, undo/redo snapshots with typing merge, rich clipboard + plain text to other apps, find, native .FWD save/load). Writer app (`w_writer.c`, dock + launcher icon): menus File/Edit/Format, toolbar (B/I/U/S, size -/+, text colour and highlight palettes, align L/C/R/J, bullets, numbering, indent), page view with scroll, find bar, status bar (words/chars/line/col), Open/Save/Save As via the file dialog, export as text, double-click word / triple-click paragraph select, title shows `*` when modified.
 - Verified: host ASan/UBSan fuzz of the engine (300k random edits/undo/redo/format/layout/save-load roundtrip, 0 errors); QEMU: typing, wrap, justify, italic, size +, colour popup, bullets (Enter continues list, Enter on empty bullet ends it), Save As dialog -> title/file, opening a plain .TXT file, 0 kernel exceptions.
