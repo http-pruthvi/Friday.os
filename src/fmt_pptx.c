@@ -33,16 +33,24 @@ static void ph_sp(pb_t *b, int id, const char *name, const char *ph, int x, int 
     pb_s(b, t);
 }
 enum { TX = 609600, TY = 380000, TW = 10972800, TH = 1000000, BY = 1600000, BH = 4600000 };
+static void rpr_attrs(pb_t *b, uint16_t f, int defsz, bool bold_default_off) {      /* ' sz=".." b=".." i=".."' */
+    (void)bold_default_off;
+    char t[64]; int sz = defsz + SLF_STEP(f) * 400; if (sz < 800) sz = 800;
+    ksnprintf(t, sizeof t, " sz=\"%d\"%s%s", sz, (f & SLF_BOLD) ? " b=\"1\"" : "", (f & SLF_ITALIC) ? " i=\"1\"" : ""); pb_s(b, t);
+}
+static const char *algn_of(uint16_t f, bool centred_default) { int a = SLF_ALIGN(f); return a == 1 ? "l" : a == 2 ? "ctr" : a == 3 ? "r" : centred_default ? "ctr" : "l"; }
+static void col_of(char *o, uint16_t f, const slide_t *s) { hex6(o, SLF_COL(f) ? SL_TC_RGB[SLF_COL(f)] : SL_FG_RGB[s->bg]); }
 static void slide_xml(pb_t *b, const slide_t *s) {
-    char col[8], t[600]; hex6(col, SL_FG_RGB[s->bg]);
+    char t[1000];
     pb_s(b, XH "<p:sld " NS_A " " NS_R " " NS_P "><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"");
     char bgc[8]; hex6(bgc, SL_BG_RGB[s->bg]); pb_s(b, bgc);
     pb_s(b, "\"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree>" GRP);
     bool tl = s->layout == SL_LAY_TITLE;
     /* title */
-    ksnprintf(t, sizeof t, "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Title\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph type=\"%s\"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"%d\" y=\"%d\"/><a:ext cx=\"%d\" cy=\"%d\"/></a:xfrm></p:spPr><p:txBody><a:bodyPr anchor=\"ctr\"><a:normAutofit/></a:bodyPr><a:lstStyle/><a:p><a:pPr algn=\"%s\"/><a:r><a:rPr lang=\"en-US\" sz=\"%d\" b=\"1\"><a:solidFill><a:srgbClr val=\"%s\"/></a:solidFill></a:rPr><a:t>",
-        tl ? "ctrTitle" : "title", tl ? 914400 : TX, tl ? 2200000 : TY, tl ? 10363200 : TW, tl ? 1300000 : TH, tl ? "ctr" : "l", tl ? 4400 : 3600, col);
-    pb_s(b, t); pb_esc(b, s->title, kstrlen(s->title)); pb_s(b, "</a:t></a:r></a:p></p:txBody></p:sp>");
+    ksnprintf(t, sizeof t, "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Title\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph type=\"%s\"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"%d\" y=\"%d\"/><a:ext cx=\"%d\" cy=\"%d\"/></a:xfrm></p:spPr><p:txBody><a:bodyPr anchor=\"ctr\"><a:normAutofit/></a:bodyPr><a:lstStyle/><a:p><a:pPr algn=\"%s\"/><a:r><a:rPr lang=\"en-US\"",
+        tl ? "ctrTitle" : "title", tl ? 914400 : TX, tl ? 2200000 : TY, tl ? 10363200 : TW, tl ? 1300000 : TH, algn_of(s->tf, tl));
+    pb_s(b, t); rpr_attrs(b, s->tf, tl ? 4400 : 3600, false);
+    { char tc[8], t2[80]; col_of(tc, s->tf, s); ksnprintf(t2, sizeof t2, "><a:solidFill><a:srgbClr val=\"%s\"/></a:solidFill></a:rPr><a:t>", tc); pb_s(b, t2); } pb_esc(b, s->title, kstrlen(s->title)); pb_s(b, "</a:t></a:r></a:p></p:txBody></p:sp>");
     if (s->layout != SL_LAY_TITLEONLY) {
         ksnprintf(t, sizeof t, "<p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Content\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph %s/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"%d\" y=\"%d\"/><a:ext cx=\"%d\" cy=\"%d\"/></a:xfrm></p:spPr><p:txBody><a:bodyPr><a:normAutofit/></a:bodyPr><a:lstStyle/>",
             tl ? "type=\"subTitle\" idx=\"1\"" : "idx=\"1\"", tl ? 914400 : TX, tl ? 3700000 : BY, tl ? 10363200 : TW, tl ? 1800000 : BH);
@@ -52,10 +60,10 @@ static void slide_xml(pb_t *b, const slide_t *s) {
             const char *e = p; while (*e && *e != '\n') e++;
             if (e > p) {
                 any = true;
-                if (tl) pb_s(b, "<a:p><a:pPr marL=\"0\" indent=\"0\" algn=\"ctr\"><a:buNone/></a:pPr>");
-                else pb_s(b, "<a:p><a:pPr marL=\"342900\" indent=\"-342900\"><a:buFont typeface=\"Arial\"/><a:buChar char=\"&#8226;\"/></a:pPr>");
-                ksnprintf(t, sizeof t, "<a:r><a:rPr lang=\"en-US\" sz=\"2400\"><a:solidFill><a:srgbClr val=\"%s\"/></a:solidFill></a:rPr><a:t>", col);
-                pb_s(b, t); pb_esc(b, p, (size_t)(e - p)); pb_s(b, "</a:t></a:r></a:p>");
+                if (tl) { ksnprintf(t, sizeof t, "<a:p><a:pPr marL=\"0\" indent=\"0\" algn=\"%s\"><a:buNone/></a:pPr>", algn_of(s->bf, true)); pb_s(b, t); }
+                else { ksnprintf(t, sizeof t, "<a:p><a:pPr marL=\"342900\" indent=\"-342900\" algn=\"%s\"><a:buFont typeface=\"Arial\"/><a:buChar char=\"&#8226;\"/></a:pPr>", algn_of(s->bf, false)); pb_s(b, t); }
+                pb_s(b, "<a:r><a:rPr lang=\"en-US\""); rpr_attrs(b, s->bf, 2400, false);
+                { char tc[8], t2[80]; col_of(tc, s->bf, s); ksnprintf(t2, sizeof t2, "><a:solidFill><a:srgbClr val=\"%s\"/></a:solidFill></a:rPr><a:t>", tc); pb_s(b, t2); } pb_esc(b, p, (size_t)(e - p)); pb_s(b, "</a:t></a:r></a:p>");
             }
             if (!*e) break;
             p = e + 1;
@@ -153,6 +161,29 @@ static int near_bg(const char *hex) {
     for (int i = 0; i < SL_BGS; i++) { int d = 0; for (int sh = 0; sh < 24; sh += 8) { int a = (int)((v >> sh) & 255) - (int)((SL_BG_RGB[i] >> sh) & 255); d += a < 0 ? -a : a; } if (d < bd) { bd = d; best = i; } }
     return best;
 }
+static int near_tc(uint32_t v, uint32_t autoc) {                      /* 0 = automatic text colour */
+    if (v == autoc) return 0;
+    int best = 0, bd = 150;
+    for (int i = 1; i < 8; i++) { int d = 0; for (int sh = 0; sh < 24; sh += 8) { int a = (int)((v >> sh) & 255) - (int)((SL_TC_RGB[i] >> sh) & 255); d += a < 0 ? -a : a; } if (d < bd) { bd = d; best = i; } }
+    return best;
+}
+static uint16_t read_style(const xnode_t *tb, int defsz, bool centred_default, uint16_t base, uint32_t autoc) {   /* style of the first run / paragraph of a text body */
+    const xnode_t *p = NULL; for (const xnode_t *c = tb ? tb->child : NULL; c; c = c->next) if (nm_is(c, "p")) { p = c; break; }
+    if (!p) return base;
+    int b = (base & SLF_BOLD) != 0, it = (base & SLF_ITALIC) != 0, st = SLF_STEP(base), al = SLF_ALIGN(base), col = SLF_COL(base);
+    const xnode_t *ppr = kid(p, "pPr"); const char *a = ppr ? xml_attr(ppr, "algn") : NULL;
+    if (a) { int v = !kstrcmp(a, "l") ? 1 : !kstrcmp(a, "ctr") ? 2 : !kstrcmp(a, "r") ? 3 : 0; if (v == (centred_default ? 2 : 1)) v = 0; al = v; }
+    const xnode_t *run = kid(p, "r"), *rp = run ? kid(run, "rPr") : NULL;
+    if (rp) {
+        const char *v;
+        b = (v = xml_attr(rp, "b")) ? (v[0] == '1' || v[0] == 't') : 0;
+        it = (v = xml_attr(rp, "i")) ? (v[0] == '1' || v[0] == 't') : 0;
+        if ((v = xml_attr(rp, "sz"))) { int sz = 0; while (*v >= '0' && *v <= '9' && sz < 100000) sz = sz * 10 + (*v++ - '0'); st = (sz - defsz + (sz >= defsz ? 200 : -200)) / 400; if (st < -2) st = -2; if (st > 5) st = 5; }
+        const xnode_t *c = kid(kid(rp, "solidFill"), "srgbClr"); const char *hv = c ? xml_attr(c, "val") : NULL;
+        if (hv && kstrlen(hv) == 6) { uint32_t x = 0; for (int i = 0; i < 6; i++) { int d = hexv(hv[i]); x = (x << 4) | (uint32_t)(d < 0 ? 0 : d); } col = near_tc(x, autoc); }
+    }
+    return SLF_MK(b, it, st, al, col);
+}
 static void para_text(const xnode_t *p, char *out, int max) {         /* text of one <a:p>: runs concatenated, <a:br> = space */
     out[0] = 0; int l = 0;
     for (const xnode_t *c = p->child; c; c = c->next) {
@@ -169,12 +200,12 @@ static bool read_slide(deck_t *d, const uint8_t *xml, size_t n) {
     xnode_t *root = xml_parse((const char *)xml, n);
     if (!root) return false;
     if (d->n >= SL_MAX) { xml_free(root); return true; }
-    slide_t *s = &d->s[d->n++]; memset(s, 0, sizeof *s); s->layout = SL_LAY_BULLETS;
+    slide_t *s = &d->s[d->n++]; memset(s, 0, sizeof *s); s->layout = SL_LAY_BULLETS; s->tf = SLF_DEFAULT_BODY; s->bf = SLF_DEFAULT_BODY;
     const xnode_t *csld = kid(root, "cSld");
     const xnode_t *bg = kid(kid(csld, "bg"), "bgPr");
     const xnode_t *sf = kid(bg, "solidFill"), *clr = kid(sf, "srgbClr");
     if (clr) s->bg = (uint8_t)near_bg(xml_attr(clr, "val"));
-    bool has_title = false, has_sub = false; int blen = 0;
+    bool has_title = false, has_sub = false, bf_set = false; int blen = 0;
     const xnode_t *tree = kid(csld, "spTree");
     for (const xnode_t *sp = tree ? tree->child : NULL; sp; sp = sp->next) {
         if (!nm_is(sp, "sp")) continue;
@@ -184,6 +215,14 @@ static bool read_slide(deck_t *d, const uint8_t *xml, size_t n) {
         if (pt && !kstrcmp(pt, "ctrTitle")) has_title = true;
         if (pt && !kstrcmp(pt, "subTitle")) has_sub = true;
         const xnode_t *tb = kid(sp, "txBody");
+        if (tb) {
+            uint32_t autoc = SL_FG_RGB[s->bg]; bool any_text = false;
+            for (const xnode_t *p = tb->child; p; p = p->next) if (nm_is(p, "p") && kid(p, "r")) { any_text = true; break; }
+            if (any_text) {
+                if (is_title) s->tf = read_style(tb, (pt && !kstrcmp(pt, "ctrTitle")) ? 4400 : 3600, pt && !kstrcmp(pt, "ctrTitle"), SLF_DEFAULT_BODY, autoc);
+                else if (!bf_set) { s->bf = read_style(tb, 2400, pt && !kstrcmp(pt, "subTitle"), SLF_DEFAULT_BODY, autoc); bf_set = true; }
+            }
+        }
         for (const xnode_t *p = tb ? tb->child : NULL; p; p = p->next) {
             if (!nm_is(p, "p")) continue;
             char line[400]; para_text(p, line, sizeof line);
