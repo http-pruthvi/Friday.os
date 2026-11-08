@@ -87,6 +87,13 @@ static bool as_num(const sval_t *v, int64_t *n) {
     return false;
 }
 
+void sheet_display(const sheet_t *s, int col, int row, char *out, int max) {   /* like sheet_fmt, but long text cells are shown in full */
+    if (col >= 0 && col < SH_COLS && row >= 0 && row < SH_ROWS) {
+        const scell_t *ce = &s->c[row * SH_COLS + col];
+        if (ce->kind == 2 && ce->txt) { const char *t = ce->txt; if (t[0] == '\'') t++; kstrcpy_n(out, t, (size_t)max); return; }
+    }
+    sheet_fmt(sheet_val(s, col, row), out, max);
+}
 void sheet_fmt(const sval_t *v, char *out, int max) {
     switch (v->t) {
     case SV_EMPTY: out[0] = 0; break;
@@ -153,6 +160,87 @@ static sval_t round_to(int64_t x, int digits) {
     return v_num(x < 0 ? -r : r);
 }
 
+static bool range_arg(ev_t *e, rng_t *g) {           /* the next argument must be a plain range / cell */
+    ws(e);
+    const char *save = e->p;
+    if (try_range(e, g)) { ws(e); if (*e->p == ',' || *e->p == ')') return true; }
+    e->p = save;
+    return false;
+}
+static bool crit_match(const sval_t *cell, const sval_t *crit) {   /* SUMIF/COUNTIF criterion: 5, "x", ">5", "<>x", "<=3" */
+    char cs[40]; int op = 0; const char *rest = NULL; int64_t cn, vn;
+    if (crit->t == SV_TEXT) {
+        const char *t = crit->s;
+        if (t[0] == '>' && t[1] == '=') { op = 5; rest = t + 2; } else if (t[0] == '<' && t[1] == '=') { op = 3; rest = t + 2; }
+        else if (t[0] == '<' && t[1] == '>') { op = 1; rest = t + 2; } else if (t[0] == '>') { op = 4; rest = t + 1; }
+        else if (t[0] == '<') { op = 2; rest = t + 1; } else if (t[0] == '=') { op = 0; rest = t + 1; } else rest = t;
+        kstrcpy_n(cs, rest, sizeof cs);
+    } else { sheet_fmt(crit, cs, sizeof cs); }
+    int cmp;
+    if (sheet_parse_num(cs, &cn) && (cell->t == SV_NUM || cell->t == SV_BOOL)) { vn = cell->n; cmp = vn < cn ? -1 : vn > cn ? 1 : 0; }
+    else {
+        if (cell->t == SV_EMPTY && cs[0]) cmp = -1;
+        else if (cell->t == SV_NUM && !sheet_parse_num(cs, &cn)) cmp = op == 1 ? 1 : -2;      /* number vs text never equal */
+        else { char x[40], y[40]; sheet_fmt(cell, x, sizeof x); kstrcpy_n(y, cs, sizeof y); for (char *q = x; *q; q++) *q = up(*q); for (char *q = y; *q; q++) *q = up(*q); cmp = kstrcmp(x, y); if (cmp) cmp = cmp < 0 ? -1 : 1; }
+    }
+    if (cmp == -2) return op == 1;
+    return op == 0 ? cmp == 0 : op == 1 ? cmp != 0 : op == 2 ? cmp < 0 : op == 3 ? cmp <= 0 : op == 4 ? cmp > 0 : cmp >= 0;
+}
+static sval_t range_func(ev_t *e, const char *name) {      /* SUMIF COUNTIF VLOOKUP; e->p is just after '(' */
+    rng_t g, g2; sval_t a[3]; int na = 0; bool have2 = false;
+    bool isv = !kstrcmp(name, "VLOOKUP");
+    if (isv) {                                          /* VLOOKUP(key, range, col, [approx]) */
+        a[0] = ex(e); ws(e); if (*e->p != ',') return E_SYN; e->p++;
+        if (!range_arg(e, &g)) return E_SYN;
+        ws(e); if (*e->p != ',') return E_SYN; e->p++;
+        a[1] = ex(e); ws(e);
+        na = 2;
+        if (*e->p == ',') { e->p++; a[2] = ex(e); ws(e); na = 3; }
+    } else {                                            /* SUMIF/COUNTIF(range, criterion, [sum_range]) */
+        if (!range_arg(e, &g)) return E_SYN;
+        ws(e); if (*e->p != ',') return E_SYN; e->p++;
+        a[0] = ex(e); ws(e);
+        if (*e->p == ',') { e->p++; if (!range_arg(e, &g2)) return E_SYN; have2 = true; ws(e); }
+    }
+    if (*e->p != ')') return E_SYN;
+    e->p++;
+    if (e->skip) return v_num(0);
+    if (a[0].t == SV_ERR) return a[0];
+    if (isv) {
+        int64_t col; if (!as_num(&a[1], &col) || col < SH_S) return E_VAL;
+        int ci = (int)(col / SH_S) - 1;
+        if (g.c1 + ci > g.c2) return E_REF;
+        bool approx = true;
+        if (na == 3) { int64_t t; if (as_num(&a[2], &t)) approx = t != 0; }
+        int found = -1; int64_t kn; bool knum = as_num(&a[0], &kn) && a[0].t != SV_TEXT;
+        for (int r = g.r1; r <= g.r2; r++) {
+            sval_t v = cell_eval(e->sh, g.c1, r, 0);
+            if (v.t == SV_ERR || v.t == SV_EMPTY) continue;
+            int cmp;
+            if (knum && (v.t == SV_NUM || v.t == SV_BOOL)) cmp = v.n < kn ? -1 : v.n > kn ? 1 : 0;
+            else if (!knum && v.t == SV_TEXT) { char x[40], y[40]; sheet_fmt(&v, x, sizeof x); sheet_fmt(&a[0], y, sizeof y); for (char *q = x; *q; q++) *q = up(*q); for (char *q = y; *q; q++) *q = up(*q); cmp = kstrcmp(x, y); }
+            else continue;
+            if (!approx) { if (cmp == 0) { found = r; break; } }
+            else if (cmp <= 0) found = r; else break;
+        }
+        if (found < 0) return v_err("#N/A");
+        sval_t out = cell_eval(e->sh, g.c1 + ci, found, 0);
+        return out.t == SV_EMPTY ? v_num(0) : out;
+    }
+    int64_t sum = 0, cnt = 0;
+    bool isc = !kstrcmp(name, "COUNTIF");
+    for (int r = g.r1; r <= g.r2; r++) for (int c = g.c1; c <= g.c2; c++) {
+        sval_t v = cell_eval(e->sh, c, r, 0);
+        if (v.t == SV_ERR || !crit_match(&v, &a[0])) continue;
+        cnt++;
+        if (!isc) {
+            sval_t s = have2 ? cell_eval(e->sh, g2.c1 + (c - g.c1), g2.r1 + (r - g.r1), 0) : v;
+            if (s.t == SV_NUM && __builtin_add_overflow(sum, s.n, &sum)) return E_NUM;
+        }
+    }
+    return isc ? v_num(cnt * SH_S) : v_num(sum);
+}
+
 static sval_t func(ev_t *e, const char *name) {
     /* arguments are parsed here; e->p is just after '(' */
     agg_t a; memset(&a, 0, sizeof a);
@@ -175,6 +263,7 @@ static sval_t func(ev_t *e, const char *name) {
         int64_t r; if (!f_div(a.sum, (int64_t)a.cnt * SH_S, &r)) return E_NUM;
         return v_num(r);
     }
+    if (!kstrcmp(name, "SUMIF") || !kstrcmp(name, "COUNTIF") || !kstrcmp(name, "VLOOKUP")) return range_func(e, name);
     /* scalar functions: up to 3 args */
     sval_t args[3]; int n = 0;
     bool is_if = !kstrcmp(name, "IF");
@@ -202,8 +291,25 @@ static sval_t func(ev_t *e, const char *name) {
         if (c) return args[1];
         return n >= 3 ? args[2] : v_bool(false);
     }
+    if (!kstrcmp(name, "IFERROR")) { if (n != 2) return E_SYN; return args[0].t == SV_ERR ? args[1] : args[0]; }
     for (int i = 0; i < n; i++) if (args[i].t == SV_ERR) return args[i];
     int64_t x = 0, y = 0;
+    if (!kstrcmp(name, "LEFT") || !kstrcmp(name, "RIGHT") || !kstrcmp(name, "MID")) {
+        bool mid = name[0] == 'M';
+        if (n < (mid ? 3 : 1) || n > 3) return E_SYN;
+        char t[40]; sheet_fmt(&args[0], t, sizeof t); int len = (int)kstrlen(t);
+        int64_t p1 = 0, p2 = 0;
+        if (n >= 2 && !as_num(&args[1], &p1)) return E_VAL;
+        if (n >= 3 && !as_num(&args[2], &p2)) return E_VAL;
+        int a, k;
+        if (mid) { a = (int)(p1 / SH_S) - 1; k = (int)(p2 / SH_S); }
+        else { k = n >= 2 ? (int)(p1 / SH_S) : 1; a = name[0] == 'L' ? 0 : len - k; }
+        if (a < 0) a = 0;
+        if (k < 0) k = 0;
+        if (a > len) a = len;
+        if (a + k > len) k = len - a;
+        return v_text(t + a, k);
+    }
     if (!kstrcmp(name, "NOT")) { if (n != 1) return E_SYN; return v_bool(!is_true(&args[0])); }
     if (!kstrcmp(name, "AND") || !kstrcmp(name, "OR")) {
         if (n < 1) return E_SYN;
@@ -448,7 +554,7 @@ sheet_t *sheet_new(void) {
 }
 void sheet_clear(sheet_t *s) {
     for (int i = 0; i < SH_COLS * SH_ROWS; i++) { kfree(s->c[i].txt); memset(&s->c[i], 0, sizeof s->c[i]); }
-    s->used_cols = s->used_rows = 0; s->gen++; s->modified = false;
+    s->used_cols = s->used_rows = 0; s->gen++; s->modified = false; s->chart_type = 0;
 }
 void sheet_free(sheet_t *s) { if (!s) return; sheet_clear(s); kfree(s->c); kfree(s); }
 
@@ -498,7 +604,7 @@ static void set_raw(sheet_t *s, int col, int row, const char *text) {
     int64_t num;
     if (text[0] == '=' && n > 1) ce->kind = 3;
     else if (sheet_parse_num(text, &num)) { ce->kind = 1; ce->v = v_num(num); }
-    else { ce->kind = 2; ce->v = v_text(text, (int)n); }
+    else { ce->kind = 2; ce->v = (text[0] == '\'') ? v_text(text + 1, (int)n - 1) : v_text(text, (int)n); }
     if (col + 1 > s->used_cols) s->used_cols = col + 1;
     if (row + 1 > s->used_rows) s->used_rows = row + 1;
 }
@@ -560,6 +666,7 @@ static void sb_add(sbuf_t *b, const char *s, int n) {
 int sheet_save_native(const sheet_t *s, uint8_t **out) {
     sbuf_t b = { 0 };
     sb_add(&b, "FSH1\n", 5);
+    if (s->chart_type) { char h[64]; int l = ksnprintf(h, sizeof h, "@CHART\t%d\t%d,%d,%d,%d\n", s->chart_type, s->chart_rng[0], s->chart_rng[1], s->chart_rng[2], s->chart_rng[3]); sb_add(&b, h, l); }
     for (int r = 0; r < s->used_rows; r++) for (int c = 0; c < s->used_cols; c++) {
         const char *t = sheet_text(s, c, r);
         if (!*t) continue;
@@ -576,7 +683,14 @@ bool sheet_load_native(sheet_t *s, const uint8_t *buf, int n) {
     while (i < n) {
         int e = i; while (e < n && buf[e] != '\n') e++;
         int t = i; while (t < e && buf[t] != '\t') t++;
-        if (t < e) {
+        if (e - i > 7 && !memcmp(buf + i, "@CHART\t", 7)) {
+            int v[5], k = 0, cur = 0; bool in = false;
+            for (int p = i + 7; p <= e && k < 5; p++) {
+                if (p < e && buf[p] >= '0' && buf[p] <= '9') { cur = cur * 10 + (buf[p] - '0'); in = true; }
+                else { if (in) v[k++] = cur; cur = 0; in = false; }
+            }
+            if (k == 5 && v[0] >= 1 && v[0] <= 3 && v[1] < SH_COLS && v[3] < SH_COLS && v[2] < SH_ROWS && v[4] < SH_ROWS) { s->chart_type = v[0]; for (int q = 0; q < 4; q++) s->chart_rng[q] = v[q + 1]; }
+        } else if (t < e) {
             char name[16]; int l = t - i; if (l > 15) l = 15; memcpy(name, buf + i, (size_t)l); name[l] = 0;
             int c, r;
             if (sheet_parse_ref(name, &c, &r)) { char *tx = kmalloc((size_t)(e - t)); if (tx) { memcpy(tx, buf + t + 1, (size_t)(e - t - 1)); tx[e - t - 1] = 0; set_raw(s, c, r, tx); kfree(tx); } }
@@ -590,7 +704,7 @@ int sheet_export_csv(const sheet_t *s, uint8_t **out) {
     sbuf_t b = { 0 };
     for (int r = 0; r < s->used_rows; r++) {
         for (int c = 0; c < s->used_cols; c++) {
-            char t[40]; sheet_fmt(sheet_val(s, c, r), t, sizeof t);
+            char t[256]; sheet_display(s, c, r, t, sizeof t);
             bool q = false; for (char *p = t; *p; p++) if (*p == ',' || *p == '"' || *p == '\n') q = true;
             if (c) sb_add(&b, ",", 1);
             if (q) { sb_add(&b, "\"", 1); for (char *p = t; *p; p++) { if (*p == '"') sb_add(&b, "\"\"", 2); else sb_add(&b, p, 1); } sb_add(&b, "\"", 1); }

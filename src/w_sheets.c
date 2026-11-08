@@ -4,10 +4,11 @@
 
 /* Friday Sheets: spreadsheet app (grid, formulas, undo, CSV + native files). Engine in sheet.c. */
 
-enum { M_NEW = 1, M_OPEN, M_SAVE, M_SAVEAS, M_EXPCSV, M_UNDO, M_REDO, M_CUT, M_COPY, M_PASTE, M_CLEAR, M_FILL, M_SUM };
+enum { M_NEW = 1, M_OPEN, M_SAVE, M_SAVEAS, M_EXPCSV, M_UNDO, M_REDO, M_CUT, M_COPY, M_PASTE, M_CLEAR, M_FILL, M_SUM, M_CH_COL, M_CH_LINE, M_CH_PIE, M_CH_OFF };
 static const ui_menuitem_t file_items[] = { { "New", M_NEW, "" }, { "Open...", M_OPEN, "Ctrl+O" }, { "Save", M_SAVE, "Ctrl+S" }, { "Save As...", M_SAVEAS, "" }, { NULL, 0, NULL }, { "Export as CSV...", M_EXPCSV, "" } };
 static const ui_menuitem_t edit_items[] = { { "Undo", M_UNDO, "Ctrl+Z" }, { "Redo", M_REDO, "Ctrl+Y" }, { NULL, 0, NULL }, { "Cut", M_CUT, "Ctrl+X" }, { "Copy", M_COPY, "Ctrl+C" }, { "Paste", M_PASTE, "Ctrl+V" }, { "Clear cells", M_CLEAR, "Del" }, { NULL, 0, NULL }, { "Fill down", M_FILL, "Ctrl+D" }, { "AutoSum below", M_SUM, "" } };
-static const ui_menu_t menus[] = { { "File", file_items, 6 }, { "Edit", edit_items, 10 } };
+static const ui_menuitem_t chart_items[] = { { "Column chart", M_CH_COL, "" }, { "Line chart", M_CH_LINE, "" }, { "Pie chart", M_CH_PIE, "" }, { NULL, 0, NULL }, { "Remove chart", M_CH_OFF, "" } };
+static const ui_menu_t menus[] = { { "File", file_items, 6 }, { "Edit", edit_items, 10 }, { "Chart", chart_items, 5 } };
 
 #define FB_Y   UI_MENU_H
 #define FB_H   32
@@ -20,6 +21,9 @@ static const ui_menu_t menus[] = { { "File", file_items, 6 }, { "Edit", edit_ite
 #define STAT_H 24
 #define UNDO_MAX 30
 
+#define CH_MAXS 8
+#define CH_MAXC 24
+typedef struct { int nser, ncat; bool named, labeled; char sname[CH_MAXS][14]; char cat[CH_MAXC][14]; int64_t v[CH_MAXS][CH_MAXC]; } cd_t;
 typedef struct { uint8_t *b; int n; } snap_t;
 typedef struct {
     sheet_t *sh;
@@ -35,12 +39,15 @@ typedef struct {
     char *cp_txt; int cp_c, cp_r;                          /* last text we put on the clipboard + its origin (lets paste adjust formulas) */
     uint64_t click_t; int click_c, click_r;
     uint32_t st_gen; int st_rect[4]; int st_n; int64_t st_sum;
+    cd_t cd;
+    int tab_col;                                           /* column where a Tab-run started (Enter returns there), -1 = none */
 } sw_t;
 
 static int imin(int a, int b) { return a < b ? a : b; }
 static int imax(int a, int b) { return a > b ? a : b; }
 static int vis_rows(const sw_t *w) { int v = (w->ch - GRID_Y - STAT_H) / RH; return v < 1 ? 1 : v; }
-static int vis_cols(const sw_t *w) { int v = (w->cw - RHW - 12) / CWID; return v < 1 ? 1 : v; }
+static int panel_w(const sw_t *w) { if (!w->sh->chart_type) return 0; int p = w->cw * 4 / 10; if (p < 280) p = 280; if (p > 460) p = 460; return w->cw - p < 300 ? 0 : p; }
+static int vis_cols(const sw_t *w) { int v = (w->cw - RHW - 12 - panel_w(w)) / CWID; return v < 1 ? 1 : v; }
 static void sel_rect(const sw_t *w, int *c1, int *r1, int *c2, int *r2) {
     *c1 = imin(w->cur_c, w->anc_c); *c2 = imax(w->cur_c, w->anc_c);
     *r1 = imin(w->cur_r, w->anc_r); *r2 = imax(w->cur_r, w->anc_r);
@@ -94,7 +101,10 @@ static void commit_edit(sw_t *w, int dc, int dr) {
     if (!w->editing) return;
     w->editing = false;
     if (kstrcmp(w->ed, sheet_text(w->sh, w->cur_c, w->cur_r))) { undo_push(w); sheet_set(w->sh, w->cur_c, w->cur_r, w->ed); }
+    if (dc == 1 && dr == 0) { if (w->tab_col < 0) w->tab_col = w->cur_c; }
     move_cursor(w, dc, dr, false);
+    if (dr == 1 && dc == 0 && w->tab_col >= 0) { w->cur_c = w->anc_c = w->tab_col; ensure_visible(w); }
+    if (!(dc == 1 && dr == 0)) w->tab_col = -1;
 }
 
 static void clear_sel(sw_t *w) {
@@ -258,6 +268,16 @@ static void act(window_t *win, sw_t *w, int id) {
     case M_CLEAR: clear_sel(w); break;
     case M_FILL: fill_down(w); break;
     case M_SUM: autosum(w); break;
+    case M_CH_COL: case M_CH_LINE: case M_CH_PIE: {
+        int c1, r1, c2, r2; sel_rect(w, &c1, &r1, &c2, &r2);
+        if (c1 == c2 && r1 == r2) { c1 = 0; r1 = 0; c2 = imax(0, w->sh->used_cols - 1); r2 = imax(0, w->sh->used_rows - 1); }
+        undo_push(w);
+        w->sh->chart_type = id == M_CH_COL ? 1 : id == M_CH_LINE ? 2 : 3;
+        w->sh->chart_rng[0] = c1; w->sh->chart_rng[1] = r1; w->sh->chart_rng[2] = c2; w->sh->chart_rng[3] = r2;
+        w->sh->modified = true;
+        break;
+    }
+    case M_CH_OFF: if (w->sh->chart_type) { undo_push(w); w->sh->chart_type = 0; w->sh->modified = true; } break;
     }
     set_title(win, w);
 }
@@ -287,6 +307,131 @@ static bool sw_can_close(window_t *win) { sw_t *w = win->priv; if (w->sh->modifi
 
 /* ---------- drawing ---------- */
 static void colname(int c, char *o) { o[0] = (char)('A' + c); o[1] = 0; }
+
+/* ---------------- charts ---------------- */
+static const uint32_t CH_COL[8] = { 0x000A84FF, 0x0034C759, 0x00FF9F0A, 0x00A855F7, 0x00FF453A, 0x0064D2FF, 0x005E5CE6, 0x00FFD60A };
+static const int16_t SIN90[91] = { 0, 17, 35, 52, 70, 87, 105, 122, 139, 156, 174, 191, 208, 225, 242, 259, 276, 292, 309, 326, 342, 358, 375, 391, 407, 423, 438, 454, 469, 485, 500, 515, 530, 545, 559, 574, 588, 602, 616, 629, 643, 656, 669, 682, 695, 707, 719, 731, 743, 755, 766, 777, 788, 799, 809, 819, 829, 839, 848, 857, 866, 875, 883, 891, 899, 906, 914, 921, 927, 934, 940, 946, 951, 956, 961, 966, 970, 974, 978, 982, 985, 988, 990, 993, 995, 996, 998, 999, 999, 1000, 1000 };
+static int sin_d(int d) { d %= 360; if (d < 0) d += 360; if (d <= 90) return SIN90[d]; if (d <= 180) return SIN90[180 - d]; if (d <= 270) return -SIN90[d - 180]; return -SIN90[360 - d]; }
+static int cos_d(int d) { return sin_d(d + 90); }
+
+static void chart_collect(const sheet_t *s, cd_t *o) {
+    memset(o, 0, sizeof *o);
+    int c1 = s->chart_rng[0], r1 = s->chart_rng[1], c2 = s->chart_rng[2], r2 = s->chart_rng[3];
+    if (c2 < c1 || r2 < r1) return;
+    bool head = false;
+    for (int c = c1 + (c2 > c1 ? 1 : 0); c <= c2; c++) if (sheet_val(s, c, r1)->t == SV_TEXT) head = true;
+    int d0 = r1 + (head ? 1 : 0);
+    bool lab = false;
+    if (c2 > c1) for (int r = d0; r <= r2; r++) if (sheet_val(s, c1, r)->t == SV_TEXT) lab = true;
+    int sc = c1 + (lab ? 1 : 0);
+    o->named = head; o->labeled = lab;
+    for (int c = sc; c <= c2 && o->nser < CH_MAXS; c++) {
+        int k = o->nser++;
+        if (head) sheet_display(s, c, r1, o->sname[k], sizeof o->sname[k]); else ksnprintf(o->sname[k], sizeof o->sname[k], "%c", 'A' + c);
+        int n = 0;
+        for (int r = d0; r <= r2 && n < CH_MAXC; r++, n++) { const sval_t *v = sheet_val(s, c, r); o->v[k][n] = v->t == SV_NUM ? v->n : 0; }
+        if (n > o->ncat) o->ncat = n;
+    }
+    for (int i = 0; i < o->ncat; i++) { if (lab) sheet_display(s, c1, d0 + i, o->cat[i], sizeof o->cat[i]); else ksnprintf(o->cat[i], sizeof o->cat[i], "%d", i + 1); }
+}
+static int64_t nice_step(int64_t range) {                 /* 1/2/5 x 10^k, giving 3-5 ticks */
+    int64_t want = range / 4; if (want < 1) want = 1;
+    for (int64_t p = 1; p < (1LL << 60) / 10; p *= 10) { if (p >= want) return p; if (2 * p >= want) return 2 * p; if (5 * p >= want) return 5 * p; }
+    return want;
+}
+static int pseudo_angle(int dx, int dy) {                 /* monotone in the true angle (clockwise from 12 o'clock), 0..3999 */
+    int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy, sum = ax + ay;
+    if (!sum) return 0;
+    if (dx >= 0 && dy < 0) return ax * 1000 / sum;
+    if (dx >= 0) return 1000 + ay * 1000 / sum;
+    if (dy >= 0) return 2000 + ax * 1000 / sum;
+    return 3000 + ay * 1000 / sum;
+}
+static void draw_chart(const cd_t *d, int type, int x, int y, int w, int h) {
+    gfx_fill_rect(x, y, w, h, 0x00FFFFFF);
+    char ttl[48]; ksnprintf(ttl, sizeof ttl, "%s", type == 1 ? "Column chart" : type == 2 ? "Line chart" : "Pie chart");
+    gfx_text(&font_ub, x + 14, y + 10, ttl, COL_INK);
+    if (!d->nser || !d->ncat) { gfx_text(&font_ui, x + 14, y + 40, "Select cells with numbers, then Chart menu.", COL_INK2); return; }
+    int legend_n = type == 3 ? d->ncat : d->nser;
+    int lw = 0; for (int i = 0; i < legend_n; i++) { int tw = gfx_text_w(&font_sm, type == 3 ? d->cat[i] : d->sname[i]) + 24; if (tw > lw) lw = tw; }
+    /* legend: one row per entry under the title, wrapped left to right */
+    int lx = x + 14, ly = y + 34;
+    for (int i = 0; i < legend_n; i++) {
+        const char *nm = type == 3 ? d->cat[i] : d->sname[i];
+        int tw = gfx_text_w(&font_sm, nm) + 24;
+        if (lx + tw > x + w - 10) { lx = x + 14; ly += 18; }
+        gfx_fill_rect(lx, ly + 3, 10, 10, CH_COL[i % 8]);
+        gfx_text(&font_sm, lx + 15, ly, nm, COL_INK2);
+        lx += tw + 6;
+    }
+    int top = ly + 26;
+    if (type == 3) {
+        int64_t tot = 0; for (int i = 0; i < d->ncat; i++) if (d->v[0][i] > 0) tot += d->v[0][i] / 1000;
+        int rad = (w < h - (top - y) ? w : h - (top - y)) / 2 - 16;
+        if (tot <= 0 || rad < 10) { gfx_text(&font_ui, x + 14, top, "Nothing to draw (first column must be positive).", COL_INK2); return; }
+        int cx = x + w / 2, cy = top + rad + 8;
+        int bnd[CH_MAXC + 1]; int64_t acc = 0; bnd[0] = 0;
+        for (int i = 0; i < d->ncat; i++) {
+            if (d->v[0][i] > 0) acc += d->v[0][i] / 1000;
+            int deg = (int)(acc * 360 / tot);                  /* boundary angle, clockwise from 12 o'clock */
+            int bx = sin_d(deg), by = -cos_d(deg);
+            bnd[i + 1] = deg >= 360 ? 4000 : pseudo_angle(bx, by);
+        }
+        for (int row = -rad; row <= rad; row++) {
+            int half = 0; while ((half + 1) * (half + 1) + row * row <= rad * rad) half++;
+            int run_start = -half, run_col = -1;
+            for (int col = -half; col <= half + 1; col++) {
+                int sl = -1;
+                if (col <= half) { int pa = pseudo_angle(col, row); for (int i = 0; i < d->ncat; i++) if (d->v[0][i] > 0 && pa >= bnd[i] && pa < bnd[i + 1]) { sl = i; break; } if (sl < 0 && d->ncat) sl = d->ncat - 1; }
+                if (sl != run_col) { if (run_col >= 0 && col > run_start) gfx_fill_rect(cx + run_start, cy + row, col - run_start, 1, CH_COL[run_col % 8]); run_start = col; run_col = sl; }
+            }
+        }
+        return;
+    }
+    int x0 = x + 52, x1 = x + w - 14, y0 = top, y1 = y + h - 26;
+    if (x1 - x0 < 40 || y1 - y0 < 40) return;
+    int64_t vmin = 0, vmax = 0;
+    for (int k = 0; k < d->nser; k++) for (int i = 0; i < d->ncat; i++) { if (d->v[k][i] < vmin) vmin = d->v[k][i]; if (d->v[k][i] > vmax) vmax = d->v[k][i]; }
+    if (vmax == vmin) vmax = vmin + SH_S;
+    int64_t step = nice_step(vmax - vmin);
+    int64_t tmin = (vmin >= 0 ? 0 : -((-vmin + step - 1) / step) * step), tmax = ((vmax + step - 1) / step) * step;
+    if (tmax == tmin) tmax = tmin + step;
+    int64_t span = (tmax - tmin) / 1000; if (span < 1) span = 1;
+    #define YPOS(v) (y1 - (int)(((v) - tmin) / 1000 * (y1 - y0) / span))
+    for (int64_t t = tmin; t <= tmax; t += step) {
+        int yy = YPOS(t);
+        gfx_fill_rect(x0, yy, x1 - x0, 1, t == 0 ? COL_INK2 : 0x00E8EAEE);
+        char lb[24]; sval_t sv = { SV_NUM, t, "" }; sheet_fmt(&sv, lb, sizeof lb);
+        gfx_text(&font_sm, x0 - 6 - gfx_text_w(&font_sm, lb), yy - 7, lb, COL_INK2);
+    }
+    int cwid = (x1 - x0) / d->ncat; if (cwid < 1) cwid = 1;
+    int zero = YPOS(0);
+    for (int i = 0; i < d->ncat; i++) {
+        int cxm = x0 + i * cwid + cwid / 2;
+        int skip = (gfx_text_w(&font_sm, d->cat[i]) > cwid && (i % 2)) ? 1 : 0;
+        if (!skip || d->ncat < 8) { gfx_clip(x0 + i * cwid, y1 + 4, cwid, 16); gfx_text(&font_sm, cxm - gfx_text_w(&font_sm, d->cat[i]) / 2 < x0 + i * cwid ? x0 + i * cwid : cxm - gfx_text_w(&font_sm, d->cat[i]) / 2, y1 + 6, d->cat[i], COL_INK2); gfx_clip_reset(); }
+    }
+    if (type == 1) {
+        int bw = (cwid * 7 / 10) / d->nser; if (bw < 2) bw = 2;
+        for (int i = 0; i < d->ncat; i++) for (int k = 0; k < d->nser; k++) {
+            int bx = x0 + i * cwid + (cwid - bw * d->nser) / 2 + k * bw, yy = YPOS(d->v[k][i]);
+            int top2 = yy < zero ? yy : zero, hh = (yy < zero ? zero - yy : yy - zero); if (hh < 1 && d->v[k][i]) hh = 1;
+            gfx_fill_rect(bx, top2, bw - 1, hh, CH_COL[k % 8]);
+        }
+    } else {
+        for (int k = 0; k < d->nser; k++) {
+            int px = 0, py = 0;
+            for (int i = 0; i < d->ncat; i++) {
+                int cxm = x0 + i * cwid + cwid / 2, yy = YPOS(d->v[k][i]);
+                if (i) gfx_line(px, py, cxm, yy, CH_COL[k % 8], 2);
+                gfx_fill_rect(cxm - 3, yy - 3, 7, 7, CH_COL[k % 8]);
+                px = cxm; py = yy;
+            }
+        }
+    }
+    #undef YPOS
+}
+
 static void draw_stats(sw_t *w, int cx, int cy) {
     int c1, r1, c2, r2; sel_rect(w, &c1, &r1, &c2, &r2);
     if (w->st_gen != w->sh->gen || w->st_rect[0] != c1 || w->st_rect[1] != r1 || w->st_rect[2] != c2 || w->st_rect[3] != r2) {
@@ -301,7 +446,7 @@ static void draw_stats(sw_t *w, int cx, int cy) {
     if (w->st_n > 1 || (c1 != c2 || r1 != r2)) {
         char a[40], b[40], t[120];
         sval_t s = { SV_NUM, w->st_sum, "" }; sheet_fmt(&s, a, sizeof a);
-        sval_t av = { SV_NUM, w->st_n ? w->st_sum / w->st_n : 0, "" }; sheet_fmt(&av, b, sizeof b);
+        sval_t av = { SV_NUM, w->st_n ? (w->st_sum + (w->st_sum >= 0 ? w->st_n / 2 : -(w->st_n / 2))) / w->st_n : 0, "" }; sheet_fmt(&av, b, sizeof b);
         ksnprintf(t, sizeof t, "Sum: %s    Average: %s    Count: %d", a, b, w->st_n);
         gfx_text(&font_sm, cx + w->cw - 12 - gfx_text_w(&font_sm, t) - 10, sy + 6, t, COL_INK2);
     }
@@ -312,7 +457,7 @@ static void sw_draw(window_t *win, int cx, int cy) {
     gfx_fill_rect(cx, cy, w->cw, w->ch, 0x00FFFFFF);
     int c1, r1, c2, r2; sel_rect(w, &c1, &r1, &c2, &r2);
     int vr = vis_rows(w), vc = vis_cols(w) + 1;
-    int gx = cx + RHW, gy = cy + GRID_Y, gw = w->cw - RHW - 12, gh = w->ch - GRID_Y - STAT_H;
+    int gx = cx + RHW, gy = cy + GRID_Y, gw = w->cw - RHW - 12 - panel_w(w), gh = w->ch - GRID_Y - STAT_H;
     /* formula bar */
     gfx_fill_rect(cx, cy + FB_Y, w->cw, FB_H, COL_WIN);
     gfx_fill_rect(cx, cy + FB_Y + FB_H - 1, w->cw, 1, COL_LINE);
@@ -347,7 +492,7 @@ static void sw_draw(window_t *win, int cx, int cy) {
             gfx_fill_rect(x + CWID - 1, y, 1, RH, 0x00E8EAEE);
             const sval_t *v = sheet_val(w->sh, c, r);
             if (v->t == SV_EMPTY) continue;
-            char t[40]; sheet_fmt(v, t, sizeof t);
+            char t[96]; sheet_display(w->sh, c, r, t, sizeof t);
             int tw = gfx_text_w(&font_ui, t);
             uint32_t col = v->t == SV_ERR ? COL_RED : COL_INK;
             gfx_clip(x + 1, y, CWID - 2, RH - 1);
@@ -389,8 +534,16 @@ static void sw_draw(window_t *win, int cx, int cy) {
     gfx_fill_rect(cx + RHW - 1, gy, 1, gh, COL_LINE);
     gfx_clip_reset();
     /* scrollbar + status */
-    w->sb.x = w->cw - 12; w->sb.y = GRID_Y; w->sb.h = gh; w->sb.total = SH_ROWS; w->sb.view = vr; w->sb.pos = w->top_row;
+    w->sb.x = w->cw - 12 - panel_w(w); w->sb.y = GRID_Y; w->sb.h = gh; w->sb.total = SH_ROWS; w->sb.view = vr; w->sb.pos = w->top_row;
     { ui_vscroll_t s = w->sb; s.x += cx; s.y += cy; ui_vscroll_draw(&s); }
+    if (panel_w(w)) {
+        int pw = panel_w(w), px = cx + w->cw - pw, py = cy + HDR_Y, ph = w->ch - HDR_Y - STAT_H;
+        chart_collect(w->sh, &w->cd);
+        gfx_clip(px, py, pw, ph);
+        draw_chart(&w->cd, w->sh->chart_type, px, py, pw, ph);
+        gfx_fill_rect(px, py, 1, ph, COL_LINE);
+        gfx_clip_reset();
+    }
     draw_stats(w, cx, cy);
     ui_menubar_draw(&w->bar, cx, cy, w->cw);
     if (w->confirm) confirm_draw(w, cx, cy, mx, my);
@@ -438,6 +591,7 @@ static void sw_key(window_t *win, int ch) {
         }
         return;
     }
+    if (!(ch >= 32 && ch < 127)) w->tab_col = -1;             /* typing keeps a Tab-run alive, anything else ends it */
     switch (ch) {
     case KEY_UP: move_cursor(w, 0, -1, shift); break;
     case KEY_DOWN: move_cursor(w, 0, 1, shift); break;
@@ -470,15 +624,16 @@ static void sw_mouse(window_t *win, int lx, int ly, int buttons, int ev) {
     int r = ui_menubar_mouse(&w->bar, lx, ly, buttons, ev);
     if (r >= 0) { act(win, w, r); return; }
     if (r == -2) return;
-    w->sb.x = w->cw - 12; w->sb.y = GRID_Y; w->sb.h = w->ch - GRID_Y - STAT_H; w->sb.total = SH_ROWS; w->sb.view = vis_rows(w); w->sb.pos = w->top_row;
+    w->sb.x = w->cw - 12 - panel_w(w); w->sb.y = GRID_Y; w->sb.h = w->ch - GRID_Y - STAT_H; w->sb.total = SH_ROWS; w->sb.view = vis_rows(w); w->sb.pos = w->top_row;
     if (ui_vscroll_mouse(&w->sb, lx, ly, buttons, ev)) { w->top_row = w->sb.pos; return; }
     if (ev == 2 || !(buttons & 1)) { w->drag = false; return; }
     int gc = -1, gr = -1;
-    bool in_grid = lx >= RHW && lx < w->cw - 12 && ly >= GRID_Y && ly < w->ch - STAT_H;
+    bool in_grid = lx >= RHW && lx < w->cw - 12 - panel_w(w) && ly >= GRID_Y && ly < w->ch - STAT_H;
     if (in_grid) { gc = w->left_col + (lx - RHW) / CWID; gr = w->top_row + (ly - GRID_Y) / RH; if (gc >= SH_COLS) gc = SH_COLS - 1; if (gr >= SH_ROWS) gr = SH_ROWS - 1; }
     if (ev == 1) {
         if (ly >= FB_Y && ly < FB_Y + FB_H) { if (lx >= 124 && !w->editing) start_edit(w, sheet_text(w->sh, w->cur_c, w->cur_r), true); return; }
         if (w->editing) commit_edit(w, 0, 0);
+        w->tab_col = -1;
         if (in_grid) {
             bool shift = kbd_shift_down();
             bool dbl = ticks - w->click_t < 40 && w->click_c == gc && w->click_r == gr;
@@ -521,7 +676,8 @@ window_t *app_sheets(int x, int y) {
     if (!win || !w) { kfree(win); kfree(w); return NULL; }
     w->sh = sheet_new();
     if (!w->sh) { kfree(win); kfree(w); return NULL; }
-    w->dir = fs_root(); w->bar.menus = menus; w->bar.nmenus = 2; w->bar.open = -1; w->bar.hot = -1;
+    w->tab_col = -1;
+    w->dir = fs_root(); w->bar.menus = menus; w->bar.nmenus = 3; w->bar.open = -1; w->bar.hot = -1;
     win->x = x; win->y = y; win->w = 900; win->h = 540 + TITLE_H;
     w->cw = win->w - 2; w->ch = win->h - TITLE_H - 1;
     win->draw = sw_draw; win->key = sw_key; win->mouse = sw_mouse; win->wheel = sw_wheel; win->destroy = sw_destroy; win->resize = sw_resize; win->can_close = sw_can_close;

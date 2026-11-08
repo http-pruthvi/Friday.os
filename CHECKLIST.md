@@ -168,6 +168,15 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-08 Sheets v0.2: charts, more functions, Excel-style Tab/Enter; file dialog fix
+- DONE: Chart menu: Column, Line, Pie chart from the selected range (single cell = whole used range). First row = series names and first column = labels when they are text; up to 8 series x 24 categories; live (updates when cells change); shown in a right-hand panel; the chart definition is saved in the native .FSH file (not in .xlsx / .csv). Undo covers chart changes.
+- DONE: new functions SUMIF, COUNTIF (criteria like ">5", "<>x", "apple", 4), VLOOKUP (exact or approximate), IFERROR, LEFT, RIGHT, MID; #N/A error; long text cells shown in full; a leading ' makes text out of "=..." . Tab then Enter returns to the column where the Tab run started (like Excel). Selection average is rounded.
+- DONE: file dialog: the prefilled Save-As name is "selected": the first typed character replaces it (before, typing appended to BOOK.FSH).
+- Verified on host: engine tests for all new functions + chart save/load roundtrip, ASan clean; perf unchanged.
+- Verified in QEMU: column, line and pie chart screenshots look right (pie slices match 120/150/90/200 shares); Tab/Enter data entry; Save As with a typed name "Q1.XLSX" replaces the default and saves.
+- NOT verified: opening saved files again through the Open dialog, Export CSV, copy/paste with formula shifting, Fill down, AutoSum, VirtualBox for all of it. Not done: charts inside .xlsx, cell formatting (bold, colours, number formats, column widths), sort/filter, pie percentages / data labels, axis titles.
+- Next: cell formatting (bold, alignment, colours, number formats, column width) incl. .xlsx styles; then Slides.
+
 ### 2026-11-08 Sheets v0.1 (new app "Sheets": grid, formulas, undo, CSV / native / .xlsx) - src/sheet.c, w_sheets.c, fmt_xlsx.c
 - DONE: 26 columns x 500 rows grid, click/drag/Shift+arrows selection, column/row header select, formula bar, typing replaces / Enter edits, Tab/Enter move, copy/cut/paste (formulas shift their relative refs when pasted from Sheets), Fill down (Ctrl+D), AutoSum, Del clears, 30-step undo/redo, selection Sum / Average / Count in the status bar, unsaved-changes prompt (same as Writer), dock icon + launcher entry.
 - Formulas (integer maths, 6 decimals, no float): + - * / % ^, comparisons, & text join, SUM AVERAGE MIN MAX COUNT COUNTA PRODUCT ABS INT ROUND MOD POWER SQRT IF AND OR NOT LEN UPPER, TRUE/FALSE, A1 / $A$1 / ranges. Errors: #DIV/0! #REF! #NAME? #VALUE! #NUM! #CYCLE! #ERROR!. Recalculation is an iterative dependency walk (no deep recursion, cycles detected).
