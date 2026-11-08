@@ -343,7 +343,7 @@ extern const uapp_t u_apps[];
 extern const int u_napps;
 void wm_launch_user(int i);
 
-enum { APP_TERMINAL = 0, APP_PAINT, APP_ABOUT, APP_TASKS, APP_FILES, APP_NOTEPAD, APP_BREAKOUT, APP_SETTINGS, APP_PHOTOS, APP_PLAYER, APP_BROWSER, APP_STORE, APP_WRITER, NAPPS };
+enum { APP_TERMINAL = 0, APP_PAINT, APP_ABOUT, APP_TASKS, APP_FILES, APP_NOTEPAD, APP_BREAKOUT, APP_SETTINGS, APP_PHOTOS, APP_PLAYER, APP_BROWSER, APP_STORE, APP_WRITER, APP_SHEETS, NAPPS };
 extern const char *app_names[NAPPS];
 
 /* ---- audio: Intel AC97 + chiptune sequencer + WAV (audio.c) ---- */
@@ -456,6 +456,7 @@ window_t *app_player(int x, int y, uint32_t dir, const char *name);   /* name NU
 window_t *app_photos(int x, int y, uint32_t dir, const char *name);   /* name NULL = first picture in /PICS */
 window_t *app_files(int x, int y);
 window_t *app_writer(int x, int y);
+window_t *app_sheets(int x, int y);
 window_t *app_notepad(int x, int y, uint32_t dir, const char *name);   /* name NULL = new file */
 
 /* ---- debug / panic ---- */

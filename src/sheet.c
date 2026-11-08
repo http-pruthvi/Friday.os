@@ -1,0 +1,627 @@
+#include "sheet.h"
+
+/* ---------------- helpers ---------------- */
+static char up(char c) { return (c >= 'a' && c <= 'z') ? (char)(c - 32) : c; }
+static bool isdig(char c) { return c >= '0' && c <= '9'; }
+static bool isalp(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+
+static sval_t v_num(int64_t n) { sval_t v; memset(&v, 0, sizeof v); v.t = SV_NUM; v.n = n; return v; }
+static sval_t v_bool(bool b) { sval_t v; memset(&v, 0, sizeof v); v.t = SV_BOOL; v.n = b ? 1 : 0; return v; }
+static sval_t v_err(const char *e) { sval_t v; memset(&v, 0, sizeof v); v.t = SV_ERR; kstrcpy_n(v.s, e, sizeof v.s); return v; }
+static sval_t v_text(const char *s, int n) { sval_t v; memset(&v, 0, sizeof v); v.t = SV_TEXT; if (n > 27) n = 27; memcpy(v.s, s, (size_t)n); v.s[n] = 0; return v; }
+static sval_t v_empty(void) { sval_t v; memset(&v, 0, sizeof v); return v; }
+#define E_NUM  v_err("#NUM!")
+#define E_DIV  v_err("#DIV/0!")
+#define E_VAL  v_err("#VALUE!")
+#define E_REF  v_err("#REF!")
+#define E_NAME v_err("#NAME?")
+#define E_SYN  v_err("#ERROR!")
+
+bool sheet_parse_num(const char *s, int64_t *out) {
+    while (*s == ' ') s++;
+    bool neg = false; if (*s == '-') { neg = true; s++; } else if (*s == '+') s++;
+    if (!isdig(*s) && *s != '.') return false;
+    int64_t ip = 0, fp = 0; int fd = 0; bool any = false;
+    while (isdig(*s)) { ip = ip * 10 + (*s++ - '0'); any = true; if (ip > 9000000000000LL) return false; }
+    if (*s == '.') { s++; while (isdig(*s)) { if (fd < 6) { fp = fp * 10 + (*s - '0'); fd++; } s++; any = true; } }
+    if (!any) return false;
+    while (fd < 6) { fp *= 10; fd++; }
+    while (*s == ' ') s++;
+    if (*s) return false;
+    int64_t v = ip * SH_S + fp;
+    *out = neg ? -v : v;
+    return true;
+}
+
+int sheet_cellname(int col, int row, char *out, int max) { return ksnprintf(out, (size_t)max, "%c%d", 'A' + col, row + 1); }
+
+static bool ref_at(const char **pp, int *col, int *row) {      /* [$]A[$]1 */
+    const char *p = *pp;
+    if (*p == '$') p++;
+    if (!isalp(*p)) return false;
+    int c = up(*p) - 'A'; p++;
+    if (*p == '$') p++;
+    if (!isdig(*p)) return false;
+    int r = 0; while (isdig(*p)) { if (r > 100000) return false; r = r * 10 + (*p++ - '0'); }
+    if (isalp(*p)) return false;                                  /* e.g. "A1B" is not a ref */
+    *col = c; *row = r - 1; *pp = p;
+    return true;
+}
+bool sheet_parse_ref(const char *s, int *col, int *row) {
+    const char *p = s;
+    if (!ref_at(&p, col, row)) return false;
+    return *p == 0 && *col >= 0 && *col < SH_COLS && *row >= 0 && *row < SH_ROWS;
+}
+
+/* ---------------- fixed-point arithmetic ---------------- */
+static bool f_mul(int64_t a, int64_t b, int64_t *o) {
+    int64_t t;
+    if (!__builtin_mul_overflow(a, b, &t)) { *o = (t >= 0 ? t + SH_S / 2 : t - SH_S / 2) / SH_S; return true; }
+    int64_t hi = a / SH_S, lo = a % SH_S, x, y, z;
+    if (__builtin_mul_overflow(hi, b, &x) || __builtin_mul_overflow(lo, b, &y)) return false;
+    y /= SH_S;
+    if (__builtin_add_overflow(x, y, &z)) return false;
+    *o = z; return true;
+}
+static bool f_div(int64_t a, int64_t b, int64_t *o) {            /* b != 0 */
+    int64_t t;
+    if (!__builtin_mul_overflow(a, SH_S, &t)) { *o = (t + (((t < 0) == (b < 0)) ? b / 2 : -(b / 2))) / b; return true; }
+    int64_t x = a / b, y = a % b, z, w;
+    if (__builtin_mul_overflow(x, SH_S, &z) || __builtin_mul_overflow(y, SH_S, &w)) return false;
+    w /= b;
+    if (__builtin_add_overflow(z, w, o)) return false;
+    return true;
+}
+static int64_t isqrt64(uint64_t x) { uint64_t r = 0, bit = 1ULL << 62; while (bit > x) bit >>= 2; while (bit) { if (x >= r + bit) { x -= r + bit; r = (r >> 1) + bit; } else r >>= 1; bit >>= 2; } return (int64_t)r; }
+
+/* ---------------- evaluator ---------------- */
+typedef struct { sheet_t *sh; const char *p; bool skip; int depth; } ev_t;
+static sval_t cell_eval(sheet_t *sh, int c, int r, int depth);
+static sval_t ex(ev_t *e);
+
+static void ws(ev_t *e) { while (*e->p == ' ' || *e->p == '\t') e->p++; }
+static bool as_num(const sval_t *v, int64_t *n) {
+    if (v->t == SV_NUM || v->t == SV_BOOL) { *n = v->n; return true; }
+    if (v->t == SV_EMPTY) { *n = 0; return true; }
+    if (v->t == SV_TEXT) return sheet_parse_num(v->s, n);
+    return false;
+}
+
+void sheet_fmt(const sval_t *v, char *out, int max) {
+    switch (v->t) {
+    case SV_EMPTY: out[0] = 0; break;
+    case SV_TEXT: case SV_ERR: kstrcpy_n(out, v->s, (size_t)max); break;
+    case SV_BOOL: kstrcpy_n(out, v->n ? "TRUE" : "FALSE", (size_t)max); break;
+    default: {
+        uint64_t a = v->n < 0 ? (uint64_t)(-(v->n + 1)) + 1 : (uint64_t)v->n;
+        char t[40]; int l = ksnprintf(t, sizeof t, "%s%lu.%06lu", v->n < 0 ? "-" : "", (unsigned long)(a / SH_S), (unsigned long)(a % SH_S));
+        while (l > 0 && t[l - 1] == '0') t[--l] = 0;
+        if (l > 0 && t[l - 1] == '.') t[--l] = 0;
+        kstrcpy_n(out, t, (size_t)max);
+    }
+    }
+}
+
+typedef struct { int c1, r1, c2, r2; } rng_t;
+static bool try_range(ev_t *e, rng_t *g) {                      /* A1 or A1:B9 at the cursor, not followed by '(' */
+    const char *q = e->p; int c, r;
+    if (!ref_at(&q, &c, &r)) return false;
+    g->c1 = g->c2 = c; g->r1 = g->r2 = r;
+    if (*q == ':') { const char *q2 = q + 1; int c2, r2; if (!ref_at(&q2, &c2, &r2)) return false; g->c2 = c2; g->r2 = r2; q = q2; }
+    e->p = q;
+    if (g->c1 > g->c2) { int t = g->c1; g->c1 = g->c2; g->c2 = t; }
+    if (g->r1 > g->r2) { int t = g->r1; g->r1 = g->r2; g->r2 = t; }
+    return true;
+}
+
+/* aggregate over one argument (a range or a scalar expression) */
+typedef struct { int64_t sum, mn, mx, prod; int cnt, cnta; bool err; sval_t ev; bool any; } agg_t;
+static void agg_num(agg_t *a, int64_t n) {
+    if (!a->any) { a->mn = a->mx = n; a->prod = n; a->any = true; } else { if (n < a->mn) a->mn = n; if (n > a->mx) a->mx = n; int64_t t; if (!f_mul(a->prod, n, &t)) a->err = true, a->ev = E_NUM; else a->prod = t; }
+    int64_t s; if (__builtin_add_overflow(a->sum, n, &s)) { a->err = true; a->ev = E_NUM; } else a->sum = s;
+    a->cnt++;
+}
+static void agg_arg(ev_t *e, agg_t *a) {
+    ws(e);
+    const char *save = e->p; rng_t g;
+    if (!e->skip && try_range(e, &g)) {
+        ws(e);
+        if (*e->p == ',' || *e->p == ')') {
+            for (int r = g.r1; r <= g.r2; r++) for (int c = g.c1; c <= g.c2; c++) {
+                sval_t v = cell_eval(e->sh, c, r, e->depth + 1);
+                if (v.t == SV_ERR) { if (!a->err) { a->err = true; a->ev = v; } }
+                else if (v.t == SV_NUM) agg_num(a, v.n);
+                if (v.t != SV_EMPTY) a->cnta++;
+            }
+            return;
+        }
+        e->p = save;
+    }
+    sval_t v = ex(e);
+    if (v.t == SV_ERR) { if (!a->err) { a->err = true; a->ev = v; } return; }
+    if (v.t != SV_EMPTY) a->cnta++;
+    int64_t n; if (v.t == SV_NUM || v.t == SV_BOOL) agg_num(a, v.n); else if (v.t == SV_TEXT && as_num(&v, &n)) agg_num(a, n);
+}
+
+static bool is_true(const sval_t *v) { int64_t n; if (v->t == SV_TEXT) return v->s[0] != 0; return as_num(v, &n) && n != 0; }
+
+static sval_t round_to(int64_t x, int digits) {
+    if (digits < 0) digits = 0;
+    if (digits >= 6) return v_num(x);
+    int64_t u = 1; for (int i = 0; i < 6 - digits; i++) u *= 10;
+    int64_t a = x < 0 ? -x : x, r = ((a + u / 2) / u) * u;
+    return v_num(x < 0 ? -r : r);
+}
+
+static sval_t func(ev_t *e, const char *name) {
+    /* arguments are parsed here; e->p is just after '(' */
+    agg_t a; memset(&a, 0, sizeof a);
+    bool agg = !kstrcmp(name, "SUM") || !kstrcmp(name, "AVERAGE") || !kstrcmp(name, "AVG") || !kstrcmp(name, "MIN") || !kstrcmp(name, "MAX") || !kstrcmp(name, "COUNT") || !kstrcmp(name, "COUNTA") || !kstrcmp(name, "PRODUCT");
+    if (agg) {
+        ws(e);
+        if (*e->p != ')') for (;;) { agg_arg(e, &a); ws(e); if (*e->p == ',') { e->p++; continue; } break; }
+        ws(e);
+        if (*e->p != ')') return E_SYN;
+        e->p++;
+        if (e->skip) return v_num(0);
+        if (a.err) return a.ev;
+        if (!kstrcmp(name, "SUM")) return v_num(a.sum);
+        if (!kstrcmp(name, "COUNT")) return v_num((int64_t)a.cnt * SH_S);
+        if (!kstrcmp(name, "COUNTA")) return v_num((int64_t)a.cnta * SH_S);
+        if (!kstrcmp(name, "PRODUCT")) return v_num(a.any ? a.prod : 0);
+        if (!a.any) return !kstrcmp(name, "MIN") || !kstrcmp(name, "MAX") ? v_num(0) : E_DIV;
+        if (!kstrcmp(name, "MIN")) return v_num(a.mn);
+        if (!kstrcmp(name, "MAX")) return v_num(a.mx);
+        int64_t r; if (!f_div(a.sum, (int64_t)a.cnt * SH_S, &r)) return E_NUM;
+        return v_num(r);
+    }
+    /* scalar functions: up to 3 args */
+    sval_t args[3]; int n = 0;
+    bool is_if = !kstrcmp(name, "IF");
+    ws(e);
+    if (*e->p != ')') for (;;) {
+        bool sk = e->skip;
+        if (is_if && n >= 1 && !sk) {                    /* lazy branches */
+            bool cond = is_true(&args[0]);
+            e->skip = (n == 1) ? !cond : cond;
+        }
+        sval_t v = ex(e);
+        e->skip = sk;
+        if (n < 3) args[n++] = v; else if (!e->skip) return E_SYN;
+        ws(e);
+        if (*e->p == ',') { e->p++; continue; }
+        break;
+    }
+    if (*e->p != ')') return E_SYN;
+    e->p++;
+    if (e->skip) return v_num(0);
+    if (is_if) {
+        if (n < 2) return E_SYN;
+        if (args[0].t == SV_ERR) return args[0];
+        bool c = is_true(&args[0]);
+        if (c) return args[1];
+        return n >= 3 ? args[2] : v_bool(false);
+    }
+    for (int i = 0; i < n; i++) if (args[i].t == SV_ERR) return args[i];
+    int64_t x = 0, y = 0;
+    if (!kstrcmp(name, "NOT")) { if (n != 1) return E_SYN; return v_bool(!is_true(&args[0])); }
+    if (!kstrcmp(name, "AND") || !kstrcmp(name, "OR")) {
+        if (n < 1) return E_SYN;
+        bool all = true, any = false;
+        for (int i = 0; i < n; i++) { bool t = is_true(&args[i]); all = all && t; any = any || t; }
+        return v_bool(name[0] == 'A' ? all : any);
+    }
+    if (!kstrcmp(name, "LEN")) { if (n != 1) return E_SYN; char t[40]; sheet_fmt(&args[0], t, sizeof t); return v_num((int64_t)kstrlen(t) * SH_S); }
+    if (!kstrcmp(name, "UPPER")) { if (n != 1) return E_SYN; char t[40]; sheet_fmt(&args[0], t, sizeof t); for (char *q = t; *q; q++) *q = up(*q); return v_text(t, (int)kstrlen(t)); }
+    if (n < 1 || !as_num(&args[0], &x)) return E_VAL;
+    if (n >= 2 && !as_num(&args[1], &y)) return E_VAL;
+    if (!kstrcmp(name, "ABS")) return v_num(x < 0 ? -x : x);
+    if (!kstrcmp(name, "INT")) { int64_t q = x / SH_S; if (x < 0 && x % SH_S) q--; return v_num(q * SH_S); }
+    if (!kstrcmp(name, "ROUND")) return round_to(x, n >= 2 ? (int)(y / SH_S) : 0);
+    if (!kstrcmp(name, "SQRT")) {
+        if (x < 0) return E_NUM;
+        int64_t t; if (!__builtin_mul_overflow(x, SH_S, &t)) return v_num(isqrt64((uint64_t)t));
+        return v_num(isqrt64((uint64_t)x) * 1000);
+    }
+    if (!kstrcmp(name, "MOD")) {
+        if (n != 2) return E_SYN;
+        if (y == 0) return E_DIV;
+        int64_t r = x % y; if (r != 0 && ((r < 0) != (y < 0))) r += y;
+        return v_num(r);
+    }
+    if (!kstrcmp(name, "POWER")) {
+        if (n != 2) return E_SYN;
+        if (y % SH_S) return E_NUM;
+        int64_t k = y / SH_S, base = x, res = SH_S; bool neg = k < 0; if (neg) k = -k;
+        if (k > 64) return E_NUM;
+        while (k) { if (k & 1) { if (!f_mul(res, base, &res)) return E_NUM; } k >>= 1; if (k && !f_mul(base, base, &base)) return E_NUM; }
+        if (neg) { if (res == 0) return E_DIV; if (!f_div(SH_S, res, &res)) return E_NUM; }
+        return v_num(res);
+    }
+    return E_NAME;
+}
+
+static sval_t prim(ev_t *e) {
+    ws(e);
+    char c = *e->p;
+    if (c == '(') { e->p++; sval_t v = ex(e); ws(e); if (*e->p != ')') return E_SYN; e->p++; return v; }
+    if (c == '"') {
+        const char *s = ++e->p; while (*e->p && *e->p != '"') e->p++;
+        if (*e->p != '"') return E_SYN;
+        sval_t v = v_text(s, (int)(e->p - s)); e->p++; return v;
+    }
+    if (isdig(c) || c == '.') {
+        char t[40]; int n = 0; while ((isdig(*e->p) || *e->p == '.') && n < 38) t[n++] = *e->p++;
+        t[n] = 0; int64_t v;
+        if (!sheet_parse_num(t, &v)) return n >= 38 || (isdig(t[0]) && kstrlen(t) > 13) ? E_NUM : E_SYN;
+        return v_num(v);
+    }
+    if (c == '$' || isalp(c)) {
+        const char *q = e->p; int cc, rr;
+        if (ref_at(&q, &cc, &rr)) {
+            if (*q != '(') {
+                rng_t g; if (try_range(e, &g)) {
+                    if (e->skip) return v_num(0);
+                    if (g.c1 != g.c2 || g.r1 != g.r2) return E_VAL;
+                    return cell_eval(e->sh, g.c1, g.r1, e->depth + 1);
+                }
+            }
+        }
+        char name[16]; int n = 0;
+        while (isalp(*e->p) && n < 15) name[n++] = up(*e->p++);
+        name[n] = 0;
+        ws(e);
+        if (*e->p == '(') { e->p++; return func(e, name); }
+        if (!kstrcmp(name, "TRUE")) return v_bool(true);
+        if (!kstrcmp(name, "FALSE")) return v_bool(false);
+        return E_NAME;
+    }
+    return E_SYN;
+}
+static sval_t unary(ev_t *e) {
+    ws(e);
+    if (*e->p == '-' || *e->p == '+') {
+        bool neg = *e->p == '-'; e->p++;
+        sval_t v = unary(e);
+        if (v.t == SV_ERR || e->skip) return v;
+        int64_t n; if (!as_num(&v, &n)) return E_VAL;
+        return v_num(neg ? -n : n);
+    }
+    sval_t b = prim(e);
+    ws(e);
+    while (*e->p == '^') {
+        e->p++;
+        sval_t x = unary(e);
+        if (b.t == SV_ERR) continue;
+        if (x.t == SV_ERR) { b = x; continue; }
+        if (e->skip) continue;
+        int64_t bn, xn; if (!as_num(&b, &bn) || !as_num(&x, &xn)) { b = E_VAL; continue; }
+        if (xn % SH_S || xn < 0 || xn / SH_S > 64) { b = E_NUM; continue; }
+        int64_t k = xn / SH_S, res = SH_S, base = bn;
+        while (k) { if (k & 1) { if (!f_mul(res, base, &res)) { res = 0; b = E_NUM; break; } } k >>= 1; if (k && !f_mul(base, base, &base)) { b = E_NUM; break; } }
+        if (b.t != SV_ERR) b = v_num(res);
+        ws(e);
+    }
+    return b;
+}
+static sval_t term(ev_t *e) {
+    sval_t l = unary(e);
+    for (;;) {
+        ws(e);
+        char op = *e->p;
+        if (op != '*' && op != '/' && op != '%') return l;
+        e->p++;
+        sval_t r = unary(e);
+        if (l.t == SV_ERR) continue;
+        if (r.t == SV_ERR) { l = r; continue; }
+        if (e->skip) continue;
+        int64_t a, b, o;
+        if (!as_num(&l, &a) || !as_num(&r, &b)) { l = E_VAL; continue; }
+        if (op == '*') l = f_mul(a, b, &o) ? v_num(o) : E_NUM;
+        else if (op == '/') l = b == 0 ? E_DIV : (f_div(a, b, &o) ? v_num(o) : E_NUM);
+        else { if (b == 0) l = E_DIV; else { int64_t q = a % b; if (q && ((q < 0) != (b < 0))) q += b; l = v_num(q); } }
+    }
+}
+static sval_t sum_(ev_t *e) {
+    sval_t l = term(e);
+    for (;;) {
+        ws(e);
+        char op = *e->p;
+        if (op != '+' && op != '-') return l;
+        e->p++;
+        sval_t r = term(e);
+        if (l.t == SV_ERR) continue;
+        if (r.t == SV_ERR) { l = r; continue; }
+        if (e->skip) continue;
+        int64_t a, b, o;
+        if (!as_num(&l, &a) || !as_num(&r, &b)) { l = E_VAL; continue; }
+        if (op == '+' ? __builtin_add_overflow(a, b, &o) : __builtin_sub_overflow(a, b, &o)) l = E_NUM; else l = v_num(o);
+    }
+}
+static sval_t cat(ev_t *e) {
+    sval_t l = sum_(e);
+    for (;;) {
+        ws(e);
+        if (*e->p != '&') return l;
+        e->p++;
+        sval_t r = sum_(e);
+        if (l.t == SV_ERR) continue;
+        if (r.t == SV_ERR) { l = r; continue; }
+        if (e->skip) continue;
+        char a[40], b[40], t[80]; sheet_fmt(&l, a, sizeof a); sheet_fmt(&r, b, sizeof b);
+        ksnprintf(t, sizeof t, "%s%s", a, b); l = v_text(t, (int)kstrlen(t));
+    }
+}
+static sval_t ex(ev_t *e) {
+    sval_t l = cat(e);
+    ws(e);
+    char c = *e->p;
+    if (c != '=' && c != '<' && c != '>') return l;
+    int op;                                                   /* 0 =, 1 <>, 2 <, 3 <=, 4 >, 5 >= */
+    if (c == '=') { e->p++; op = 0; }
+    else if (c == '<') { e->p++; if (*e->p == '>') { e->p++; op = 1; } else if (*e->p == '=') { e->p++; op = 3; } else op = 2; }
+    else { e->p++; if (*e->p == '=') { e->p++; op = 5; } else op = 4; }
+    sval_t r = cat(e);
+    if (l.t == SV_ERR) return l;
+    if (r.t == SV_ERR) return r;
+    if (e->skip) return v_num(0);
+    int cmp;
+    int64_t a = 0, b = 0;
+    if ((l.t == SV_TEXT || r.t == SV_TEXT) && !(as_num(&l, &a) && as_num(&r, &b))) {
+        char x[40], y[40]; sheet_fmt(&l, x, sizeof x); sheet_fmt(&r, y, sizeof y);
+        for (char *q = x; *q; q++) *q = up(*q);
+        for (char *q = y; *q; q++) *q = up(*q);
+        cmp = kstrcmp(x, y);
+    } else { as_num(&l, &a); as_num(&r, &b); cmp = a < b ? -1 : a > b ? 1 : 0; }
+    bool res = op == 0 ? cmp == 0 : op == 1 ? cmp != 0 : op == 2 ? cmp < 0 : op == 3 ? cmp <= 0 : op == 4 ? cmp > 0 : cmp >= 0;
+    return v_bool(res);
+}
+
+/* Evaluation is NOT recursive (the kernel stack is small): sheet_recalc() orders the cells so that every precedent is already
+ * evaluated; a formula cell that is still stale when somebody reads it is part of a cycle. */
+static sval_t cell_eval(sheet_t *sh, int c, int r, int depth) {
+    (void)depth;
+    if (c < 0 || c >= SH_COLS || r < 0 || r >= SH_ROWS) return E_REF;
+    scell_t *ce = &sh->c[r * SH_COLS + c];
+    if (ce->kind == 0) return v_empty();
+    if (ce->kind != 3) return ce->v;
+    if (ce->gen == sh->gen) return ce->v;
+    return v_err("#CYCLE!");
+}
+static void eval_formula(sheet_t *sh, int c, int r) {
+    scell_t *ce = &sh->c[r * SH_COLS + c];
+    ev_t e = { .sh = sh, .p = ce->txt + 1, .skip = false, .depth = 0 };
+    sval_t v = ex(&e);
+    ws(&e);
+    if (*e.p && v.t != SV_ERR) v = E_SYN;
+    if (v.t == SV_EMPTY) v = v_num(0);
+    ce->v = v; ce->gen = sh->gen;
+}
+
+/* precedents of a formula: walks the text, yielding every cell index of every reference / range */
+typedef struct { const char *p; int c1, r1, c2, r2, c, r; bool in; } dit_t;
+static int dep_next(const char *txt, dit_t *it) {
+    for (;;) {
+        if (it->in) {
+            if (it->r > it->r2) it->in = false;
+            else {
+                int c = it->c, r = it->r;
+                if (++it->c > it->c2) { it->c = it->c1; it->r++; }
+                return r * SH_COLS + c;
+            }
+        }
+        if (!it->p) it->p = txt + 1;
+        char ch = *it->p;
+        if (!ch) return -1;
+        if (ch == '"') { it->p++; while (*it->p && *it->p != '"') it->p++; if (*it->p) it->p++; continue; }
+        bool start = it->p == txt + 1 || !(isalp(it->p[-1]) || isdig(it->p[-1]));
+        if (start && (isalp(ch) || ch == '$')) {
+            const char *q = it->p; int c, r;
+            if (ref_at(&q, &c, &r) && *q != '(') {
+                int c2 = c, r2 = r;
+                if (*q == ':') { const char *q2 = q + 1; int cc, rr; if (ref_at(&q2, &cc, &rr)) { c2 = cc; r2 = rr; q = q2; } }
+                it->p = q;
+                if (c > c2) { int t = c; c = c2; c2 = t; }
+                if (r > r2) { int t = r; r = r2; r2 = t; }
+                if (c < 0) c = 0;
+                if (r < 0) r = 0;
+                if (c2 >= SH_COLS) c2 = SH_COLS - 1;
+                if (r2 >= SH_ROWS) r2 = SH_ROWS - 1;
+                if (c <= c2 && r <= r2) { it->c1 = it->c = c; it->c2 = c2; it->r1 = it->r = r; it->r2 = r2; it->in = true; }
+                continue;
+            }
+            while (isalp(*it->p) || isdig(*it->p) || *it->p == '$') it->p++;
+            continue;
+        }
+        it->p++;
+    }
+}
+
+/* ---------------- sheet ---------------- */
+sheet_t *sheet_new(void) {
+    sheet_t *s = kzalloc(sizeof *s);
+    if (!s) return NULL;
+    s->c = kzalloc(sizeof(scell_t) * SH_COLS * SH_ROWS);
+    if (!s->c) { kfree(s); return NULL; }
+    s->gen = 1;
+    return s;
+}
+void sheet_clear(sheet_t *s) {
+    for (int i = 0; i < SH_COLS * SH_ROWS; i++) { kfree(s->c[i].txt); memset(&s->c[i], 0, sizeof s->c[i]); }
+    s->used_cols = s->used_rows = 0; s->gen++; s->modified = false;
+}
+void sheet_free(sheet_t *s) { if (!s) return; sheet_clear(s); kfree(s->c); kfree(s); }
+
+typedef struct { int idx; dit_t it; } frame_t;
+void sheet_recalc(sheet_t *s) {
+    s->gen++;
+    int total = SH_COLS * SH_ROWS;
+    frame_t *stk = kmalloc(sizeof(frame_t) * (size_t)total);
+    uint8_t *state = stk ? kzalloc((size_t)total) : NULL;      /* 1 = on the DFS stack, 2 = done */
+    for (int r = 0; r < s->used_rows; r++) for (int c = 0; c < s->used_cols; c++) {
+        int root = r * SH_COLS + c;
+        if (s->c[root].kind != 3 || s->c[root].gen == s->gen) continue;
+        if (!stk || !state) { eval_formula(s, c, r); continue; }          /* out of memory: plain pass (cycles undetected) */
+        if (state[root]) continue;
+        int sp = 0;
+        stk[sp].idx = root; memset(&stk[sp].it, 0, sizeof stk[sp].it); sp++; state[root] = 1;
+        while (sp) {
+            frame_t *f = &stk[sp - 1];
+            int d = dep_next(s->c[f->idx].txt, &f->it);
+            if (d >= 0) {
+                if (s->c[d].kind == 3 && !state[d]) { state[d] = 1; stk[sp].idx = d; memset(&stk[sp].it, 0, sizeof stk[sp].it); sp++; }
+                continue;
+            }
+            eval_formula(s, f->idx % SH_COLS, f->idx / SH_COLS);
+            state[f->idx] = 2;
+            sp--;
+        }
+    }
+    kfree(stk); kfree(state);
+}
+static void set_raw(sheet_t *s, int col, int row, const char *text);
+bool sheet_put(sheet_t *s, int col, int row, const char *text) {
+    if (col < 0 || col >= SH_COLS || row < 0 || row >= SH_ROWS) return false;
+    set_raw(s, col, row, text);
+    s->modified = true;
+    return true;
+}
+static void set_raw(sheet_t *s, int col, int row, const char *text) {
+    scell_t *ce = &s->c[row * SH_COLS + col];
+    kfree(ce->txt); ce->txt = NULL;
+    memset(&ce->v, 0, sizeof ce->v); ce->kind = 0; ce->gen = 0;
+    size_t n = kstrlen(text);
+    if (!n) return;
+    ce->txt = kmalloc(n + 1);
+    if (!ce->txt) return;
+    memcpy(ce->txt, text, n + 1);
+    int64_t num;
+    if (text[0] == '=' && n > 1) ce->kind = 3;
+    else if (sheet_parse_num(text, &num)) { ce->kind = 1; ce->v = v_num(num); }
+    else { ce->kind = 2; ce->v = v_text(text, (int)n); }
+    if (col + 1 > s->used_cols) s->used_cols = col + 1;
+    if (row + 1 > s->used_rows) s->used_rows = row + 1;
+}
+bool sheet_set(sheet_t *s, int col, int row, const char *text) {
+    if (col < 0 || col >= SH_COLS || row < 0 || row >= SH_ROWS) return false;
+    set_raw(s, col, row, text);
+    s->modified = true;
+    sheet_recalc(s);
+    return true;
+}
+const char *sheet_text(const sheet_t *s, int col, int row) {
+    if (col < 0 || col >= SH_COLS || row < 0 || row >= SH_ROWS) return "";
+    const scell_t *ce = &s->c[row * SH_COLS + col];
+    return ce->txt ? ce->txt : "";
+}
+const sval_t *sheet_val(const sheet_t *s, int col, int row) {
+    static const sval_t empty = { 0 };
+    if (col < 0 || col >= SH_COLS || row < 0 || row >= SH_ROWS) return &empty;
+    const scell_t *ce = &s->c[row * SH_COLS + col];
+    if (ce->kind == 0) return &empty;
+    return &ce->v;
+}
+
+void sheet_shift(const char *src, int dc, int dr, char *out, int max) {
+    int o = 0; bool instr = false;
+    const char *p = src;
+    while (*p && o < max - 12) {
+        if (*p == '"') instr = !instr;
+        if (!instr && (isalp(*p) || *p == '$') && (p == src || !(isalp(p[-1]) || isdig(p[-1])))) {
+            const char *q = p; bool ac = false, ar = false; int c, r;
+            if (*q == '$') ac = true;
+            const char *t = q; 
+            if (ref_at(&t, &c, &r) && *t != '(') {
+                const char *u = q; if (*u == '$') u++; u++;               /* past the column letter */
+                if (*u == '$') ar = true;
+                int nc = ac ? c : c + dc, nr = ar ? r : r + dr;
+                if (nc < 0 || nc >= SH_COLS || nr < 0 || nr >= SH_ROWS) o += ksnprintf(out + o, (size_t)(max - o), "#REF!");
+                else o += ksnprintf(out + o, (size_t)(max - o), "%s%c%s%d", ac ? "$" : "", 'A' + nc, ar ? "$" : "", nr + 1);
+                p = t; continue;
+            }
+        }
+        out[o++] = *p++;
+    }
+    out[o] = 0;
+}
+
+/* ---------------- files ---------------- */
+typedef struct { char *p; int n, cap; bool bad; } sbuf_t;
+static void sb_add(sbuf_t *b, const char *s, int n) {
+    if (b->bad) return;
+    if (b->n + n + 1 > b->cap) {
+        int nc = b->cap ? b->cap * 2 : 4096; while (nc < b->n + n + 1) nc *= 2;
+        char *np = kmalloc((size_t)nc); if (!np) { b->bad = true; return; }
+        if (b->n) memcpy(np, b->p, (size_t)b->n);
+        kfree(b->p); b->p = np; b->cap = nc;
+    }
+    memcpy(b->p + b->n, s, (size_t)n); b->n += n; b->p[b->n] = 0;
+}
+int sheet_save_native(const sheet_t *s, uint8_t **out) {
+    sbuf_t b = { 0 };
+    sb_add(&b, "FSH1\n", 5);
+    for (int r = 0; r < s->used_rows; r++) for (int c = 0; c < s->used_cols; c++) {
+        const char *t = sheet_text(s, c, r);
+        if (!*t) continue;
+        char h[16]; int l = sheet_cellname(c, r, h, sizeof h);
+        sb_add(&b, h, l); sb_add(&b, "\t", 1); sb_add(&b, t, (int)kstrlen(t)); sb_add(&b, "\n", 1);
+    }
+    if (b.bad) { kfree(b.p); return -1; }
+    *out = (uint8_t *)b.p; return b.n;
+}
+bool sheet_load_native(sheet_t *s, const uint8_t *buf, int n) {
+    if (n < 5 || memcmp(buf, "FSH1\n", 5)) return false;
+    sheet_clear(s);
+    int i = 5;
+    while (i < n) {
+        int e = i; while (e < n && buf[e] != '\n') e++;
+        int t = i; while (t < e && buf[t] != '\t') t++;
+        if (t < e) {
+            char name[16]; int l = t - i; if (l > 15) l = 15; memcpy(name, buf + i, (size_t)l); name[l] = 0;
+            int c, r;
+            if (sheet_parse_ref(name, &c, &r)) { char *tx = kmalloc((size_t)(e - t)); if (tx) { memcpy(tx, buf + t + 1, (size_t)(e - t - 1)); tx[e - t - 1] = 0; set_raw(s, c, r, tx); kfree(tx); } }
+        }
+        i = e + 1;
+    }
+    sheet_recalc(s); s->modified = false;
+    return true;
+}
+int sheet_export_csv(const sheet_t *s, uint8_t **out) {
+    sbuf_t b = { 0 };
+    for (int r = 0; r < s->used_rows; r++) {
+        for (int c = 0; c < s->used_cols; c++) {
+            char t[40]; sheet_fmt(sheet_val(s, c, r), t, sizeof t);
+            bool q = false; for (char *p = t; *p; p++) if (*p == ',' || *p == '"' || *p == '\n') q = true;
+            if (c) sb_add(&b, ",", 1);
+            if (q) { sb_add(&b, "\"", 1); for (char *p = t; *p; p++) { if (*p == '"') sb_add(&b, "\"\"", 2); else sb_add(&b, p, 1); } sb_add(&b, "\"", 1); }
+            else sb_add(&b, t, (int)kstrlen(t));
+        }
+        sb_add(&b, "\n", 1);
+    }
+    if (b.bad) { kfree(b.p); return -1; }
+    if (!b.p) { b.p = kmalloc(1); if (!b.p) return -1; b.p[0] = 0; }
+    *out = (uint8_t *)b.p; return b.n;
+}
+bool sheet_import_csv(sheet_t *s, const uint8_t *buf, int n) {
+    sheet_clear(s);
+    int r = 0, c = 0, i = 0;
+    char f[200];
+    while (i < n && r < SH_ROWS) {
+        int fl = 0; bool q = false;
+        if (buf[i] == '"') { q = true; i++; }
+        for (; i < n; i++) {
+            char ch = (char)buf[i];
+            if (q) { if (ch == '"') { if (i + 1 < n && buf[i + 1] == '"') { if (fl < 199) f[fl++] = '"'; i++; } else { q = false; } } else if (fl < 199) f[fl++] = ch; }
+            else if (ch == ',' || ch == '\n' || ch == '\r') break;
+            else if (fl < 199) f[fl++] = ch;
+        }
+        f[fl] = 0;
+        if (c < SH_COLS && fl) set_raw(s, c, r, f);
+        char term = i < n ? (char)buf[i] : '\n';
+        if (i < n) i++;
+        if (term == ',') c++;
+        else { if (term == '\r' && i < n && buf[i] == '\n') i++; r++; c = 0; }
+    }
+    sheet_recalc(s); s->modified = false;
+    return true;
+}
