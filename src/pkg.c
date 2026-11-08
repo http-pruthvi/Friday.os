@@ -115,7 +115,9 @@ static void store_load(store_t *s) {
     }
 }
 
-void pkg_icon(int x, int y, int s, const char *name) {          /* generated launcher icon: hue from the name, first letter */
+bool uapp_icon(int x, int y, int s, const char *name);              /* icons.c */
+void pkg_icon(int x, int y, int s, const char *name) {          /* custom icon for known user apps, else generated: hue from the name, first letter */
+    if (uapp_icon(x, y, s, name)) return;
     uint32_t h = 2166136261u;
     for (const char *p = name; *p; p++) h = (h ^ (uint8_t)*p) * 16777619u;
     static const uint32_t top[6] = { 0x0064D2FF, 0x0066E08A, 0x00FFB454, 0x00B58CFF, 0x00FF7A8A, 0x0060A5FF };
