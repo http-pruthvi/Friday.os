@@ -168,6 +168,14 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-08 Sheets v0.3: cell formatting (bold, alignment, colours, number formats, column widths) incl. .xlsx styles
+- DONE: new menus Format (Bold Ctrl+B, Align auto/left/centre/right, Number general / 0 / 0.00 / percent / currency $ / thousands, Column wider / narrower) and Colour (8 text colours, 8 fill colours). Applies to the whole selection, undo/redo covers it. Columns have individual widths (30..400 px, default 90); drag a column-header border to resize. Italic exists in the file format but is not offered in the UI.
+- DONE: formats and widths are saved in .FSH (@F / @W lines) and in .xlsx: export writes styles.xml (fonts, solid fills, numFmts incl. "$"#,##0.00, alignment) with s= on cells and <cols> widths; import reads them back (colours are mapped to the nearest palette colour; theme/indexed colours are ignored). CSV stays plain values.
+- Verified on host: engine format/number tests ("all ok"); .xlsx roundtrip keeps every format word and column widths; openpyxl reads our styled file correctly (bold, colour, fill, number_format, alignment, widths); a file styled by openpyxl imports with right fmt (bold red on yellow, 0.0% -> 25.60%, #,##0 -> 1,234,568, centre, width 25 -> 175 px).
+- Verified in QEMU: Bold via Ctrl+B, Format menu layout, Number: currency ($3.00, $1,234.50, $0.26) and Fill: yellow applied to A1:C3 through the menus.
+- NOT verified: dragging a column border (only built), Column wider/narrower, text colours / alignment items in QEMU, opening a saved styled .FSH/.XLSX through the Open dialog, all of it in VirtualBox. Not done: italic in UI, borders, merged cells, fonts sizes, conditional formatting, sort/filter.
+- Next: Slides (+ .pptx).
+
 ### 2026-11-08 Sheets v0.2: charts, more functions, Excel-style Tab/Enter; file dialog fix
 - DONE: Chart menu: Column, Line, Pie chart from the selected range (single cell = whole used range). First row = series names and first column = labels when they are text; up to 8 series x 24 categories; live (updates when cells change); shown in a right-hand panel; the chart definition is saved in the native .FSH file (not in .xlsx / .csv). Undo covers chart changes.
 - DONE: new functions SUMIF, COUNTIF (criteria like ">5", "<>x", "apple", 4), VLOOKUP (exact or approximate), IFERROR, LEFT, RIGHT, MID; #N/A error; long text cells shown in full; a leading ' makes text out of "=..." . Tab then Enter returns to the column where the Tab run started (like Excel). Selection average is rounded.
