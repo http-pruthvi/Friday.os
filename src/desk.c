@@ -28,8 +28,8 @@ static int  qlen;
 static int  hover_sig;
 
 /* dock items: 0 = launcher, 1.. = apps */
-#define NDOCK 14
-static const int dock_app[NDOCK] = { -1, APP_TERMINAL, APP_BROWSER, APP_FILES, APP_NOTEPAD, APP_WRITER, APP_SHEETS, APP_PHOTOS, APP_PLAYER, APP_PAINT, APP_BREAKOUT, APP_TASKS, APP_SETTINGS, APP_ABOUT };
+#define NDOCK 15
+static const int dock_app[NDOCK] = { -1, APP_TERMINAL, APP_BROWSER, APP_FILES, APP_NOTEPAD, APP_WRITER, APP_SHEETS, APP_SLIDES, APP_PHOTOS, APP_PLAYER, APP_PAINT, APP_BREAKOUT, APP_TASKS, APP_SETTINGS, APP_ABOUT };
 #define ICON   44
 #define GAP    10
 #define DOCK_PAD 12
@@ -362,6 +362,14 @@ static void draw_app_icon(int kind, int x, int y, int s) {
         for (int k = 1; k < 4; k++) { gfx_fill_rect(x + P(8), y + P(8) + k * P(7), P(28), 1, 0x00B8BCC6); gfx_fill_rect(x + P(8) + k * P(7), y + P(8), 1, P(28), 0x00B8BCC6); }
         gfx_fill_rect(x + P(8), y + P(8), P(28), P(7), 0x00158A3E);
         break;
+    case APP_SLIDES:
+        gfx_rrect_v(x, y, s, s, r, 0x00FFB347, 0x00E8590C, 255);
+        gfx_rrect(x + P(7), y + P(10), P(30), P(21), 3, 0x00FFFFFF, 250);
+        gfx_rrect(x + P(11), y + P(14), P(14), 3, 1, 0x00E8590C, 255);
+        gfx_rrect(x + P(11), y + P(20), P(20), 2, 1, 0x00B8BCC6, 255);
+        gfx_rrect(x + P(11), y + P(24), P(16), 2, 1, 0x00B8BCC6, 255);
+        gfx_rrect(x + P(17), y + P(33), P(10), 2, 1, 0x00FFFFFF, 230);
+        break;
     case APP_PAINT:
         gfx_rrect_v(x, y, s, s, r, 0x00C77DFF, 0x005E5CE6, 255);
         gfx_circle(x + P(15), y + P(16), P(5), COL_RED, 255);
@@ -610,7 +618,7 @@ static void lc_pos(int i, int *x, int *y) {
     *y = LC_Y0 + (i / cols - lc_scroll) * 120;
 }
 void desk_wheel(int dz) { if (launcher_open) { lc_scroll += dz > 0 ? 1 : -1; lc_clamp(); } }
-static const int lc_order[NAPPS] = { APP_TERMINAL, APP_BROWSER, APP_FILES, APP_NOTEPAD, APP_WRITER, APP_SHEETS, APP_PHOTOS, APP_PLAYER, APP_PAINT, APP_BREAKOUT, APP_STORE, APP_TASKS, APP_SETTINGS, APP_ABOUT };
+static const int lc_order[NAPPS] = { APP_TERMINAL, APP_BROWSER, APP_FILES, APP_NOTEPAD, APP_WRITER, APP_SHEETS, APP_SLIDES, APP_PHOTOS, APP_PLAYER, APP_PAINT, APP_BREAKOUT, APP_STORE, APP_TASKS, APP_SETTINGS, APP_ABOUT };
 
 static void draw_launcher(void) {
     gfx_blur_region(0, 0, SW, SH, 12);
