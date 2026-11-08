@@ -4,11 +4,21 @@
 
 /* Friday Sheets: spreadsheet app (grid, formulas, undo, CSV + native files). Engine in sheet.c. */
 
-enum { M_NEW = 1, M_OPEN, M_SAVE, M_SAVEAS, M_EXPCSV, M_UNDO, M_REDO, M_CUT, M_COPY, M_PASTE, M_CLEAR, M_FILL, M_SUM, M_CH_COL, M_CH_LINE, M_CH_PIE, M_CH_OFF };
+enum { M_NEW = 1, M_OPEN, M_SAVE, M_SAVEAS, M_EXPCSV, M_UNDO, M_REDO, M_CUT, M_COPY, M_PASTE, M_CLEAR, M_FILL, M_SUM, M_CH_COL, M_CH_LINE, M_CH_PIE, M_CH_OFF,
+       M_BOLD, M_AL_AUTO, M_AL_L, M_AL_C, M_AL_R, M_NF0, M_NF1, M_NF2, M_NF3, M_NF4, M_NF5, M_COLWIDE, M_COLNARROW,
+       M_TC0, M_TC1, M_TC2, M_TC3, M_TC4, M_TC5, M_TC6, M_TC7, M_FL0, M_FL1, M_FL2, M_FL3, M_FL4, M_FL5, M_FL6, M_FL7 };
 static const ui_menuitem_t file_items[] = { { "New", M_NEW, "" }, { "Open...", M_OPEN, "Ctrl+O" }, { "Save", M_SAVE, "Ctrl+S" }, { "Save As...", M_SAVEAS, "" }, { NULL, 0, NULL }, { "Export as CSV...", M_EXPCSV, "" } };
 static const ui_menuitem_t edit_items[] = { { "Undo", M_UNDO, "Ctrl+Z" }, { "Redo", M_REDO, "Ctrl+Y" }, { NULL, 0, NULL }, { "Cut", M_CUT, "Ctrl+X" }, { "Copy", M_COPY, "Ctrl+C" }, { "Paste", M_PASTE, "Ctrl+V" }, { "Clear cells", M_CLEAR, "Del" }, { NULL, 0, NULL }, { "Fill down", M_FILL, "Ctrl+D" }, { "AutoSum below", M_SUM, "" } };
 static const ui_menuitem_t chart_items[] = { { "Column chart", M_CH_COL, "" }, { "Line chart", M_CH_LINE, "" }, { "Pie chart", M_CH_PIE, "" }, { NULL, 0, NULL }, { "Remove chart", M_CH_OFF, "" } };
-static const ui_menu_t menus[] = { { "File", file_items, 6 }, { "Edit", edit_items, 10 }, { "Chart", chart_items, 5 } };
+static const ui_menuitem_t format_items[] = {
+    { "Bold", M_BOLD, "Ctrl+B" }, { NULL, 0, NULL },
+    { "Align: automatic", M_AL_AUTO, "" }, { "Align: left", M_AL_L, "" }, { "Align: centre", M_AL_C, "" }, { "Align: right", M_AL_R, "" }, { NULL, 0, NULL },
+    { "Number: general", M_NF0, "" }, { "Number: 0", M_NF1, "" }, { "Number: 0.00", M_NF2, "" }, { "Number: percent", M_NF3, "" }, { "Number: currency $", M_NF4, "" }, { "Number: thousands", M_NF5, "" }, { NULL, 0, NULL },
+    { "Column wider", M_COLWIDE, "" }, { "Column narrower", M_COLNARROW, "" } };
+static const ui_menuitem_t colour_items[] = {
+    { "Text: default", M_TC0, "" }, { "Text: red", M_TC1, "" }, { "Text: orange", M_TC2, "" }, { "Text: green", M_TC3, "" }, { "Text: blue", M_TC4, "" }, { "Text: purple", M_TC5, "" }, { "Text: gray", M_TC6, "" }, { "Text: white", M_TC7, "" }, { NULL, 0, NULL },
+    { "Fill: none", M_FL0, "" }, { "Fill: yellow", M_FL1, "" }, { "Fill: green", M_FL2, "" }, { "Fill: blue", M_FL3, "" }, { "Fill: pink", M_FL4, "" }, { "Fill: orange", M_FL5, "" }, { "Fill: gray", M_FL6, "" }, { "Fill: dark", M_FL7, "" } };
+static const ui_menu_t menus[] = { { "File", file_items, 6 }, { "Edit", edit_items, 10 }, { "Format", format_items, 16 }, { "Colour", colour_items, 17 }, { "Chart", chart_items, 5 } };
 
 #define FB_Y   UI_MENU_H
 #define FB_H   32
@@ -16,7 +26,6 @@ static const ui_menu_t menus[] = { { "File", file_items, 6 }, { "Edit", edit_ite
 #define HDR_H  22
 #define GRID_Y (HDR_Y + HDR_H)
 #define RH     22
-#define CWID   90
 #define RHW    46
 #define STAT_H 24
 #define UNDO_MAX 30
@@ -32,7 +41,7 @@ typedef struct {
     int cw, ch, top_row, left_col;
     int cur_c, cur_r, anc_c, anc_r;
     bool editing; char ed[256]; int edlen, edcaret;
-    bool drag; int drag_mode;                              /* 0 cells, 1 columns, 2 rows */
+    bool drag; int drag_mode, rs_col;                              /* 0 cells, 1 columns, 2 rows */
     char msg[40];
     int confirm, after;
     snap_t und[UNDO_MAX]; int nund; snap_t red[UNDO_MAX]; int nred;
@@ -47,7 +56,19 @@ static int imin(int a, int b) { return a < b ? a : b; }
 static int imax(int a, int b) { return a > b ? a : b; }
 static int vis_rows(const sw_t *w) { int v = (w->ch - GRID_Y - STAT_H) / RH; return v < 1 ? 1 : v; }
 static int panel_w(const sw_t *w) { if (!w->sh->chart_type) return 0; int p = w->cw * 4 / 10; if (p < 280) p = 280; if (p > 460) p = 460; return w->cw - p < 300 ? 0 : p; }
-static int vis_cols(const sw_t *w) { int v = (w->cw - RHW - 12 - panel_w(w)) / CWID; return v < 1 ? 1 : v; }
+static int gridw(const sw_t *w) { return w->cw - RHW - 12 - panel_w(w); }
+static int cwd_(const sw_t *w, int c) { int v = w->sh->colw[c]; return v ? v : SH_DEFW; }
+static int col_off(const sw_t *w, int c) {                      /* x of column c relative to the grid's left edge (negative if scrolled past) */
+    int o = 0;
+    if (c >= w->left_col) { for (int k = w->left_col; k < c; k++) o += cwd_(w, k); }
+    else { for (int k = c; k < w->left_col; k++) o -= cwd_(w, k); }
+    return o;
+}
+static int col_at(const sw_t *w, int gx) {                       /* column under grid-relative x */
+    int c = w->left_col, x = 0;
+    while (c < SH_COLS - 1) { int cw = cwd_(w, c); if (gx < x + cw) return c; x += cw; c++; }
+    return SH_COLS - 1;
+}
 static void sel_rect(const sw_t *w, int *c1, int *r1, int *c2, int *r2) {
     *c1 = imin(w->cur_c, w->anc_c); *c2 = imax(w->cur_c, w->anc_c);
     *r1 = imin(w->cur_r, w->anc_r); *r2 = imax(w->cur_r, w->anc_r);
@@ -56,7 +77,7 @@ static void ensure_visible(sw_t *w) {
     if (w->cur_r < w->top_row) w->top_row = w->cur_r;
     if (w->cur_r >= w->top_row + vis_rows(w)) w->top_row = w->cur_r - vis_rows(w) + 1;
     if (w->cur_c < w->left_col) w->left_col = w->cur_c;
-    if (w->cur_c >= w->left_col + vis_cols(w)) w->left_col = w->cur_c - vis_cols(w) + 1;
+    while (w->left_col < w->cur_c && col_off(w, w->cur_c) + cwd_(w, w->cur_c) > gridw(w)) w->left_col++;
     if (w->top_row < 0) w->top_row = 0;
     if (w->left_col < 0) w->left_col = 0;
 }
@@ -251,6 +272,25 @@ static void cb_expcsv(window_t *win, uint32_t dir, const char *name) {
 }
 
 /* ---------- actions ---------- */
+static void apply_fmt(sw_t *w, int kind, int val) {            /* kind 0 bold toggle, 1 align, 2 text colour, 3 fill, 4 number format */
+    int c1, r1, c2, r2; sel_rect(w, &c1, &r1, &c2, &r2);
+    if ((long)(c2 - c1 + 1) * (r2 - r1 + 1) > 20000) return;
+    undo_push(w);
+    bool setb = kind != 0 || !(sheet_getfmt(w->sh, c1, r1) & SF_BOLD);
+    for (int r = r1; r <= r2; r++) for (int c = c1; c <= c2; c++) {
+        uint16_t f = sheet_getfmt(w->sh, c, r);
+        int b = (f & SF_BOLD) != 0, it = (f & SF_ITALIC) != 0, al = SF_ALIGN(f), tc = SF_TCOL(f), fl = SF_FILL(f), nf = SF_NUM(f);
+        if (kind == 0) b = setb; else if (kind == 1) al = val; else if (kind == 2) tc = val; else if (kind == 3) fl = val; else nf = val;
+        sheet_setfmt(w->sh, c, r, SF_MK(b, it, al, tc, fl, nf));
+    }
+    w->sh->modified = true;
+}
+static void col_resize(sw_t *w, int delta) {
+    int c1, r1, c2, r2; sel_rect(w, &c1, &r1, &c2, &r2);
+    undo_push(w);
+    for (int c = c1; c <= c2; c++) { int nw = cwd_(w, c) + delta; w->sh->colw[c] = (uint16_t)(nw < 30 ? 30 : nw > 400 ? 400 : nw); }
+    w->sh->modified = true;
+}
 static void act(window_t *win, sw_t *w, int id) {
     w->after = 0;
     if (w->editing && id != M_SAVE && id != M_SAVEAS) commit_edit(w, 0, 0);
@@ -277,6 +317,13 @@ static void act(window_t *win, sw_t *w, int id) {
         w->sh->modified = true;
         break;
     }
+    case M_BOLD: apply_fmt(w, 0, 0); break;
+    case M_AL_AUTO: case M_AL_L: case M_AL_C: case M_AL_R: apply_fmt(w, 1, id - M_AL_AUTO); break;
+    case M_NF0: case M_NF1: case M_NF2: case M_NF3: case M_NF4: case M_NF5: apply_fmt(w, 4, id - M_NF0); break;
+    case M_COLWIDE: col_resize(w, 20); break;
+    case M_COLNARROW: col_resize(w, -20); break;
+    case M_TC0: case M_TC1: case M_TC2: case M_TC3: case M_TC4: case M_TC5: case M_TC6: case M_TC7: apply_fmt(w, 2, id - M_TC0); break;
+    case M_FL0: case M_FL1: case M_FL2: case M_FL3: case M_FL4: case M_FL5: case M_FL6: case M_FL7: apply_fmt(w, 3, id - M_FL0); break;
     case M_CH_OFF: if (w->sh->chart_type) { undo_push(w); w->sh->chart_type = 0; w->sh->modified = true; } break;
     }
     set_title(win, w);
@@ -456,7 +503,7 @@ static void sw_draw(window_t *win, int cx, int cy) {
     int mx = mouse.x - cx, my = mouse.y - cy;
     gfx_fill_rect(cx, cy, w->cw, w->ch, 0x00FFFFFF);
     int c1, r1, c2, r2; sel_rect(w, &c1, &r1, &c2, &r2);
-    int vr = vis_rows(w), vc = vis_cols(w) + 1;
+    int vr = vis_rows(w);
     int gx = cx + RHW, gy = cy + GRID_Y, gw = w->cw - RHW - 12 - panel_w(w), gh = w->ch - GRID_Y - STAT_H;
     /* formula bar */
     gfx_fill_rect(cx, cy + FB_Y, w->cw, FB_H, COL_WIN);
@@ -475,11 +522,11 @@ static void sw_draw(window_t *win, int cx, int cy) {
     /* headers */
     gfx_fill_rect(cx, cy + HDR_Y, w->cw, HDR_H, COL_SIDEBAR);
     gfx_fill_rect(cx, cy + GRID_Y, RHW, w->ch - GRID_Y - STAT_H, COL_SIDEBAR);
-    for (int i = 0; i < vc && w->left_col + i < SH_COLS; i++) {
-        int c = w->left_col + i, x = gx + i * CWID;
-        if (c >= c1 && c <= c2) gfx_fill_rect(x, cy + HDR_Y, CWID, HDR_H, COL_PILL);
-        char t[4]; colname(c, t); gfx_text_c(&font_ub, x + CWID / 2, cy + HDR_Y + 4, t, COL_INK2);
-        gfx_fill_rect(x + CWID - 1, cy + HDR_Y, 1, HDR_H, COL_LINE);
+    for (int c = w->left_col, x = gx; c < SH_COLS && x < gx + gw; x += cwd_(w, c), c++) {
+        int cwc = cwd_(w, c);
+        if (c >= c1 && c <= c2) gfx_fill_rect(x, cy + HDR_Y, cwc, HDR_H, COL_PILL);
+        char t[4]; colname(c, t); gfx_text_c(&font_ub, x + cwc / 2, cy + HDR_Y + 4, t, COL_INK2);
+        gfx_fill_rect(x + cwc - 1, cy + HDR_Y, 1, HDR_H, COL_LINE);
     }
     gfx_fill_rect(cx, cy + GRID_Y - 1, w->cw, 1, COL_LINE);
     /* cells */
@@ -487,29 +534,33 @@ static void sw_draw(window_t *win, int cx, int cy) {
     for (int j = 0; j < vr + 1 && w->top_row + j < SH_ROWS; j++) {
         int r = w->top_row + j, y = gy + j * RH;
         gfx_fill_rect(gx, y + RH - 1, gw, 1, 0x00E8EAEE);
-        for (int i = 0; i < vc && w->left_col + i < SH_COLS; i++) {
-            int c = w->left_col + i, x = gx + i * CWID;
-            gfx_fill_rect(x + CWID - 1, y, 1, RH, 0x00E8EAEE);
+        for (int c = w->left_col, x = gx; c < SH_COLS && x < gx + gw; x += cwd_(w, c), c++) {
+            int cwc = cwd_(w, c);
+            uint16_t f = sheet_getfmt(w->sh, c, r);
+            if (SF_FILL(f)) gfx_fill_rect(x, y, cwc - 1, RH - 1, SF_FILL_RGB[SF_FILL(f)]);
+            gfx_fill_rect(x + cwc - 1, y, 1, RH, 0x00E8EAEE);
             const sval_t *v = sheet_val(w->sh, c, r);
             if (v->t == SV_EMPTY) continue;
             char t[96]; sheet_display(w->sh, c, r, t, sizeof t);
-            int tw = gfx_text_w(&font_ui, t);
-            uint32_t col = v->t == SV_ERR ? COL_RED : COL_INK;
-            gfx_clip(x + 1, y, CWID - 2, RH - 1);
-            int tx = (v->t == SV_NUM || v->t == SV_BOOL) ? x + CWID - 6 - tw : x + 6;
-            if (v->t == SV_ERR || v->t == SV_BOOL) tx = x + (CWID - tw) / 2;
-            gfx_text(&font_ui, tx < x + 3 ? x + 3 : tx, y + 4, t, col);
+            const font_t *fn = (f & SF_BOLD) ? &font_ub : &font_ui;
+            int tw = gfx_text_w(fn, t);
+            uint32_t col = v->t == SV_ERR ? COL_RED : SF_TEXT_RGB[SF_TCOL(f)];
+            gfx_clip(x + 1, y, cwc - 2, RH - 1);
+            int al = SF_ALIGN(f), tx;
+            if (al == 0) { tx = (v->t == SV_NUM) ? x + cwc - 6 - tw : (v->t == SV_ERR || v->t == SV_BOOL) ? x + (cwc - tw) / 2 : x + 6; }
+            else tx = al == 1 ? x + 6 : al == 2 ? x + (cwc - tw) / 2 : x + cwc - 6 - tw;
+            gfx_text(fn, tx < x + 3 ? x + 3 : tx, y + 4, t, col);
             gfx_clip(gx, gy, gw, gh);
         }
     }
     /* selection */
     {
-        int sx = gx + (c1 - w->left_col) * CWID, sy = gy + (r1 - w->top_row) * RH;
-        int sw2 = (c2 - c1 + 1) * CWID, sh2 = (r2 - r1 + 1) * RH;
+        int sx = gx + col_off(w, c1), sy = gy + (r1 - w->top_row) * RH;
+        int sw2 = col_off(w, c2) + cwd_(w, c2) - col_off(w, c1), sh2 = (r2 - r1 + 1) * RH;
         if (c1 != c2 || r1 != r2) gfx_fill_rect_a(sx, sy, sw2, sh2, COL_BLUE, 28);
-        int ax = gx + (w->cur_c - w->left_col) * CWID, ay = gy + (w->cur_r - w->top_row) * RH;
+        int ax = gx + col_off(w, w->cur_c), ay = gy + (w->cur_r - w->top_row) * RH, cwa = cwd_(w, w->cur_c);
         if (w->editing) {
-            int tw = gfx_text_w(&font_ui, w->ed) + 16, bw = tw > CWID ? tw : CWID;
+            int tw = gfx_text_w(&font_ui, w->ed) + 16, bw = tw > cwa ? tw : cwa;
             gfx_fill_rect(ax, ay, bw, RH, 0x00FFFFFF);
             gfx_clip(ax, ay, bw, RH);
             gfx_text(&font_ui, ax + 6, ay + 4, w->ed, COL_INK);
@@ -518,7 +569,7 @@ static void sw_draw(window_t *win, int cx, int cy) {
             gfx_clip(gx, gy, gw, gh);
             gfx_fill_rect(ax, ay, bw, 2, COL_BLUE); gfx_fill_rect(ax, ay + RH - 2, bw, 2, COL_BLUE); gfx_fill_rect(ax, ay, 2, RH, COL_BLUE); gfx_fill_rect(ax + bw - 2, ay, 2, RH, COL_BLUE);
         } else {
-            gfx_fill_rect(ax, ay, CWID, 2, COL_BLUE); gfx_fill_rect(ax, ay + RH - 2, CWID, 2, COL_BLUE); gfx_fill_rect(ax, ay, 2, RH, COL_BLUE); gfx_fill_rect(ax + CWID - 2, ay, 2, RH, COL_BLUE);
+            gfx_fill_rect(ax, ay, cwa, 2, COL_BLUE); gfx_fill_rect(ax, ay + RH - 2, cwa, 2, COL_BLUE); gfx_fill_rect(ax, ay, 2, RH, COL_BLUE); gfx_fill_rect(ax + cwa - 2, ay, 2, RH, COL_BLUE);
         }
     }
     gfx_clip_reset();
@@ -566,6 +617,7 @@ static void sw_key(window_t *win, int ch) {
         case 'x': if (!w->editing) act(win, w, M_CUT); return;
         case 'v': if (!w->editing) act(win, w, M_PASTE); return;
         case 'd': if (!w->editing) act(win, w, M_FILL); return;
+        case 'b': if (!w->editing) act(win, w, M_BOLD); return;
         case 'a': w->anc_c = 0; w->anc_r = 0; w->cur_c = imax(0, w->sh->used_cols - 1); w->cur_r = imax(0, w->sh->used_rows - 1); return;
         }
         return;
@@ -629,7 +681,14 @@ static void sw_mouse(window_t *win, int lx, int ly, int buttons, int ev) {
     if (ev == 2 || !(buttons & 1)) { w->drag = false; return; }
     int gc = -1, gr = -1;
     bool in_grid = lx >= RHW && lx < w->cw - 12 - panel_w(w) && ly >= GRID_Y && ly < w->ch - STAT_H;
-    if (in_grid) { gc = w->left_col + (lx - RHW) / CWID; gr = w->top_row + (ly - GRID_Y) / RH; if (gc >= SH_COLS) gc = SH_COLS - 1; if (gr >= SH_ROWS) gr = SH_ROWS - 1; }
+    if (in_grid) { gc = col_at(w, lx - RHW); gr = w->top_row + (ly - GRID_Y) / RH; if (gc >= SH_COLS) gc = SH_COLS - 1; if (gr >= SH_ROWS) gr = SH_ROWS - 1; }
+    if (ev == 1 && ly >= HDR_Y && ly < GRID_Y && lx >= RHW && lx < w->cw - 12 - panel_w(w)) {   /* grab a column border */
+        for (int c = w->left_col; c < SH_COLS; c++) {
+            int bx = RHW + col_off(w, c) + cwd_(w, c);
+            if (lx >= bx - 3 && lx <= bx + 3) { if (w->editing) commit_edit(w, 0, 0); undo_push(w); w->drag = true; w->drag_mode = 3; w->rs_col = c; return; }
+            if (bx > lx + 3) break;
+        }
+    }
     if (ev == 1) {
         if (ly >= FB_Y && ly < FB_Y + FB_H) { if (lx >= 124 && !w->editing) start_edit(w, sheet_text(w->sh, w->cur_c, w->cur_r), true); return; }
         if (w->editing) commit_edit(w, 0, 0);
@@ -643,7 +702,7 @@ static void sw_mouse(window_t *win, int lx, int ly, int buttons, int ev) {
             w->drag = true; w->drag_mode = 0;
             if (dbl) { start_edit(w, sheet_text(w->sh, gc, gr), true); w->drag = false; }
         } else if (ly >= HDR_Y && ly < GRID_Y && lx >= RHW) {          /* column header */
-            int c = imin(SH_COLS - 1, w->left_col + (lx - RHW) / CWID);
+            int c = col_at(w, lx - RHW);
             w->anc_c = w->cur_c = c; w->anc_r = 0; w->cur_r = imax(0, w->sh->used_rows - 1);
             w->drag = true; w->drag_mode = 1;
         } else if (lx < RHW && ly >= GRID_Y && ly < w->ch - STAT_H) {   /* row header */
@@ -651,9 +710,12 @@ static void sw_mouse(window_t *win, int lx, int ly, int buttons, int ev) {
             w->anc_r = w->cur_r = rr; w->anc_c = 0; w->cur_c = imax(0, w->sh->used_cols - 1);
             w->drag = true; w->drag_mode = 2;
         }
+    } else if (ev == 0 && w->drag && w->drag_mode == 3) {
+        int nw = lx - RHW - col_off(w, w->rs_col);
+        w->sh->colw[w->rs_col] = (uint16_t)(nw < 30 ? 30 : nw > 400 ? 400 : nw); w->sh->modified = true;
     } else if (ev == 0 && w->drag) {
         if (w->drag_mode == 0 && in_grid) { w->cur_c = gc; w->cur_r = gr; }
-        else if (w->drag_mode == 1 && lx >= RHW) { w->cur_c = imin(SH_COLS - 1, w->left_col + (lx - RHW) / CWID); }
+        else if (w->drag_mode == 1 && lx >= RHW) { w->cur_c = col_at(w, lx - RHW); }
         else if (w->drag_mode == 2 && ly >= GRID_Y) { w->cur_r = imin(SH_ROWS - 1, w->top_row + (ly - GRID_Y) / RH); }
         if (w->drag_mode == 0 && ly >= w->ch - STAT_H) { /* keep dragging below the grid: scroll */ w->top_row = imin(SH_ROWS - vis_rows(w), w->top_row + 1); }
     }
@@ -677,7 +739,7 @@ window_t *app_sheets(int x, int y) {
     w->sh = sheet_new();
     if (!w->sh) { kfree(win); kfree(w); return NULL; }
     w->tab_col = -1;
-    w->dir = fs_root(); w->bar.menus = menus; w->bar.nmenus = 3; w->bar.open = -1; w->bar.hot = -1;
+    w->dir = fs_root(); w->bar.menus = menus; w->bar.nmenus = 5; w->bar.open = -1; w->bar.hot = -1;
     win->x = x; win->y = y; win->w = 900; win->h = 540 + TITLE_H;
     w->cw = win->w - 2; w->ch = win->h - TITLE_H - 1;
     win->draw = sw_draw; win->key = sw_key; win->mouse = sw_mouse; win->wheel = sw_wheel; win->destroy = sw_destroy; win->resize = sw_resize; win->can_close = sw_can_close;

@@ -87,12 +87,44 @@ static bool as_num(const sval_t *v, int64_t *n) {
     return false;
 }
 
-void sheet_display(const sheet_t *s, int col, int row, char *out, int max) {   /* like sheet_fmt, but long text cells are shown in full */
+const uint32_t SF_TEXT_RGB[8] = { 0x001D1D1F, 0x00D92D20, 0x00E8710A, 0x001E8E3E, 0x000A58CA, 0x008E44AD, 0x006E6E73, 0x00FFFFFF };
+const uint32_t SF_FILL_RGB[8] = { 0x00FFFFFF, 0x00FFF176, 0x00C8E6C9, 0x00BBDEFB, 0x00F8BBD0, 0x00FFE0B2, 0x00E0E0E3, 0x003A3A3C };
+
+static bool fmt_number(int64_t n, int nf, char *out, int max) {
+    int dec = 0; bool thou = false, pct = false, cur = false;
+    switch (nf) { case 1: dec = 0; break; case 2: dec = 2; break; case 3: dec = 2; pct = true; break; case 4: dec = 2; thou = true; cur = true; break; case 5: dec = 0; thou = true; break; default: return false; }
+    if (pct && __builtin_mul_overflow(n, 100, &n)) return false;
+    bool neg = n < 0; uint64_t a = neg ? (uint64_t)(-(n + 1)) + 1 : (uint64_t)n;
+    uint64_t unit = 1; for (int i = 0; i < 6 - dec; i++) unit *= 10;
+    uint64_t r = (a + unit / 2) / unit, p10 = 1; for (int i = 0; i < dec; i++) p10 *= 10;
+    uint64_t ip = r / p10, fp = r % p10;
+    char t[48], ds[24]; int l = ksnprintf(ds, sizeof ds, "%lu", (unsigned long)ip), o = 0;
+    if (neg && (ip || fp)) t[o++] = '-';
+    if (cur) t[o++] = '$';
+    for (int i = 0; i < l; i++) { if (thou && i && (l - i) % 3 == 0) t[o++] = ','; t[o++] = ds[i]; }
+    if (dec) { char fs[8]; ksnprintf(fs, sizeof fs, "%02lu", (unsigned long)fp); t[o++] = '.'; t[o++] = fs[0]; t[o++] = fs[1]; }
+    if (pct) t[o++] = '%';
+    t[o] = 0;
+    kstrcpy_n(out, t, (size_t)max);
+    return true;
+}
+static void display_ex(const sheet_t *s, int col, int row, char *out, int max, bool formatted) {
     if (col >= 0 && col < SH_COLS && row >= 0 && row < SH_ROWS) {
         const scell_t *ce = &s->c[row * SH_COLS + col];
         if (ce->kind == 2 && ce->txt) { const char *t = ce->txt; if (t[0] == '\'') t++; kstrcpy_n(out, t, (size_t)max); return; }
+        if (formatted && ce->kind != 0 && ce->v.t == SV_NUM && SF_NUM(ce->fmt) && fmt_number(ce->v.n, SF_NUM(ce->fmt), out, max)) return;
     }
     sheet_fmt(sheet_val(s, col, row), out, max);
+}
+void sheet_display(const sheet_t *s, int col, int row, char *out, int max) { display_ex(s, col, row, out, max, true); }
+uint16_t sheet_getfmt(const sheet_t *s, int col, int row) { if (col < 0 || col >= SH_COLS || row < 0 || row >= SH_ROWS) return 0; return s->c[row * SH_COLS + col].fmt; }
+bool sheet_setfmt(sheet_t *s, int col, int row, uint16_t fmt) {
+    if (col < 0 || col >= SH_COLS || row < 0 || row >= SH_ROWS) return false;
+    scell_t *ce = &s->c[row * SH_COLS + col];
+    if (ce->fmt == fmt) return true;
+    ce->fmt = fmt; s->modified = true;
+    if (fmt) { if (col + 1 > s->used_cols) s->used_cols = col + 1; if (row + 1 > s->used_rows) s->used_rows = row + 1; }
+    return true;
 }
 void sheet_fmt(const sval_t *v, char *out, int max) {
     switch (v->t) {
@@ -555,6 +587,7 @@ sheet_t *sheet_new(void) {
 void sheet_clear(sheet_t *s) {
     for (int i = 0; i < SH_COLS * SH_ROWS; i++) { kfree(s->c[i].txt); memset(&s->c[i], 0, sizeof s->c[i]); }
     s->used_cols = s->used_rows = 0; s->gen++; s->modified = false; s->chart_type = 0;
+    memset(s->colw, 0, sizeof s->colw);
 }
 void sheet_free(sheet_t *s) { if (!s) return; sheet_clear(s); kfree(s->c); kfree(s); }
 
@@ -673,6 +706,12 @@ int sheet_save_native(const sheet_t *s, uint8_t **out) {
         char h[16]; int l = sheet_cellname(c, r, h, sizeof h);
         sb_add(&b, h, l); sb_add(&b, "\t", 1); sb_add(&b, t, (int)kstrlen(t)); sb_add(&b, "\n", 1);
     }
+    for (int r = 0; r < s->used_rows; r++) for (int c = 0; c < s->used_cols; c++) {
+        uint16_t f = s->c[r * SH_COLS + c].fmt;
+        if (!f) continue;
+        char h[40]; int l = ksnprintf(h, sizeof h, "@F\t%c%d\t%d\n", 'A' + c, r + 1, f); sb_add(&b, h, l);
+    }
+    for (int c = 0; c < SH_COLS; c++) if (s->colw[c]) { char h[32]; int l = ksnprintf(h, sizeof h, "@W\t%c\t%d\n", 'A' + c, s->colw[c]); sb_add(&b, h, l); }
     if (b.bad) { kfree(b.p); return -1; }
     *out = (uint8_t *)b.p; return b.n;
 }
@@ -690,6 +729,14 @@ bool sheet_load_native(sheet_t *s, const uint8_t *buf, int n) {
                 else { if (in) v[k++] = cur; cur = 0; in = false; }
             }
             if (k == 5 && v[0] >= 1 && v[0] <= 3 && v[1] < SH_COLS && v[3] < SH_COLS && v[2] < SH_ROWS && v[4] < SH_ROWS) { s->chart_type = v[0]; for (int q = 0; q < 4; q++) s->chart_rng[q] = v[q + 1]; }
+        } else if (e - i > 3 && buf[i] == '@' && (buf[i + 1] == 'F' || buf[i + 1] == 'W') && buf[i + 2] == '\t') {
+            char name[16]; int l = 0; int p = i + 3;
+            while (p < e && buf[p] != '\t' && l < 15) name[l++] = (char)buf[p++];
+            name[l] = 0;
+            int val = 0; if (p < e) p++;
+            while (p < e && buf[p] >= '0' && buf[p] <= '9') val = val * 10 + (buf[p++] - '0');
+            if (buf[i + 1] == 'F') { int c, r; if (sheet_parse_ref(name, &c, &r) && val >= 0 && val < 65536) sheet_setfmt(s, c, r, (uint16_t)val); }
+            else if (name[0] >= 'A' && name[0] <= 'Z' && !name[1] && val >= 20 && val <= 600) s->colw[name[0] - 'A'] = (uint16_t)val;
         } else if (t < e) {
             char name[16]; int l = t - i; if (l > 15) l = 15; memcpy(name, buf + i, (size_t)l); name[l] = 0;
             int c, r;
@@ -704,7 +751,7 @@ int sheet_export_csv(const sheet_t *s, uint8_t **out) {
     sbuf_t b = { 0 };
     for (int r = 0; r < s->used_rows; r++) {
         for (int c = 0; c < s->used_cols; c++) {
-            char t[256]; sheet_display(s, c, r, t, sizeof t);
+            char t[256]; display_ex(s, c, r, t, sizeof t, false);
             bool q = false; for (char *p = t; *p; p++) if (*p == ',' || *p == '"' || *p == '\n') q = true;
             if (c) sb_add(&b, ",", 1);
             if (q) { sb_add(&b, "\"", 1); for (char *p = t; *p; p++) { if (*p == '"') sb_add(&b, "\"\"", 2); else sb_add(&b, p, 1); } sb_add(&b, "\"", 1); }
