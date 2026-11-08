@@ -329,3 +329,4 @@ bool xlsx_import(sheet_t *sh, const uint8_t *buf, size_t len) {
     zip_close(&z);
     return ok;
 }
+void office_ascii(char *dst, const char *src, int max) { ascii_copy(dst, src, max); }

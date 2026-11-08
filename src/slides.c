@@ -1,0 +1,90 @@
+#include "slides.h"
+
+const uint32_t SL_BG_RGB[SL_BGS] = { 0x00FFFFFF, 0x001C1C1E, 0x000A58CA, 0x001E8E3E, 0x00FFF3E0, 0x005B3FA0 };
+const uint32_t SL_FG_RGB[SL_BGS] = { 0x001D1D1F, 0x00FFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x003E2723, 0x00FFFFFF };
+
+static void slide_init(slide_t *s, int layout, int bg) { memset(s, 0, sizeof *s); s->layout = (uint8_t)layout; s->bg = (uint8_t)bg; }
+deck_t *deck_new(void) { deck_t *d = kzalloc(sizeof *d); if (!d) return NULL; deck_clear(d); return d; }
+void deck_free(deck_t *d) { kfree(d); }
+void deck_clear(deck_t *d) { memset(d, 0, sizeof *d); d->n = 1; slide_init(&d->s[0], SL_LAY_TITLE, 0); }
+bool deck_add(deck_t *d, int after, int layout) {
+    if (d->n >= SL_MAX) return false;
+    if (after < 0) after = 0;
+    if (after >= d->n) after = d->n - 1;
+    int at = after + 1;
+    memmove(&d->s[at + 1], &d->s[at], sizeof(slide_t) * (size_t)(d->n - at));
+    slide_init(&d->s[at], layout, d->s[after].bg);
+    d->n++; d->modified = true; return true;
+}
+bool deck_dup(deck_t *d, int idx) {
+    if (d->n >= SL_MAX || idx < 0 || idx >= d->n) return false;
+    memmove(&d->s[idx + 2], &d->s[idx + 1], sizeof(slide_t) * (size_t)(d->n - idx - 1));
+    d->s[idx + 1] = d->s[idx]; d->n++; d->modified = true; return true;
+}
+void deck_del(deck_t *d, int idx) {
+    if (idx < 0 || idx >= d->n) return;
+    if (d->n == 1) { slide_init(&d->s[0], SL_LAY_TITLE, d->s[0].bg); d->modified = true; return; }
+    memmove(&d->s[idx], &d->s[idx + 1], sizeof(slide_t) * (size_t)(d->n - idx - 1));
+    d->n--; d->modified = true;
+}
+bool deck_move(deck_t *d, int idx, int to) {
+    if (idx < 0 || idx >= d->n || to < 0 || to >= d->n || idx == to) return false;
+    slide_t tmp = d->s[idx];
+    if (to > idx) memmove(&d->s[idx], &d->s[idx + 1], sizeof(slide_t) * (size_t)(to - idx));
+    else memmove(&d->s[to + 1], &d->s[to], sizeof(slide_t) * (size_t)(idx - to));
+    d->s[to] = tmp; d->modified = true; return true;
+}
+
+/* ---- native format: "FSL1\n", per slide: "S\t<layout>\t<bg>\n", "T\t<title>\n", "B\t<body line>\n" ---- */
+int deck_save_native(const deck_t *d, uint8_t **out) {
+    size_t cap = 16; for (int i = 0; i < d->n; i++) cap += 32 + kstrlen(d->s[i].title) + kstrlen(d->s[i].body) * 2 + 16;
+    char *b = kmalloc(cap); if (!b) return -1;
+    size_t n = 0;
+    memcpy(b, "FSL1\n", 5); n = 5;
+    for (int i = 0; i < d->n; i++) {
+        const slide_t *s = &d->s[i];
+        n += (size_t)ksnprintf(b + n, cap - n, "S\t%d\t%d\nT\t%s\n", s->layout, s->bg, s->title);
+        const char *p = s->body;
+        for (;;) {
+            const char *e = p; while (*e && *e != '\n') e++;
+            if (e > p || *e) { n += (size_t)ksnprintf(b + n, cap - n, "B\t"); memcpy(b + n, p, (size_t)(e - p)); n += (size_t)(e - p); b[n++] = '\n'; }
+            if (!*e) break;
+            p = e + 1;
+        }
+    }
+    *out = (uint8_t *)b; return (int)n;
+}
+bool deck_load_native(deck_t *d, const uint8_t *buf, int len) {
+    if (len < 5 || memcmp(buf, "FSL1\n", 5)) return false;
+    deck_t *t = deck_new(); if (!t) return false;
+    t->n = 0;
+    int i = 5, blen = 0;
+    while (i < len) {
+        int e = i; while (e < len && buf[e] != '\n') e++;
+        if (e - i >= 2 && buf[i + 1] == '\t') {
+            char k = (char)buf[i]; const char *v = (const char *)buf + i + 2; int vl = e - i - 2;
+            if (k == 'S') {
+                if (t->n >= SL_MAX) break;
+                slide_t *s = &t->s[t->n++]; slide_init(s, 1, 0); blen = 0;
+                int lay = 0, bg = 0, j = 0;
+                while (j < vl && v[j] >= '0' && v[j] <= '9') lay = lay * 10 + (v[j++] - '0');
+                if (j < vl) j++;
+                while (j < vl && v[j] >= '0' && v[j] <= '9') bg = bg * 10 + (v[j++] - '0');
+                s->layout = (uint8_t)(lay < SL_LAYOUTS ? lay : 1); s->bg = (uint8_t)(bg < SL_BGS ? bg : 0);
+            } else if (t->n > 0) {
+                slide_t *s = &t->s[t->n - 1];
+                if (k == 'T') { int c = vl < SL_TITLE - 1 ? vl : SL_TITLE - 1; memcpy(s->title, v, (size_t)c); s->title[c] = 0; }
+                else if (k == 'B') {
+                    if (blen > 0 && blen < SL_BODY - 1) s->body[blen++] = '\n';
+                    int c = vl; if (c > SL_BODY - 1 - blen) c = SL_BODY - 1 - blen;
+                    if (c > 0) { memcpy(s->body + blen, v, (size_t)c); blen += c; }
+                    s->body[blen] = 0;
+                }
+            }
+        }
+        i = e + 1;
+    }
+    bool ok = t->n > 0;
+    if (ok) { *d = *t; d->modified = false; }
+    kfree(t); return ok;
+}
