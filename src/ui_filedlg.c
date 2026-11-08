@@ -15,7 +15,7 @@ typedef struct {
     fs_dirent_t ent[MAXE]; int n;           /* sorted: ".." first, then folders, then files */
     uint32_t dir; char path[96];
     int sel, top, last_click_i; uint64_t last_click_t;
-    bool save; ui_field_t name; bool name_focus;
+    bool save; ui_field_t name; bool name_focus; bool fresh;   /* fresh: the prefilled name is "selected" - the first typed character replaces it */
     ui_vscroll_t sb;
     window_t *owner; ui_file_cb cb;
     int cw, ch;
@@ -109,7 +109,7 @@ static void fd_draw(window_t *w, int cx, int cy) {
     ui_vscroll_draw(&s);
     gfx_text(&font_ui, cx + LX, cy + 270, d->save ? "Save as:" : "File:", COL_INK2);
     ui_field_t f = d->name; f.focus = d->save && d->name_focus;
-    if (d->save) ui_field_draw(&f, cx + 70, cy + 262, 300, 28);
+    if (d->save) { ui_field_draw(&f, cx + 70, cy + 262, 300, 28); if (d->fresh) gfx_fill_rect_a(cx + 76, cy + 266, gfx_text_w(&font_ui, d->name.buf), 20, COL_BLUE, 60); }
     else { gfx_rrect(cx + 70, cy + 262, 300, 28, 6, 0x00F0F1F4, 255); gfx_text(&font_ui, cx + 76, cy + 269, d->sel >= 0 && !d->ent[d->sel].is_dir ? d->ent[d->sel].name : "", COL_INK); }
     ui_button(cx + DW - 12 - 2 - 80 - 8 - 80, cy + 298, 80, 28, "Cancel", false, ui_hit(DW - 182, 298, 80, 28, mouse.x - cx, mouse.y - cy));
     ui_button(cx + DW - 14 - 80, cy + 298, 80, 28, d->save ? "Save" : "Open", true, ui_hit(DW - 94, 298, 80, 28, mouse.x - cx, mouse.y - cy));
@@ -130,13 +130,13 @@ static void fd_mouse(window_t *w, int lx, int ly, int buttons, int ev) {
         int i = d->top + (ly - LY) / RH;
         if (i < d->n) {
             bool dbl = i == d->last_click_i && ticks - d->last_click_t < 40;
-            d->sel = i; d->last_click_i = i; d->last_click_t = ticks; d->name_focus = false;
+            d->sel = i; d->last_click_i = i; d->last_click_t = ticks; d->name_focus = false; d->fresh = false;
             if (d->save && !d->ent[i].is_dir) { d->name.len = 0; for (const char *s = d->ent[i].name; *s && d->name.len < 90; s++) d->name.buf[d->name.len++] = *s; d->name.buf[d->name.len] = 0; d->name.caret = d->name.len; }
             if (dbl) fd_activate(w, d, i);
         }
         return;
     }
-    if (d->save && ui_hit(70, 262, 300, 28, lx, ly)) { d->name_focus = true; ui_field_click(&d->name, 70, lx); return; }
+    if (d->save && ui_hit(70, 262, 300, 28, lx, ly)) { d->name_focus = true; d->fresh = false; ui_field_click(&d->name, 70, lx); return; }
     if (ui_hit(DW - 182, 298, 80, 28, lx, ly)) { w->close_req = true; return; }
     if (ui_hit(DW - 94, 298, 80, 28, lx, ly)) fd_ok(w, d);
 }
@@ -145,13 +145,17 @@ static void fd_key(window_t *w, int ch) {
     fd_t *d = w->priv;
     if (ch == 27) { w->close_req = true; return; }
     if (ch == '\n') { fd_ok(w, d); return; }
+    if (d->save && d->name_focus && d->fresh) {
+        d->fresh = false;
+        if ((ch >= 32 && ch < 127) || ch == 8 || ch == KEY_DEL) { d->name.len = 0; d->name.caret = 0; d->name.buf[0] = 0; if (ch == 8 || ch == KEY_DEL) return; }
+    }
     if (d->save && d->name_focus && ui_field_key(&d->name, ch)) return;
     if (ch == KEY_DOWN && d->sel + 1 < d->n) { d->sel++; if (d->sel >= d->top + LH / RH) fd_scroll(d, 1); }
     else if (ch == KEY_UP && d->sel > 0) { d->sel--; if (d->sel < d->top) fd_scroll(d, -1); }
     else if (ch == KEY_PGDN) fd_scroll(d, LH / RH);
     else if (ch == KEY_PGUP) fd_scroll(d, -(LH / RH));
     else if (ch == '\t' && d->save) d->name_focus = !d->name_focus;
-    else if (d->save && ch >= 32 && ch < 127) { d->name_focus = true; ui_field_key(&d->name, ch); }
+    else if (d->save && ch >= 32 && ch < 127) { d->name_focus = true; if (d->fresh) { d->fresh = false; d->name.len = 0; d->name.caret = 0; d->name.buf[0] = 0; } ui_field_key(&d->name, ch); }
 }
 
 static void fd_wheel(window_t *w, int dz) { fd_scroll(w->priv, dz * 3); }
@@ -164,7 +168,7 @@ void ui_filedlg(int x, int y, bool save, uint32_t dir, const char *deflt, window
     d->cw = DW; d->ch = DH;
     kstrcpy_n(d->path, d->dir == fs_root() ? "/" : "(subfolder)", sizeof d->path);
     if (deflt) for (const char *s = deflt; *s && d->name.len < 90; s++) d->name.buf[d->name.len++] = *s;
-    d->name.buf[d->name.len] = 0; d->name.caret = d->name.len; d->name_focus = save;
+    d->name.buf[d->name.len] = 0; d->name.caret = d->name.len; d->name_focus = save; d->fresh = save && deflt && deflt[0];
     fd_load(d);
     w->x = x; w->y = y; w->w = DW + 2; w->h = DH + TITLE_H + 1;
     kstrcpy_n(w->title, save ? "Save As" : "Open File", sizeof w->title);
