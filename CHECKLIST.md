@@ -168,6 +168,15 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-08 Sheets v0.1 (new app "Sheets": grid, formulas, undo, CSV / native / .xlsx) - src/sheet.c, w_sheets.c, fmt_xlsx.c
+- DONE: 26 columns x 500 rows grid, click/drag/Shift+arrows selection, column/row header select, formula bar, typing replaces / Enter edits, Tab/Enter move, copy/cut/paste (formulas shift their relative refs when pasted from Sheets), Fill down (Ctrl+D), AutoSum, Del clears, 30-step undo/redo, selection Sum / Average / Count in the status bar, unsaved-changes prompt (same as Writer), dock icon + launcher entry.
+- Formulas (integer maths, 6 decimals, no float): + - * / % ^, comparisons, & text join, SUM AVERAGE MIN MAX COUNT COUNTA PRODUCT ABS INT ROUND MOD POWER SQRT IF AND OR NOT LEN UPPER, TRUE/FALSE, A1 / $A$1 / ranges. Errors: #DIV/0! #REF! #NAME? #VALUE! #NUM! #CYCLE! #ERROR!. Recalculation is an iterative dependency walk (no deep recursion, cycles detected).
+- Files: Save/Save As by extension: .FSH (native text), .CSV (values), .XLSX (numbers, text, formulas with cached values). Open detects FSH1 / zip / CSV.
+- Verified on host: 60+ engine checks + ASan fuzz of random formulas (no crash), perf (20 edits with a full-sheet SUM 4 ms); .xlsx export opens in openpyxl (formulas and cached values correct) and LibreOffice; .xlsx files made by openpyxl and re-saved by LibreOffice import correctly (strings, numbers, sci-notation, formulas).
+- Verified in QEMU: Sheets opens from the bridge, typing numbers/formulas gives correct results (SUM, A1*A2+0.5), selection stats, Save As dialog + save clears the "*", Ctrl+Z undo restores a value.
+- NOT verified: Open (file dialog) of FSH/CSV/XLSX inside the GUI, Export CSV, copy/paste with formula shifting, Fill down, AutoSum, VirtualBox for everything. Known gaps: no cell formatting (bold, colours, number formats, column widths), no charts, no sort/filter, Excel functions outside the list above show #NAME? (VLOOKUP, SUMIF, DATE, ...), text is ASCII only, one sheet per file, the Save As dialog keeps the default name in the box so typing appends to it (delete it first).
+- Next: charts + cell formatting (bold, alignment, number format, column width), more functions (SUMIF, COUNTIF, VLOOKUP), then Slides.
+
 ### 2026-11-07 VirtualBox test by Pruthvi of the Writer v0.4 VDI (reported "sab theek chala" + "shutdown ab kaam karta hai")
 - VERIFIED in VirtualBox: ACPI shutdown fix (VM powers off, no freeze); Writer .docx open/save, PDF export and the unsaved-changes prompt worked (he reported no problems).
 - STILL UNKNOWN: sound on VirtualBox (he did not report it this time; `audio` terminal command output never received), launcher scroll with 41 apps, file-dialog subfolders.

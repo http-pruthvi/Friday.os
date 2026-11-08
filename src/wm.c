@@ -14,7 +14,7 @@ static window_t *resizing; static int rs_dx, rs_dy;
 static window_t *capture;              /* window receiving a held-button stroke */
 static int prev_buttons;
 
-const char *app_names[NAPPS] = { "Terminal", "Paint", "About", "Tasks", "Files", "Notepad", "Breakout", "Settings", "Photos", "Music", "Browser", "Packages", "Writer" };
+const char *app_names[NAPPS] = { "Terminal", "Paint", "About", "Tasks", "Files", "Notepad", "Breakout", "Settings", "Photos", "Music", "Browser", "Packages", "Writer", "Sheets" };
 
 void wm_init(void) {
     surf = kmalloc((size_t)SURF_W * SURF_H * 4);
@@ -84,6 +84,7 @@ void wm_launch(int app) {
     else if (app == APP_PLAYER) w = app_player(x, y, 0, NULL);
     else if (app == APP_BROWSER) w = app_browser(x - 120, y - 120 < BAR_H + 10 ? BAR_H + 10 : y - 120, NULL);
     else if (app == APP_WRITER) w = app_writer(x - 60, y - 140 < BAR_H + 10 ? BAR_H + 10 : y - 140);
+    else if (app == APP_SHEETS) w = app_sheets(x - 50, y - 130 < BAR_H + 10 ? BAR_H + 10 : y - 130);
     else if (app == APP_STORE) w = app_store(x - 40, y - 120 < BAR_H + 10 ? BAR_H + 10 : y - 120);
     if (w) { wm_open(w); w->app = app; }
 }
