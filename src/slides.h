@@ -8,9 +8,18 @@
 #define SL_BODY    1024
 #define SL_BGS     6
 enum { SL_LAY_TITLE = 0, SL_LAY_BULLETS = 1, SL_LAY_TITLEONLY = 2, SL_LAYOUTS = 3 };
-typedef struct { char title[SL_TITLE]; char body[SL_BODY]; uint8_t layout, bg; } slide_t;     /* body: lines separated by '\n' */
+/* field style word: bit0 bold, bit1 italic, bits2-4 size step+2 (0..7 = -2..+5), bits5-6 align (0 default, 1 left, 2 centre, 3 right), bits7-9 colour (0 automatic, 1..7 SL_TC_RGB) */
+#define SLF_BOLD   1
+#define SLF_ITALIC 2
+#define SLF_STEP(f)   ((int)(((f) >> 2) & 7) - 2)
+#define SLF_ALIGN(f)  (((f) >> 5) & 3)
+#define SLF_COL(f)    (((f) >> 7) & 7)
+#define SLF_MK(b, i, st, al, col) ((uint16_t)((b) | ((i) << 1) | (((st) + 2) << 2) | ((al) << 5) | ((col) << 7)))
+#define SLF_DEFAULT_TITLE SLF_MK(1, 0, 0, 0, 0)
+#define SLF_DEFAULT_BODY  SLF_MK(0, 0, 0, 0, 0)
+typedef struct { char title[SL_TITLE]; char body[SL_BODY]; uint8_t layout, bg; uint16_t tf, bf; } slide_t;     /* body: lines separated by '\n' */
 typedef struct { slide_t s[SL_MAX]; int n; bool modified; } deck_t;
-extern const uint32_t SL_BG_RGB[SL_BGS], SL_FG_RGB[SL_BGS];
+extern const uint32_t SL_BG_RGB[SL_BGS], SL_FG_RGB[SL_BGS], SL_TC_RGB[8];   /* SL_TC_RGB[0] unused (automatic) */
 
 deck_t *deck_new(void);                                  /* one empty title slide */
 void    deck_free(deck_t *d);
