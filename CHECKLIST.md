@@ -168,6 +168,12 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-09 Sheets v0.5: row filter (Data menu) - src/w_sheets.c
+- DONE: Data menu: Filter: rows equal to active cell, Filter: rows containing active cell (both ignore upper/lower case, compare what the cell shows), Filter: hide blank rows (active column), Show all rows. Row 1 (header) always stays visible, rows below the data stay visible so you can keep typing. Hidden rows disappear from the grid, row numbers keep their real values, arrow keys / PgUp / PgDn / mouse clicks / scrollbar / wheel skip hidden rows. Sorting switches the filter off first. New / Open reset it.
+- Verified in QEMU: table (Name/Qty, 4 rows), Filter equal on "a" -> rows 3 and 5 hidden, Down arrow goes A2 -> A4 -> A6; Show all rows brings everything back.
+- NOT verified: Contains / hide-blank in QEMU, mouse click on filtered rows, selecting a range across hidden rows (copy / clear / fill still act on the hidden rows inside the range), undo / redo while a filter is on (filter is not re-evaluated; it stays as it was), saving (the filter is NOT saved in .FSH/.xlsx, it is a view only), VirtualBox. Not done: per-column dropdown arrows, multi-column filters, filter by number comparison.
+- Next: Slides lines/arrows, or the student apps tier, or merge Pruthvi's next zip.
+
 ### 2026-11-09 Slides v0.4: pictures (PNG / JPEG) - src/slides.c, w_slides.c, fmt_pptx.c
 - DONE: Insert > Picture... opens the file dialog; PNG and baseline JPEG up to 4 MB are placed centred on the slide, keeping their aspect ratio. A picture is an object like a shape: click to select, drag to move, corner handle to resize, arrows nudge, Del removes, Bring to front / Send to back work. Pictures show as grey blocks in thumbnails. Pool limit: 12 pictures and 3 MB per deck; 12 objects per slide (shapes + pictures).
 - Files: .FSL now embeds pictures (base64 M lines + P lines), so a saved deck is self-contained. .pptx export writes real ppt/media/imageN.png|jpg parts, <p:pic> with the right rels and content types; import reads pictures from our files and from other programs (same picture used on several slides is stored once). Undo/redo keeps the picture pool, snapshots only store references.

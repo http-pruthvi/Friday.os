@@ -5,7 +5,7 @@
 /* Friday Sheets: spreadsheet app (grid, formulas, undo, CSV + native files). Engine in sheet.c. */
 
 enum { M_NEW = 1, M_OPEN, M_SAVE, M_SAVEAS, M_EXPCSV, M_UNDO, M_REDO, M_CUT, M_COPY, M_PASTE, M_CLEAR, M_FILL, M_SUM, M_CH_COL, M_CH_LINE, M_CH_PIE, M_CH_OFF,
-       M_SORTA, M_SORTD,
+       M_SORTA, M_SORTD, M_FLT_EQ, M_FLT_HAS, M_FLT_NB, M_FLT_OFF,
        M_BOLD, M_AL_AUTO, M_AL_L, M_AL_C, M_AL_R, M_NF0, M_NF1, M_NF2, M_NF3, M_NF4, M_NF5, M_COLWIDE, M_COLNARROW,
        M_TC0, M_TC1, M_TC2, M_TC3, M_TC4, M_TC5, M_TC6, M_TC7, M_FL0, M_FL1, M_FL2, M_FL3, M_FL4, M_FL5, M_FL6, M_FL7 };
 static const ui_menuitem_t file_items[] = { { "New", M_NEW, "" }, { "Open...", M_OPEN, "Ctrl+O" }, { "Save", M_SAVE, "Ctrl+S" }, { "Save As...", M_SAVEAS, "" }, { NULL, 0, NULL }, { "Export as CSV...", M_EXPCSV, "" } };
@@ -19,8 +19,8 @@ static const ui_menuitem_t format_items[] = {
 static const ui_menuitem_t colour_items[] = {
     { "Text: default", M_TC0, "" }, { "Text: red", M_TC1, "" }, { "Text: orange", M_TC2, "" }, { "Text: green", M_TC3, "" }, { "Text: blue", M_TC4, "" }, { "Text: purple", M_TC5, "" }, { "Text: gray", M_TC6, "" }, { "Text: white", M_TC7, "" }, { NULL, 0, NULL },
     { "Fill: none", M_FL0, "" }, { "Fill: yellow", M_FL1, "" }, { "Fill: green", M_FL2, "" }, { "Fill: blue", M_FL3, "" }, { "Fill: pink", M_FL4, "" }, { "Fill: orange", M_FL5, "" }, { "Fill: gray", M_FL6, "" }, { "Fill: dark", M_FL7, "" } };
-static const ui_menuitem_t data_items[] = { { "Sort A to Z (by active column)", M_SORTA, "" }, { "Sort Z to A (by active column)", M_SORTD, "" } };
-static const ui_menu_t menus[] = { { "File", file_items, 6 }, { "Edit", edit_items, 10 }, { "Format", format_items, 16 }, { "Colour", colour_items, 17 }, { "Data", data_items, 2 }, { "Chart", chart_items, 5 } };
+static const ui_menuitem_t data_items[] = { { "Sort A to Z (by active column)", M_SORTA, "" }, { "Sort Z to A (by active column)", M_SORTD, "" }, { "Filter: rows equal to active cell", M_FLT_EQ, "" }, { "Filter: rows containing active cell", M_FLT_HAS, "" }, { "Filter: hide blank rows (active column)", M_FLT_NB, "" }, { "Show all rows", M_FLT_OFF, "" } };
+static const ui_menu_t menus[] = { { "File", file_items, 6 }, { "Edit", edit_items, 10 }, { "Format", format_items, 16 }, { "Colour", colour_items, 17 }, { "Data", data_items, 6 }, { "Chart", chart_items, 5 } };
 
 #define FB_Y   UI_MENU_H
 #define FB_H   32
@@ -51,12 +51,20 @@ typedef struct {
     uint64_t click_t; int click_c, click_r;
     uint32_t st_gen; int st_rect[4]; int st_n; int64_t st_sum;
     cd_t cd;
+    uint16_t vm[SH_ROWS]; int nvis; bool flt;                 /* filter: visible rows in order */
     int tab_col;                                           /* column where a Tab-run started (Enter returns there), -1 = none */
 } sw_t;
 
 static int imin(int a, int b) { return a < b ? a : b; }
 static int imax(int a, int b) { return a > b ? a : b; }
 static int vis_rows(const sw_t *w) { int v = (w->ch - GRID_Y - STAT_H) / RH; return v < 1 ? 1 : v; }
+static int nrows(const sw_t *w) { return w->flt ? w->nvis : SH_ROWS; }
+static int rowat(const sw_t *w, int vi) { return w->flt ? (vi < w->nvis ? w->vm[vi] : SH_ROWS) : vi; }
+static int visidx(const sw_t *w, int r) {                          /* index of row r in the visible list (nearest visible row at or after it) */
+    if (!w->flt) return r;
+    for (int i = 0; i < w->nvis; i++) if (w->vm[i] >= r) return i;
+    return w->nvis > 0 ? w->nvis - 1 : 0;
+}
 static int panel_w(const sw_t *w) { if (!w->sh->chart_type) return 0; int p = w->cw * 4 / 10; if (p < 280) p = 280; if (p > 460) p = 460; return w->cw - p < 300 ? 0 : p; }
 static int gridw(const sw_t *w) { return w->cw - RHW - 12 - panel_w(w); }
 static int cwd_(const sw_t *w, int c) { int v = w->sh->colw[c]; return v ? v : SH_DEFW; }
@@ -76,8 +84,9 @@ static void sel_rect(const sw_t *w, int *c1, int *r1, int *c2, int *r2) {
     *r1 = imin(w->cur_r, w->anc_r); *r2 = imax(w->cur_r, w->anc_r);
 }
 static void ensure_visible(sw_t *w) {
-    if (w->cur_r < w->top_row) w->top_row = w->cur_r;
-    if (w->cur_r >= w->top_row + vis_rows(w)) w->top_row = w->cur_r - vis_rows(w) + 1;
+    int cv = visidx(w, w->cur_r);
+    if (cv < w->top_row) w->top_row = cv;
+    if (cv >= w->top_row + vis_rows(w)) w->top_row = cv - vis_rows(w) + 1;
     if (w->cur_c < w->left_col) w->left_col = w->cur_c;
     while (w->left_col < w->cur_c && col_off(w, w->cur_c) + cwd_(w, w->cur_c) > gridw(w)) w->left_col++;
     if (w->top_row < 0) w->top_row = 0;
@@ -116,7 +125,8 @@ static void start_edit(sw_t *w, const char *init, bool append) {
 static void cancel_edit(sw_t *w) { w->editing = false; }
 static void move_cursor(sw_t *w, int dc, int dr, bool extend) {
     w->cur_c = imax(0, imin(SH_COLS - 1, w->cur_c + dc));
-    w->cur_r = imax(0, imin(SH_ROWS - 1, w->cur_r + dr));
+    if (w->flt && dr) { int vi = imax(0, imin(nrows(w) - 1, visidx(w, w->cur_r) + dr)); w->cur_r = rowat(w, vi); }
+    else w->cur_r = imax(0, imin(SH_ROWS - 1, w->cur_r + dr));
     if (!extend) { w->anc_c = w->cur_c; w->anc_r = w->cur_r; }
     ensure_visible(w);
 }
@@ -176,7 +186,35 @@ static void paste_clip(sw_t *w) {
     sheet_recalc(w->sh);
 }
 #define A_ (int)'A'
+static void flt_off(sw_t *w) { if (w->flt) { w->flt = false; w->top_row = imin(w->top_row, SH_ROWS - 1); } }
+static bool ci_has(const char *h, const char *n, bool whole) {
+    int hl = (int)kstrlen(h), nl = (int)kstrlen(n);
+    if (whole) return hl == nl && ci_has(h, n, false);
+    for (int i = 0; i + nl <= hl; i++) { int k = 0; while (k < nl) { char a = h[i + k], b = n[k]; if (a >= 'A' && a <= 'Z') a = (char)(a + 32); if (b >= 'A' && b <= 'Z') b = (char)(b + 32); if (a != b) break; k++; } if (k == nl) return true; }
+    return false;
+}
+static void do_filter(sw_t *w, int id) {                           /* row 1 (the header) always stays; rows past the data stay so you can keep typing */
+    if (id == M_FLT_OFF) { flt_off(w); w->top_row = 0; ensure_visible(w); kstrcpy_n(w->msg, "all rows shown", sizeof w->msg); return; }
+    int col = w->cur_c; char key[96]; sheet_display(w->sh, w->cur_c, w->cur_r, key, sizeof key);
+    if (id != M_FLT_NB && !key[0]) { kstrcpy_n(w->msg, "active cell is empty", sizeof w->msg); return; }
+    int n = 0, hidden = 0, used = w->sh->used_rows;
+    for (int r = 0; r < SH_ROWS; r++) {
+        bool keep = true;
+        if (r > 0 && r < used) {
+            char t[96]; sheet_display(w->sh, col, r, t, sizeof t);
+            keep = id == M_FLT_EQ ? ci_has(t, key, true) : id == M_FLT_HAS ? ci_has(t, key, false) : t[0] != 0;
+        }
+        if (keep) w->vm[n++] = (uint16_t)r; else hidden++;
+    }
+    if (hidden == 0) { flt_off(w); kstrcpy_n(w->msg, "nothing to hide", sizeof w->msg); return; }
+    w->nvis = n; w->flt = true; w->top_row = 0;
+    if (w->cur_r > 0 && w->cur_r < used && visidx(w, w->cur_r) >= n) w->cur_r = 0;
+    w->anc_r = w->cur_r = rowat(w, visidx(w, w->cur_r)); w->anc_c = w->cur_c;
+    ensure_visible(w);
+    ksnprintf(w->msg, sizeof w->msg, "filter: %d rows hidden", hidden);
+}
 static void do_sort(sw_t *w, bool desc) {
+    flt_off(w);
     int c1, r1, c2, r2; sel_rect(w, &c1, &r1, &c2, &r2);
     if (c1 == c2 && r1 == r2) { c1 = 0; r1 = 0; c2 = imax(0, w->sh->used_cols - 1); r2 = imax(0, w->sh->used_rows - 1); }     /* single cell: the whole data area */
     int key = w->cur_c < c1 ? c1 : w->cur_c > c2 ? c2 : w->cur_c;
@@ -243,7 +281,7 @@ static void cb_open(window_t *win, uint32_t dir, const char *name);
 static void cb_save(window_t *win, uint32_t dir, const char *name);
 static void do_new(sw_t *w) {
     sheet_clear(w->sh); snaps_free(w->und, &w->nund); snaps_free(w->red, &w->nred);
-    w->name[0] = 0; w->cur_c = w->cur_r = w->anc_c = w->anc_r = 0; w->top_row = w->left_col = 0; w->editing = false; w->msg[0] = 0;
+    w->name[0] = 0; w->cur_c = w->cur_r = w->anc_c = w->anc_r = 0; w->top_row = w->left_col = 0; w->flt = false; w->editing = false; w->msg[0] = 0;
 }
 static void perform(window_t *win, sw_t *w, int what) {
     if (what == 1) win->close_req = true;
@@ -268,7 +306,7 @@ static void cb_open(window_t *win, uint32_t dir, const char *name) {
     if (!ok) return;
     snaps_free(w->und, &w->nund); snaps_free(w->red, &w->nred);
     w->dir = dir; kstrcpy_n(w->name, name, sizeof w->name);
-    w->cur_c = w->cur_r = w->anc_c = w->anc_r = 0; w->top_row = w->left_col = 0; w->editing = false; w->msg[0] = 0;
+    w->cur_c = w->cur_r = w->anc_c = w->anc_r = 0; w->top_row = w->left_col = 0; w->flt = false; w->editing = false; w->msg[0] = 0;
     set_title(win, w);
 }
 static void cb_save(window_t *win, uint32_t dir, const char *name) {
@@ -325,6 +363,7 @@ static void act(window_t *win, sw_t *w, int id) {
     case M_CLEAR: clear_sel(w); break;
     case M_FILL: fill_down(w); break;
     case M_SORTA: case M_SORTD: if (w->editing) commit_edit(w, 0, 0); do_sort(w, id == M_SORTD); break;
+    case M_FLT_EQ: case M_FLT_HAS: case M_FLT_NB: case M_FLT_OFF: do_filter(w, id); break;
     case M_SUM: autosum(w); break;
     case M_CH_COL: case M_CH_LINE: case M_CH_PIE: {
         int c1, r1, c2, r2; sel_rect(w, &c1, &r1, &c2, &r2);
@@ -549,8 +588,8 @@ static void sw_draw(window_t *win, int cx, int cy) {
     gfx_fill_rect(cx, cy + GRID_Y - 1, w->cw, 1, COL_LINE);
     /* cells */
     gfx_clip(gx, gy, gw, gh);
-    for (int j = 0; j < vr + 1 && w->top_row + j < SH_ROWS; j++) {
-        int r = w->top_row + j, y = gy + j * RH;
+    for (int j = 0; j < vr + 1 && w->top_row + j < nrows(w); j++) {
+        int r = rowat(w, w->top_row + j), y = gy + j * RH;
         gfx_fill_rect(gx, y + RH - 1, gw, 1, 0x00E8EAEE);
         for (int c = w->left_col, x = gx; c < SH_COLS && x < gx + gw; x += cwd_(w, c), c++) {
             int cwc = cwd_(w, c);
@@ -573,10 +612,10 @@ static void sw_draw(window_t *win, int cx, int cy) {
     }
     /* selection */
     {
-        int sx = gx + col_off(w, c1), sy = gy + (r1 - w->top_row) * RH;
-        int sw2 = col_off(w, c2) + cwd_(w, c2) - col_off(w, c1), sh2 = (r2 - r1 + 1) * RH;
+        int sx = gx + col_off(w, c1), sy = gy + (visidx(w, r1) - w->top_row) * RH;
+        int sw2 = col_off(w, c2) + cwd_(w, c2) - col_off(w, c1), sh2 = (visidx(w, r2) - visidx(w, r1) + 1) * RH;
         if (c1 != c2 || r1 != r2) gfx_fill_rect_a(sx, sy, sw2, sh2, COL_BLUE, 28);
-        int ax = gx + col_off(w, w->cur_c), ay = gy + (w->cur_r - w->top_row) * RH, cwa = cwd_(w, w->cur_c);
+        int ax = gx + col_off(w, w->cur_c), ay = gy + (visidx(w, w->cur_r) - w->top_row) * RH, cwa = cwd_(w, w->cur_c);
         if (w->editing) {
             int tw = gfx_text_w(&font_ui, w->ed) + 16, bw = tw > cwa ? tw : cwa;
             gfx_fill_rect(ax, ay, bw, RH, 0x00FFFFFF);
@@ -594,8 +633,8 @@ static void sw_draw(window_t *win, int cx, int cy) {
     /* row headers (drawn after the cells so they stay on top) */
     gfx_clip(cx, gy, RHW, gh);
     gfx_fill_rect(cx, gy, RHW, gh, COL_SIDEBAR);
-    for (int j = 0; j < vr + 1 && w->top_row + j < SH_ROWS; j++) {
-        int r = w->top_row + j, y = gy + j * RH;
+    for (int j = 0; j < vr + 1 && w->top_row + j < nrows(w); j++) {
+        int r = rowat(w, w->top_row + j), y = gy + j * RH;
         if (r >= r1 && r <= r2) gfx_fill_rect(cx, y, RHW, RH, COL_PILL);
         char t[12]; ksnprintf(t, sizeof t, "%d", r + 1); gfx_text_c(&font_sm, cx + RHW / 2, y + 5, t, COL_INK2);
         gfx_fill_rect(cx, y + RH - 1, RHW, 1, COL_LINE);
@@ -603,7 +642,7 @@ static void sw_draw(window_t *win, int cx, int cy) {
     gfx_fill_rect(cx + RHW - 1, gy, 1, gh, COL_LINE);
     gfx_clip_reset();
     /* scrollbar + status */
-    w->sb.x = w->cw - 12 - panel_w(w); w->sb.y = GRID_Y; w->sb.h = gh; w->sb.total = SH_ROWS; w->sb.view = vr; w->sb.pos = w->top_row;
+    w->sb.x = w->cw - 12 - panel_w(w); w->sb.y = GRID_Y; w->sb.h = gh; w->sb.total = nrows(w); w->sb.view = vr; w->sb.pos = w->top_row;
     { ui_vscroll_t s = w->sb; s.x += cx; s.y += cy; ui_vscroll_draw(&s); }
     if (panel_w(w)) {
         int pw = panel_w(w), px = cx + w->cw - pw, py = cy + HDR_Y, ph = w->ch - HDR_Y - STAT_H;
@@ -694,12 +733,12 @@ static void sw_mouse(window_t *win, int lx, int ly, int buttons, int ev) {
     int r = ui_menubar_mouse(&w->bar, lx, ly, buttons, ev);
     if (r >= 0) { act(win, w, r); return; }
     if (r == -2) return;
-    w->sb.x = w->cw - 12 - panel_w(w); w->sb.y = GRID_Y; w->sb.h = w->ch - GRID_Y - STAT_H; w->sb.total = SH_ROWS; w->sb.view = vis_rows(w); w->sb.pos = w->top_row;
+    w->sb.x = w->cw - 12 - panel_w(w); w->sb.y = GRID_Y; w->sb.h = w->ch - GRID_Y - STAT_H; w->sb.total = nrows(w); w->sb.view = vis_rows(w); w->sb.pos = w->top_row;
     if (ui_vscroll_mouse(&w->sb, lx, ly, buttons, ev)) { w->top_row = w->sb.pos; return; }
     if (ev == 2 || !(buttons & 1)) { w->drag = false; return; }
     int gc = -1, gr = -1;
     bool in_grid = lx >= RHW && lx < w->cw - 12 - panel_w(w) && ly >= GRID_Y && ly < w->ch - STAT_H;
-    if (in_grid) { gc = col_at(w, lx - RHW); gr = w->top_row + (ly - GRID_Y) / RH; if (gc >= SH_COLS) gc = SH_COLS - 1; if (gr >= SH_ROWS) gr = SH_ROWS - 1; }
+    if (in_grid) { gc = col_at(w, lx - RHW); gr = rowat(w, w->top_row + (ly - GRID_Y) / RH); if (gc >= SH_COLS) gc = SH_COLS - 1; if (gr >= SH_ROWS) gr = SH_ROWS - 1; }
     if (ev == 1 && ly >= HDR_Y && ly < GRID_Y && lx >= RHW && lx < w->cw - 12 - panel_w(w)) {   /* grab a column border */
         for (int c = w->left_col; c < SH_COLS; c++) {
             int bx = RHW + col_off(w, c) + cwd_(w, c);
@@ -724,7 +763,7 @@ static void sw_mouse(window_t *win, int lx, int ly, int buttons, int ev) {
             w->anc_c = w->cur_c = c; w->anc_r = 0; w->cur_r = imax(0, w->sh->used_rows - 1);
             w->drag = true; w->drag_mode = 1;
         } else if (lx < RHW && ly >= GRID_Y && ly < w->ch - STAT_H) {   /* row header */
-            int rr = imin(SH_ROWS - 1, w->top_row + (ly - GRID_Y) / RH);
+            int rr = imin(SH_ROWS - 1, rowat(w, w->top_row + (ly - GRID_Y) / RH));
             w->anc_r = w->cur_r = rr; w->anc_c = 0; w->cur_c = imax(0, w->sh->used_cols - 1);
             w->drag = true; w->drag_mode = 2;
         }
@@ -734,14 +773,14 @@ static void sw_mouse(window_t *win, int lx, int ly, int buttons, int ev) {
     } else if (ev == 0 && w->drag) {
         if (w->drag_mode == 0 && in_grid) { w->cur_c = gc; w->cur_r = gr; }
         else if (w->drag_mode == 1 && lx >= RHW) { w->cur_c = col_at(w, lx - RHW); }
-        else if (w->drag_mode == 2 && ly >= GRID_Y) { w->cur_r = imin(SH_ROWS - 1, w->top_row + (ly - GRID_Y) / RH); }
-        if (w->drag_mode == 0 && ly >= w->ch - STAT_H) { /* keep dragging below the grid: scroll */ w->top_row = imin(SH_ROWS - vis_rows(w), w->top_row + 1); }
+        else if (w->drag_mode == 2 && ly >= GRID_Y) { w->cur_r = imin(SH_ROWS - 1, rowat(w, w->top_row + (ly - GRID_Y) / RH)); }
+        if (w->drag_mode == 0 && ly >= w->ch - STAT_H) { /* keep dragging below the grid: scroll */ w->top_row = imax(0, imin(nrows(w) - vis_rows(w), w->top_row + 1)); }
     }
 }
 static void sw_wheel(window_t *win, int dz) {
     sw_t *w = win->priv;
     if (kbd_shift_down()) w->left_col = imax(0, imin(SH_COLS - 1, w->left_col + dz));
-    else w->top_row = imax(0, imin(SH_ROWS - vis_rows(w), w->top_row + dz * 3));
+    else w->top_row = imax(0, imin(nrows(w) - vis_rows(w), w->top_row + dz * 3));
 }
 static void sw_resize(window_t *win, int cw, int ch) { sw_t *w = win->priv; w->cw = cw; w->ch = ch; ensure_visible(w); }
 static void sw_destroy(window_t *win) {
