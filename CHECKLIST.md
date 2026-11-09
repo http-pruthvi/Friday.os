@@ -168,6 +168,14 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-09 Slides v0.5: lines and arrows - src/slides.c, w_slides.c, fmt_pptx.c
+- DONE: Insert > Line, Arrow, Flip line / arrow. A line starts new at the middle of the slide (horizontal, 50% wide); drag the corner handle to aim it (down-right), Flip switches to up-right; move by dragging, arrows nudge, Del removes, front/back work. Colour = Fill menu (Fill: none = automatic ink colour for the background). Click tolerance 8 px around thin lines. Thumbnails draw them too. No text inside lines.
+- Files: .FSL stores them as normal objects (kind 5/6, flip in the style field). .pptx export writes real connector lines (cxnSp, prst line, 2.25 pt, colour, flipV, tailEnd triangle for arrows); import reads connectors and line shapes from other programs (flipV, arrowheads, colour).
+- Verified on host (ASan clean): 4 lines/arrows (flipped, vertical, zero height) roundtrip through pptx and native save; python-pptx lists them as LINE shapes with the right boxes; LibreOffice renders line, red arrow, flipped blue arrow, vertical line correctly.
+- Verified in QEMU: Insert > Arrow shows the arrow with head on the canvas (selected, handle) and in the thumbnail; Flip menu entry runs without a problem.
+- NOT verified: dragging the handle to make a diagonal line in QEMU, Flip visually (only host render), Line insert in QEMU, colours, undo of line edits, VirtualBox, real PowerPoint. Limits: line thickness is fixed (about 3 px on screen), no dashes, no arrow at the start, bent connectors become straight, flipH from other programs is ignored (arrow may point the wrong way).
+- Next: student apps tier, or Sheets xlsx filter/cond. formatting, or merge Pruthvi's next zip.
+
 ### 2026-11-09 Sheets v0.5: row filter (Data menu) - src/w_sheets.c
 - DONE: Data menu: Filter: rows equal to active cell, Filter: rows containing active cell (both ignore upper/lower case, compare what the cell shows), Filter: hide blank rows (active column), Show all rows. Row 1 (header) always stays visible, rows below the data stay visible so you can keep typing. Hidden rows disappear from the grid, row numbers keep their real values, arrow keys / PgUp / PgDn / mouse clicks / scrollbar / wheel skip hidden rows. Sorting switches the filter off first. New / Open reset it.
 - Verified in QEMU: table (Name/Qty, 4 rows), Filter equal on "a" -> rows 3 and 5 hidden, Down arrow goes A2 -> A4 -> A6; Show all rows brings everything back.
