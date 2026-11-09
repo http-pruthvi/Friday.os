@@ -17,7 +17,11 @@ enum { SL_LAY_TITLE = 0, SL_LAY_BULLETS = 1, SL_LAY_TITLEONLY = 2, SL_LAYOUTS = 
 #define SLF_MK(b, i, st, al, col) ((uint16_t)((b) | ((i) << 1) | (((st) + 2) << 2) | ((al) << 5) | ((col) << 7)))
 #define SLF_DEFAULT_TITLE SLF_MK(1, 0, 0, 0, 0)
 #define SLF_DEFAULT_BODY  SLF_MK(0, 0, 0, 0, 0)
-typedef struct { char title[SL_TITLE]; char body[SL_BODY]; uint8_t layout, bg; uint16_t tf, bf; } slide_t;     /* body: lines separated by '\n' */
+#define SL_OBJS    12
+#define SL_OTEXT   120
+enum { SO_RECT, SO_ROUND, SO_ELLIPSE, SO_TEXT };                /* shape kinds; SO_TEXT = text box (no fill by default) */
+typedef struct { uint8_t kind, fill; int16_t x, y, w, h; uint16_t tf; char text[SL_OTEXT]; } sobj_t;   /* x,y,w,h in 1/1000 of the slide; fill 0 = none, 1..7 = SL_TC_RGB */
+typedef struct { char title[SL_TITLE]; char body[SL_BODY]; uint8_t layout, bg; uint16_t tf, bf; uint8_t nobj; sobj_t o[SL_OBJS]; } slide_t;     /* body: lines separated by '\n' */
 typedef struct { slide_t s[SL_MAX]; int n; bool modified; } deck_t;
 extern const uint32_t SL_BG_RGB[SL_BGS], SL_FG_RGB[SL_BGS], SL_TC_RGB[8];   /* SL_TC_RGB[0] unused (automatic) */
 
@@ -28,6 +32,10 @@ bool    deck_add(deck_t *d, int after, int layout);      /* new slide after inde
 bool    deck_dup(deck_t *d, int idx);
 void    deck_del(deck_t *d, int idx);                    /* never deletes the last slide: it is reset instead */
 bool    deck_move(deck_t *d, int idx, int to);
+int     slide_obj_add(slide_t *s, int kind, int x, int y, int w, int h);   /* index or -1 when full */
+void    slide_obj_del(slide_t *s, int i);
+uint32_t sobj_text_rgb(const slide_t *s, const sobj_t *o);   /* text colour of a shape: own colour, else readable on its fill */
+int     slide_obj_z(slide_t *s, int i, bool front);                          /* moves to front / back, returns the new index */
 int     deck_save_native(const deck_t *d, uint8_t **out);   /* malloc'd (kmalloc) buffer, length or -1 */
 bool    deck_load_native(deck_t *d, const uint8_t *buf, int len);
 bool    pptx_export(const deck_t *d, uint8_t **out, size_t *outn);

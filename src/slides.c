@@ -5,6 +5,27 @@ const uint32_t SL_FG_RGB[SL_BGS] = { 0x001D1D1F, 0x00FFFFFF, 0x00FFFFFF, 0x00FFF
 const uint32_t SL_TC_RGB[8] = { 0, 0x00D92D20, 0x00E8710A, 0x001E8E3E, 0x000A58CA, 0x008E44AD, 0x006E6E73, 0x00FFD60A };
 
 static void slide_init(slide_t *s, int layout, int bg) { memset(s, 0, sizeof *s); s->layout = (uint8_t)layout; s->bg = (uint8_t)bg; s->tf = SLF_DEFAULT_TITLE; s->bf = SLF_DEFAULT_BODY; }
+int slide_obj_add(slide_t *s, int kind, int x, int y, int w, int h) {
+    if (s->nobj >= SL_OBJS) return -1;
+    sobj_t *o = &s->o[s->nobj]; memset(o, 0, sizeof *o);
+    o->kind = (uint8_t)kind; o->x = (int16_t)x; o->y = (int16_t)y; o->w = (int16_t)w; o->h = (int16_t)h; o->tf = SLF_DEFAULT_BODY;
+    o->fill = kind == SO_TEXT ? 0 : 4;
+    return s->nobj++;
+}
+uint32_t sobj_text_rgb(const slide_t *s, const sobj_t *o) {
+    int c = SLF_COL(o->tf);
+    if (c) return SL_TC_RGB[c];
+    if (!o->fill) return SL_FG_RGB[s->bg];
+    uint32_t f = SL_TC_RGB[o->fill]; int lum = (int)((f >> 16) & 255) * 3 + (int)((f >> 8) & 255) * 6 + (int)(f & 255);
+    return lum < 1500 ? 0x00FFFFFF : 0x001D1D1F;
+}
+void slide_obj_del(slide_t *s, int i) { if (i < 0 || i >= s->nobj) return; memmove(&s->o[i], &s->o[i + 1], sizeof(sobj_t) * (size_t)(s->nobj - i - 1)); s->nobj--; }
+int slide_obj_z(slide_t *s, int i, bool front) {
+    if (i < 0 || i >= s->nobj) return i;
+    sobj_t t = s->o[i];
+    if (front) { memmove(&s->o[i], &s->o[i + 1], sizeof(sobj_t) * (size_t)(s->nobj - i - 1)); s->o[s->nobj - 1] = t; return s->nobj - 1; }
+    memmove(&s->o[1], &s->o[0], sizeof(sobj_t) * (size_t)i); s->o[0] = t; return 0;
+}
 deck_t *deck_new(void) { deck_t *d = kzalloc(sizeof *d); if (!d) return NULL; deck_clear(d); return d; }
 void deck_free(deck_t *d) { kfree(d); }
 void deck_clear(deck_t *d) { memset(d, 0, sizeof *d); d->n = 1; slide_init(&d->s[0], SL_LAY_TITLE, 0); }
@@ -38,13 +59,17 @@ bool deck_move(deck_t *d, int idx, int to) {
 
 /* ---- native format: "FSL1\n", per slide: "S\t<layout>\t<bg>\n", "T\t<title>\n", "B\t<body line>\n" ---- */
 int deck_save_native(const deck_t *d, uint8_t **out) {
-    size_t cap = 16; for (int i = 0; i < d->n; i++) cap += 64 + kstrlen(d->s[i].title) + kstrlen(d->s[i].body) * 2 + 16;
+    size_t cap = 16; for (int i = 0; i < d->n; i++) cap += 64 + kstrlen(d->s[i].title) + kstrlen(d->s[i].body) * 2 + 16 + (size_t)d->s[i].nobj * (SL_OTEXT + 60);
     char *b = kmalloc(cap); if (!b) return -1;
     size_t n = 0;
     memcpy(b, "FSL1\n", 5); n = 5;
     for (int i = 0; i < d->n; i++) {
         const slide_t *s = &d->s[i];
         n += (size_t)ksnprintf(b + n, cap - n, "S\t%d\t%d\nF\t%d\t%d\nT\t%s\n", s->layout, s->bg, s->tf, s->bf, s->title);
+        for (int k = 0; k < s->nobj; k++) {
+            const sobj_t *o = &s->o[k];
+            n += (size_t)ksnprintf(b + n, cap - n, "O\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\n", o->kind, o->fill, o->x, o->y, o->w, o->h, o->tf, o->text);
+        }
         const char *p = s->body;
         for (;;) {
             const char *e = p; while (*e && *e != '\n') e++;
@@ -74,7 +99,19 @@ bool deck_load_native(deck_t *d, const uint8_t *buf, int len) {
                 s->layout = (uint8_t)(lay < SL_LAYOUTS ? lay : 1); s->bg = (uint8_t)(bg < SL_BGS ? bg : 0);
             } else if (t->n > 0) {
                 slide_t *s = &t->s[t->n - 1];
-                if (k == 'F') { int a = 0, b2 = 0, j = 0; while (j < vl && v[j] >= '0' && v[j] <= '9') a = a * 10 + (v[j++] - '0'); if (j < vl) j++; while (j < vl && v[j] >= '0' && v[j] <= '9') b2 = b2 * 10 + (v[j++] - '0'); s->tf = (uint16_t)(a & 0x3FF); s->bf = (uint16_t)(b2 & 0x3FF); }
+                if (k == 'O') {
+                    if (s->nobj < SL_OBJS) {
+                        sobj_t *o = &s->o[s->nobj]; int val[7], nv = 0, j = 0;
+                        while (nv < 7 && j < vl) { int sg = 1, a = 0; if (v[j] == '-') { sg = -1; j++; } while (j < vl && v[j] >= '0' && v[j] <= '9') a = a * 10 + (v[j++] - '0'); val[nv++] = sg * a; if (j < vl) j++; }
+                        if (nv == 7) {
+                            memset(o, 0, sizeof *o);
+                            o->kind = (uint8_t)(val[0] < 4 ? (val[0] < 0 ? 0 : val[0]) : 0); o->fill = (uint8_t)(val[1] & 7); o->x = (int16_t)val[2]; o->y = (int16_t)val[3]; o->w = (int16_t)val[4]; o->h = (int16_t)val[5]; o->tf = (uint16_t)(val[6] & 0x3FF);
+                            int c = vl - j; if (c > SL_OTEXT - 1) c = SL_OTEXT - 1; if (c > 0) memcpy(o->text, v + j, (size_t)c);
+                            s->nobj++;
+                        }
+                    }
+                }
+                else if (k == 'F') { int a = 0, b2 = 0, j = 0; while (j < vl && v[j] >= '0' && v[j] <= '9') a = a * 10 + (v[j++] - '0'); if (j < vl) j++; while (j < vl && v[j] >= '0' && v[j] <= '9') b2 = b2 * 10 + (v[j++] - '0'); s->tf = (uint16_t)(a & 0x3FF); s->bf = (uint16_t)(b2 & 0x3FF); }
                 else if (k == 'T') { int c = vl < SL_TITLE - 1 ? vl : SL_TITLE - 1; memcpy(s->title, v, (size_t)c); s->title[c] = 0; }
                 else if (k == 'B') {
                     if (blen > 0 && blen < SL_BODY - 1) s->body[blen++] = '\n';
