@@ -26,9 +26,51 @@ int slide_obj_z(slide_t *s, int i, bool front) {
     if (front) { memmove(&s->o[i], &s->o[i + 1], sizeof(sobj_t) * (size_t)(s->nobj - i - 1)); s->o[s->nobj - 1] = t; return s->nobj - 1; }
     memmove(&s->o[1], &s->o[0], sizeof(sobj_t) * (size_t)i); s->o[0] = t; return 0;
 }
+/* ---- picture pool ---- */
+static void media_free_one(smedia_t *m) { kfree(m->data); kfree(m->px); kfree(m->sc); memset(m, 0, sizeof *m); }
+static void media_free_all(deck_t *d) { for (int i = 0; i < d->nmedia; i++) media_free_one(&d->media[i]); d->nmedia = 0; }
+int deck_media_add(deck_t *d, const uint8_t *file, size_t n) {
+    if (d->nmedia >= SL_MEDIA || n < 16) return -1;
+    size_t tot = n; for (int i = 0; i < d->nmedia; i++) tot += d->media[i].n;
+    if (tot > SL_MEDIA_BYTES) return -1;
+    smedia_t *m = &d->media[d->nmedia]; memset(m, 0, sizeof *m);
+    m->data = kmalloc(n); if (!m->data) return -1;
+    memcpy(m->data, file, n); m->n = (uint32_t)n;
+    if (!img_decode(file, n, &m->px, &m->w, &m->h) || m->w < 1 || m->h < 1) { media_free_one(m); return -1; }
+    return d->nmedia++;
+}
+const uint32_t *media_scaled(smedia_t *m, int w, int h) {
+    if (!m->px || w < 1 || h < 1 || w > 1600 || h > 1000) return NULL;
+    if (m->sc && m->scw == w && m->sch == h) return m->sc;
+    uint32_t *nb = kmalloc((size_t)w * (size_t)h * 4); if (!nb) return NULL;
+    for (int y = 0; y < h; y++) { const uint32_t *row = m->px + (size_t)(y * m->h / h) * (size_t)m->w; for (int x = 0; x < w; x++) nb[(size_t)y * (size_t)w + (size_t)x] = row[x * m->w / w]; }
+    kfree(m->sc); m->sc = nb; m->scw = w; m->sch = h;
+    return nb;
+}
+static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+static size_t b64_enc(const uint8_t *in, size_t n, char *out) {
+    size_t o = 0;
+    for (size_t i = 0; i < n; i += 3) {
+        uint32_t v = (uint32_t)in[i] << 16 | (i + 1 < n ? (uint32_t)in[i + 1] << 8 : 0) | (i + 2 < n ? in[i + 2] : 0);
+        out[o++] = B64[v >> 18]; out[o++] = B64[(v >> 12) & 63]; out[o++] = i + 1 < n ? B64[(v >> 6) & 63] : '='; out[o++] = i + 2 < n ? B64[v & 63] : '=';
+    }
+    return o;
+}
+static int b64_val(char c) { return c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1; }
+static size_t b64_dec(const char *in, size_t n, uint8_t *out) {
+    size_t o = 0; uint32_t acc = 0; int bits = 0;
+    for (size_t i = 0; i < n; i++) { int v = b64_val(in[i]); if (v < 0) continue; acc = (acc << 6) | (uint32_t)v; bits += 6; if (bits >= 8) { bits -= 8; out[o++] = (uint8_t)(acc >> bits); } }
+    return o;
+}
+static void deck_take(deck_t *d, deck_t *t) {                         /* d becomes t (pictures included); t is emptied of pictures */
+    media_free_all(d);
+    *d = *t; memset(t->media, 0, sizeof t->media); t->nmedia = 0;
+}
+void deck_adopt(deck_t *d, deck_t *t) { deck_take(d, t); d->modified = false; }
+
 deck_t *deck_new(void) { deck_t *d = kzalloc(sizeof *d); if (!d) return NULL; deck_clear(d); return d; }
-void deck_free(deck_t *d) { kfree(d); }
-void deck_clear(deck_t *d) { memset(d, 0, sizeof *d); d->n = 1; slide_init(&d->s[0], SL_LAY_TITLE, 0); }
+void deck_free(deck_t *d) { if (d) media_free_all(d); kfree(d); }
+void deck_clear(deck_t *d) { media_free_all(d); memset(d, 0, sizeof *d); d->n = 1; slide_init(&d->s[0], SL_LAY_TITLE, 0); }
 bool deck_add(deck_t *d, int after, int layout) {
     if (d->n >= SL_MAX) return false;
     if (after < 0) after = 0;
@@ -58,16 +100,20 @@ bool deck_move(deck_t *d, int idx, int to) {
 }
 
 /* ---- native format: "FSL1\n", per slide: "S\t<layout>\t<bg>\n", "T\t<title>\n", "B\t<body line>\n" ---- */
-int deck_save_native(const deck_t *d, uint8_t **out) {
-    size_t cap = 16; for (int i = 0; i < d->n; i++) cap += 64 + kstrlen(d->s[i].title) + kstrlen(d->s[i].body) * 2 + 16 + (size_t)d->s[i].nobj * (SL_OTEXT + 60);
+int deck_save_native(const deck_t *d, uint8_t **out, bool with_media) {
+    size_t cap = 16;
+    if (with_media) for (int i = 0; i < d->nmedia; i++) cap += (size_t)d->media[i].n * 4 / 3 + 64;
+    for (int i = 0; i < d->n; i++) cap += 64 + kstrlen(d->s[i].title) + kstrlen(d->s[i].body) * 2 + 16 + (size_t)d->s[i].nobj * (SL_OTEXT + 60);
     char *b = kmalloc(cap); if (!b) return -1;
     size_t n = 0;
     memcpy(b, "FSL1\n", 5); n = 5;
+    if (with_media) for (int i = 0; i < d->nmedia; i++) { n += (size_t)ksnprintf(b + n, cap - n, "M\t%d\t", i); n += b64_enc(d->media[i].data, d->media[i].n, b + n); b[n++] = '\n'; }
     for (int i = 0; i < d->n; i++) {
         const slide_t *s = &d->s[i];
         n += (size_t)ksnprintf(b + n, cap - n, "S\t%d\t%d\nF\t%d\t%d\nT\t%s\n", s->layout, s->bg, s->tf, s->bf, s->title);
         for (int k = 0; k < s->nobj; k++) {
             const sobj_t *o = &s->o[k];
+            if (o->kind == SO_PIC) { n += (size_t)ksnprintf(b + n, cap - n, "P\t%d\t%d\t%d\t%d\t%d\n", o->x, o->y, o->w, o->h, o->media); continue; }
             n += (size_t)ksnprintf(b + n, cap - n, "O\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\n", o->kind, o->fill, o->x, o->y, o->w, o->h, o->tf, o->text);
         }
         const char *p = s->body;
@@ -80,7 +126,7 @@ int deck_save_native(const deck_t *d, uint8_t **out) {
     }
     *out = (uint8_t *)b; return (int)n;
 }
-bool deck_load_native(deck_t *d, const uint8_t *buf, int len) {
+bool deck_load_native(deck_t *d, const uint8_t *buf, int len, bool keep_media) {
     if (len < 5 || memcmp(buf, "FSL1\n", 5)) return false;
     deck_t *t = deck_new(); if (!t) return false;
     t->n = 0;
@@ -89,7 +135,13 @@ bool deck_load_native(deck_t *d, const uint8_t *buf, int len) {
         int e = i; while (e < len && buf[e] != '\n') e++;
         if (e - i >= 2 && buf[i + 1] == '\t') {
             char k = (char)buf[i]; const char *v = (const char *)buf + i + 2; int vl = e - i - 2;
-            if (k == 'S') {
+            if (k == 'M') {
+                int idx = 0, j = 0; while (j < vl && v[j] >= '0' && v[j] <= '9') idx = idx * 10 + (v[j++] - '0'); if (j < vl) j++;
+                if (idx == t->nmedia && idx < SL_MEDIA && !keep_media) {
+                    uint8_t *raw = kmalloc((size_t)(vl - j) * 3 / 4 + 8);
+                    if (raw) { size_t rn = b64_dec(v + j, (size_t)(vl - j), raw); if (deck_media_add(t, raw, rn) < 0) { smedia_t *m = &t->media[t->nmedia]; memset(m, 0, sizeof *m); t->media[t->nmedia].n = 0; t->nmedia++; } kfree(raw); }
+                }
+            } else if (k == 'S') {
                 if (t->n >= SL_MAX) break;
                 slide_t *s = &t->s[t->n++]; slide_init(s, 1, 0); blen = 0;
                 int lay = 0, bg = 0, j = 0;
@@ -99,7 +151,12 @@ bool deck_load_native(deck_t *d, const uint8_t *buf, int len) {
                 s->layout = (uint8_t)(lay < SL_LAYOUTS ? lay : 1); s->bg = (uint8_t)(bg < SL_BGS ? bg : 0);
             } else if (t->n > 0) {
                 slide_t *s = &t->s[t->n - 1];
-                if (k == 'O') {
+                if (k == 'P') {
+                    int val[5], nv = 0, j = 0;
+                    while (nv < 5 && j < vl) { int sg = 1, a = 0; if (v[j] == '-') { sg = -1; j++; } while (j < vl && v[j] >= '0' && v[j] <= '9') a = a * 10 + (v[j++] - '0'); val[nv++] = sg * a; if (j < vl) j++; }
+                    if (nv == 5 && s->nobj < SL_OBJS) { sobj_t *o = &s->o[s->nobj]; memset(o, 0, sizeof *o); o->kind = SO_PIC; o->x = (int16_t)val[0]; o->y = (int16_t)val[1]; o->w = (int16_t)val[2]; o->h = (int16_t)val[3]; o->media = (uint8_t)val[4]; o->tf = SLF_DEFAULT_BODY; s->nobj++; }
+                }
+                else if (k == 'O') {
                     if (s->nobj < SL_OBJS) {
                         sobj_t *o = &s->o[s->nobj]; int val[7], nv = 0, j = 0;
                         while (nv < 7 && j < vl) { int sg = 1, a = 0; if (v[j] == '-') { sg = -1; j++; } while (j < vl && v[j] >= '0' && v[j] <= '9') a = a * 10 + (v[j++] - '0'); val[nv++] = sg * a; if (j < vl) j++; }
@@ -124,6 +181,11 @@ bool deck_load_native(deck_t *d, const uint8_t *buf, int len) {
         i = e + 1;
     }
     bool ok = t->n > 0;
-    if (ok) { *d = *t; d->modified = false; }
-    kfree(t); return ok;
+    if (ok) {
+        if (keep_media) { smedia_t keep[SL_MEDIA]; int nk = d->nmedia; memcpy(keep, d->media, sizeof keep); *d = *t; memcpy(d->media, keep, sizeof keep); d->nmedia = nk; memset(t->media, 0, sizeof t->media); t->nmedia = 0; }
+        else deck_take(d, t);
+        for (int i = 0; i < d->n; i++) for (int k = 0; k < d->s[i].nobj; k++) if (d->s[i].o[k].kind == SO_PIC && (d->s[i].o[k].media >= d->nmedia || !d->media[d->s[i].o[k].media].px)) { slide_obj_del(&d->s[i], k); k--; }
+        d->modified = false;
+    }
+    deck_free(t); return ok;
 }

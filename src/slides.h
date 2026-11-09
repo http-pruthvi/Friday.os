@@ -1,6 +1,7 @@
 #ifndef SLIDES_H
 #define SLIDES_H
 #include "kernel.h"
+#include "image.h"
 
 /* Friday Slides: presentation model (slides.c), native .FSL files, .pptx import/export (fmt_pptx.c). ASCII text only. */
 #define SL_MAX     60
@@ -19,10 +20,13 @@ enum { SL_LAY_TITLE = 0, SL_LAY_BULLETS = 1, SL_LAY_TITLEONLY = 2, SL_LAYOUTS = 
 #define SLF_DEFAULT_BODY  SLF_MK(0, 0, 0, 0, 0)
 #define SL_OBJS    12
 #define SL_OTEXT   120
-enum { SO_RECT, SO_ROUND, SO_ELLIPSE, SO_TEXT };                /* shape kinds; SO_TEXT = text box (no fill by default) */
-typedef struct { uint8_t kind, fill; int16_t x, y, w, h; uint16_t tf; char text[SL_OTEXT]; } sobj_t;   /* x,y,w,h in 1/1000 of the slide; fill 0 = none, 1..7 = SL_TC_RGB */
+enum { SO_RECT, SO_ROUND, SO_ELLIPSE, SO_TEXT, SO_PIC };                /* shape kinds; SO_TEXT = text box (no fill by default) */
+typedef struct { uint8_t kind, fill, media; int16_t x, y, w, h; uint16_t tf; char text[SL_OTEXT]; } sobj_t;      /* media: index in deck_t.media for SO_PIC */   /* x,y,w,h in 1/1000 of the slide; fill 0 = none, 1..7 = SL_TC_RGB */
 typedef struct { char title[SL_TITLE]; char body[SL_BODY]; uint8_t layout, bg; uint16_t tf, bf; uint8_t nobj; sobj_t o[SL_OBJS]; } slide_t;     /* body: lines separated by '\n' */
-typedef struct { slide_t s[SL_MAX]; int n; bool modified; } deck_t;
+#define SL_MEDIA   12
+#define SL_MEDIA_BYTES (3u << 20)                              /* total size of embedded pictures per deck */
+typedef struct { uint8_t *data; uint32_t n; uint32_t *px; int w, h; uint32_t *sc; int scw, sch; } smedia_t;   /* original file bytes (PNG / JPEG), decoded pixels, cached scaled copy */
+typedef struct { slide_t s[SL_MAX]; int n; bool modified; smedia_t media[SL_MEDIA]; int nmedia; } deck_t;
 extern const uint32_t SL_BG_RGB[SL_BGS], SL_FG_RGB[SL_BGS], SL_TC_RGB[8];   /* SL_TC_RGB[0] unused (automatic) */
 
 deck_t *deck_new(void);                                  /* one empty title slide */
@@ -36,8 +40,11 @@ int     slide_obj_add(slide_t *s, int kind, int x, int y, int w, int h);   /* in
 void    slide_obj_del(slide_t *s, int i);
 uint32_t sobj_text_rgb(const slide_t *s, const sobj_t *o);   /* text colour of a shape: own colour, else readable on its fill */
 int     slide_obj_z(slide_t *s, int i, bool front);                          /* moves to front / back, returns the new index */
-int     deck_save_native(const deck_t *d, uint8_t **out);   /* malloc'd (kmalloc) buffer, length or -1 */
-bool    deck_load_native(deck_t *d, const uint8_t *buf, int len);
+int     deck_save_native(const deck_t *d, uint8_t **out, bool with_media);   /* kmalloc'd buffer, length or -1; with_media embeds pictures (files), without = undo snapshot */
+bool    deck_load_native(deck_t *d, const uint8_t *buf, int len, bool keep_media);   /* keep_media: undo snapshot (pictures stay as they are) */
+void    deck_adopt(deck_t *d, deck_t *t);                       /* d takes over t incl. pictures (t keeps no pictures) */
+int     deck_media_add(deck_t *d, const uint8_t *file, size_t n);   /* copies + decodes a PNG/JPEG, returns media index or -1 */
+const uint32_t *media_scaled(smedia_t *m, int w, int h);          /* nearest-neighbour copy at w x h (cached), NULL on failure */
 bool    pptx_export(const deck_t *d, uint8_t **out, size_t *outn);
 bool    pptx_import(deck_t *d, const uint8_t *buf, size_t len);
 void    office_ascii(char *dst, const char *src, int max);  /* UTF-8 -> ASCII approximation, control chars -> space (fmt_xlsx.c) */

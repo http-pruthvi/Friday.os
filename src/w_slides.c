@@ -6,7 +6,7 @@
 
 enum { M_NEW = 1, M_OPEN, M_SAVE, M_SAVEAS, M_PRESENT, M_UNDO, M_REDO, M_ADD, M_ADDT, M_DUP, M_DEL, M_UP, M_DOWN, M_LAY0, M_LAY1, M_LAY2,
        M_BG0, M_BG1, M_BG2, M_BG3, M_BG4, M_BG5, M_BGALL,
-       M_OB_RECT, M_OB_ROUND, M_OB_ELL, M_OB_TEXT, M_OB_FRONT, M_OB_BACK, M_OB_DEL, M_OF0, M_OF1, M_OF2, M_OF3, M_OF4, M_OF5, M_OF6, M_OF7,
+       M_OB_PIC, M_OB_RECT, M_OB_ROUND, M_OB_ELL, M_OB_TEXT, M_OB_FRONT, M_OB_BACK, M_OB_DEL, M_OF0, M_OF1, M_OF2, M_OF3, M_OF4, M_OF5, M_OF6, M_OF7,
        M_BOLD, M_ITAL, M_BIG, M_SMALL, M_AL_D, M_AL_L, M_AL_C, M_AL_R, M_TC0, M_TC1, M_TC2, M_TC3, M_TC4, M_TC5, M_TC6, M_TC7 };
 static const ui_menuitem_t file_items[] = { { "New", M_NEW, "" }, { "Open...", M_OPEN, "Ctrl+O" }, { "Save", M_SAVE, "Ctrl+S" }, { "Save As...", M_SAVEAS, "" }, { NULL, 0, NULL }, { "Present", M_PRESENT, "Ctrl+P" } };
 static const ui_menuitem_t edit_items[] = { { "Undo", M_UNDO, "Ctrl+Z" }, { "Redo", M_REDO, "Ctrl+Y" } };
@@ -14,7 +14,7 @@ static const ui_menuitem_t slide_items[] = { { "New slide", M_ADD, "Ctrl+M" }, {
     { "Move up", M_UP, "" }, { "Move down", M_DOWN, "" }, { NULL, 0, NULL }, { "Layout: title", M_LAY0, "" }, { "Layout: title + bullets", M_LAY1, "" }, { "Layout: title only", M_LAY2, "" } };
 static const ui_menuitem_t design_items[] = { { "Background: white", M_BG0, "" }, { "Background: dark", M_BG1, "" }, { "Background: blue", M_BG2, "" }, { "Background: green", M_BG3, "" },
     { "Background: warm", M_BG4, "" }, { "Background: purple", M_BG5, "" }, { NULL, 0, NULL }, { "Use this background for all", M_BGALL, "" } };
-static const ui_menuitem_t insert_items[] = { { "Rectangle", M_OB_RECT, "" }, { "Rounded rectangle", M_OB_ROUND, "" }, { "Ellipse", M_OB_ELL, "" }, { "Text box", M_OB_TEXT, "" }, { NULL, 0, NULL },
+static const ui_menuitem_t insert_items[] = { { "Picture...", M_OB_PIC, "" }, { NULL, 0, NULL }, { "Rectangle", M_OB_RECT, "" }, { "Rounded rectangle", M_OB_ROUND, "" }, { "Ellipse", M_OB_ELL, "" }, { "Text box", M_OB_TEXT, "" }, { NULL, 0, NULL },
     { "Bring to front", M_OB_FRONT, "" }, { "Send to back", M_OB_BACK, "" }, { "Delete object", M_OB_DEL, "Del" }, { NULL, 0, NULL },
     { "Fill: none", M_OF0, "" }, { "Fill: red", M_OF1, "" }, { "Fill: orange", M_OF2, "" }, { "Fill: green", M_OF3, "" }, { "Fill: blue", M_OF4, "" }, { "Fill: purple", M_OF5, "" }, { "Fill: gray", M_OF6, "" }, { "Fill: yellow", M_OF7, "" } };
 static const ui_menuitem_t text_items[] = { { "Bold", M_BOLD, "Ctrl+B" }, { "Italic", M_ITAL, "Ctrl+I" }, { "Bigger text", M_BIG, "" }, { "Smaller text", M_SMALL, "" }, { NULL, 0, NULL },
@@ -58,7 +58,7 @@ static void set_title(window_t *win, sl_t *w) { ksnprintf(win->title, sizeof win
 
 /* ---------- undo (whole-deck snapshots) ---------- */
 static void snaps_free(snap_t *a, int *n) { for (int i = 0; i < *n; i++) kfree(a[i].b); *n = 0; }
-static bool snap_take(sl_t *w, snap_t *o) { o->n = deck_save_native(w->d, &o->b); return o->n >= 0; }
+static bool snap_take(sl_t *w, snap_t *o) { o->n = deck_save_native(w->d, &o->b, false); return o->n >= 0; }
 static void stop_edit(sl_t *w) { if (w->ue) { ued_free(w->ue); w->ue = NULL; } w->ed = 0; w->drag = false; w->dk = 0; }
 static void undo_push(sl_t *w) {
     snaps_free(w->red, &w->nred);
@@ -73,7 +73,7 @@ static void undo_do(sl_t *w, bool redo) {
     snap_t cur; if (!snap_take(w, &cur)) return;
     snap_t s = from[--*nf];
     stop_edit(w); w->sel = -1;
-    if (deck_load_native(w->d, s.b, s.n)) {
+    if (deck_load_native(w->d, s.b, s.n, true)) {
         w->d->modified = true;
         if (*nt == UNDO_MAX) { kfree(to[0].b); memmove(&to[0], &to[1], sizeof(snap_t) * (UNDO_MAX - 1)); (*nt)--; }
         to[(*nt)++] = cur;
@@ -105,7 +105,7 @@ static const font_t *fld_font(const slide_t *s, int which, int cw) {          /*
 }
 static int eff_align(const slide_t *s, int which) { int a = SLF_ALIGN(sfmt(s, which)); if (a) return a; if (which >= 3) return s->o[which - 3].kind == SO_TEXT ? 1 : 2; return s->layout == SL_LAY_TITLE ? 2 : 1; }
 static uint32_t eff_col(const slide_t *s, int which) { if (which >= 3) return sobj_text_rgb(s, &s->o[which - 3]); int c = SLF_COL(sfmt(s, which)); return c ? SL_TC_RGB[c] : SL_FG_RGB[s->bg]; }
-static bool field_exists(const slide_t *s, int which) { if (which >= 3) return which - 3 < s->nobj; return which == 1 || s->layout != SL_LAY_TITLEONLY; }
+static bool field_exists(const slide_t *s, int which) { if (which >= 3) return which - 3 < s->nobj && s->o[which - 3].kind != SO_PIC; return which == 1 || s->layout != SL_LAY_TITLEONLY; }
 
 static int measure(const char *s, int n, const font_t *f) { char t[220]; if (n > 218) n = 218; memcpy(t, s, (size_t)n); t[n] = 0; return gfx_text_w(f, t); }
 static void wrap(const char *s, const font_t *f, int maxw, fld_t *o) {
@@ -224,9 +224,11 @@ static void draw_slide(sl_t *w, const slide_t *s, int x, int y, int cw, int chh,
         const sobj_t *o = &s->o[k];
         int ox = x + cw * o->x / 1000, oy = y + chh * o->y / 1000, ow = cw * o->w / 1000, oh = chh * o->h / 1000;
         gfx_clip(x, y, cw, chh);
-        if (o->fill) shape_fill(o->kind, ox, oy, ow, oh, SL_TC_RGB[o->fill]);
+        if (o->kind == SO_PIC) {
+            if (o->media < w->d->nmedia) { const uint32_t *px = media_scaled(&w->d->media[o->media], ow, oh); if (px) gfx_blit(ox, oy, ow, oh, px); else gfx_fill_rect(ox, oy, ow, oh, 0x00D0D0D4); }
+        } else if (o->fill) shape_fill(o->kind, ox, oy, ow, oh, SL_TC_RGB[o->fill]);
         gfx_clip_reset();
-        draw_field(w, s, 3 + k, x, y, cw, chh, col, live && w->ed == 3 + k);
+        if (o->kind != SO_PIC) draw_field(w, s, 3 + k, x, y, cw, chh, col, live && w->ed == 3 + k);
         if (live && w->sel == k && !w->present) {
             gfx_rrect_border(ox - 1, oy - 1, ow + 2, oh + 2, 2, 0x000A84FF, 255);
             gfx_fill_rect(ox + ow - 5, oy + oh - 5, 10, 10, 0x000A84FF);
@@ -241,7 +243,7 @@ static void draw_thumb(const slide_t *s, int x, int y) {
     gfx_clip(x, y, THW, THH);
     int tw = gfx_text_w(&font_sm, s->title);
     gfx_text(&font_sm, tl ? x + imax(4, (THW - tw) / 2) : x + 7, tl ? y + 22 : y + 7, s->title, col);
-    for (int k = 0; k < s->nobj; k++) { const sobj_t *o = &s->o[k]; if (o->fill) { gfx_clip(x, y, THW, THH); shape_fill(o->kind, x + THW * o->x / 1000, y + THH * o->y / 1000, THW * o->w / 1000, THH * o->h / 1000, SL_TC_RGB[o->fill]); gfx_clip_reset(); } }
+    for (int k = 0; k < s->nobj; k++) { const sobj_t *o = &s->o[k]; if (o->kind == SO_PIC) { gfx_clip(x, y, THW, THH); gfx_fill_rect(x + THW * o->x / 1000, y + THH * o->y / 1000, THW * o->w / 1000, THH * o->h / 1000, 0x00B8BCC4); gfx_clip_reset(); } else if (o->fill) { gfx_clip(x, y, THW, THH); shape_fill(o->kind, x + THW * o->x / 1000, y + THH * o->y / 1000, THW * o->w / 1000, THH * o->h / 1000, SL_TC_RGB[o->fill]); gfx_clip_reset(); } }
     if (s->layout != SL_LAY_TITLEONLY) {
         int ly = tl ? y + 40 : y + 24; const char *p = s->body;
         for (int k = 0; k < 6 && *p; k++) {
@@ -258,7 +260,7 @@ static void draw_thumb(const slide_t *s, int x, int y) {
 static void sw_save(window_t *win, sl_t *w) {
     uint8_t *buf = NULL; int n;
     if (has_ext(w->name, ".PPTX")) { size_t xn = 0; n = pptx_export(w->d, &buf, &xn) ? (int)xn : -1; }
-    else n = deck_save_native(w->d, &buf);
+    else n = deck_save_native(w->d, &buf, true);
     if (n < 0) { kstrcpy_n(w->msg, "out of memory", sizeof w->msg); return; }
     bool ok = fs_write_file(w->dir, w->name, buf, (uint32_t)n);
     kfree(buf);
@@ -267,6 +269,25 @@ static void sw_save(window_t *win, sl_t *w) {
     set_title(win, w);
 }
 static void cb_open(window_t *win, uint32_t dir, const char *name);
+static void cb_pic(window_t *win, uint32_t dir, const char *name) {
+    sl_t *w = win->priv; deck_t *d = w->d; fs_dirent_t e;
+    if (!fs_find(dir, name, &e) || e.is_dir || e.size > (4u << 20) || e.size < 16) { kstrcpy_n(w->msg, "cannot open picture (max 4 MB)", sizeof w->msg); return; }
+    uint8_t *tmp = kmalloc(e.size); if (!tmp) { kstrcpy_n(w->msg, "out of memory", sizeof w->msg); return; }
+    int got = fs_read_file(e.cluster, e.size, (char *)tmp, e.size);
+    int mi = got > 0 ? deck_media_add(d, tmp, (size_t)got) : -1;
+    kfree(tmp);
+    if (mi < 0) { kstrcpy_n(w->msg, "not a PNG/JPEG picture (or pool full)", sizeof w->msg); return; }
+    smedia_t *m = &d->media[mi];
+    int pw = 500, ph = pw * m->h / m->w * 16 / 9;                  /* keep aspect on the 16:9 canvas */
+    if (ph > 800) { ph = 800; pw = ph * m->w / m->h * 9 / 16; }
+    if (pw < 40) pw = 40;
+    if (ph < 40) ph = 40;
+    stop_edit(w); undo_push(w);
+    int k = slide_obj_add(&d->s[w->cur], SO_PIC, (1000 - pw) / 2, (1000 - ph) / 2, pw, ph);
+    if (k < 0) { kstrcpy_n(w->msg, "object limit reached", sizeof w->msg); return; }
+    d->s[w->cur].o[k].media = (uint8_t)mi; d->s[w->cur].o[k].fill = 0;
+    w->sel = k; d->modified = true;
+}
 static void cb_save(window_t *win, uint32_t dir, const char *name);
 static void do_new(sl_t *w) { stop_edit(w); w->sel = -1; deck_clear(w->d); snaps_free(w->und, &w->nund); snaps_free(w->red, &w->nred); w->name[0] = 0; w->cur = 0; w->th_top = 0; w->msg[0] = 0; }
 static void perform(window_t *win, sl_t *w, int what) {
@@ -284,7 +305,7 @@ static void cb_open(window_t *win, uint32_t dir, const char *name) {
     bool ok = false;
     stop_edit(w); w->sel = -1;
     if (got >= 4 && tmp[0] == 'P' && tmp[1] == 'K') { ok = pptx_import(w->d, tmp, (size_t)got); if (!ok) kstrcpy_n(w->msg, "not a readable .pptx", sizeof w->msg); }
-    else if (got >= 5 && !memcmp(tmp, "FSL1\n", 5)) { ok = deck_load_native(w->d, tmp, got); if (!ok) kstrcpy_n(w->msg, "damaged file", sizeof w->msg); }
+    else if (got >= 5 && !memcmp(tmp, "FSL1\n", 5)) { ok = deck_load_native(w->d, tmp, got, false); if (!ok) kstrcpy_n(w->msg, "damaged file", sizeof w->msg); }
     else kstrcpy_n(w->msg, "not a slides file", sizeof w->msg);
     kfree(tmp);
     if (!ok) return;
@@ -404,6 +425,7 @@ static void act(window_t *win, sl_t *w, int id) {
     case M_DOWN: stop_edit(w); undo_push(w); if (deck_move(d, w->cur, w->cur + 1)) goto_slide(w, w->cur + 1); break;
     case M_LAY0: case M_LAY1: case M_LAY2: stop_edit(w); undo_push(w); d->s[w->cur].layout = (uint8_t)(id - M_LAY0); d->modified = true; break;
     case M_BGALL: undo_push(w); for (int i = 0; i < d->n; i++) d->s[i].bg = d->s[w->cur].bg; d->modified = true; break;
+    case M_OB_PIC: stop_edit(w); ui_filedlg(win->x + 40, win->y + 40, false, w->dir, NULL, win, cb_pic); break;
     case M_OB_RECT: case M_OB_ROUND: case M_OB_ELL: case M_OB_TEXT: {
         stop_edit(w); undo_push(w);
         bool tx = id == M_OB_TEXT; int k = slide_obj_add(&d->s[w->cur], id - M_OB_RECT, tx ? 300 : 350, tx ? 420 : 300, tx ? 400 : 300, tx ? 110 : 220);
