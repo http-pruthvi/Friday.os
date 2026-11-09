@@ -71,8 +71,14 @@ static void slide_xml(pb_t *b, const slide_t *s) {
         if (!any) pb_s(b, "<a:p><a:endParaRPr lang=\"en-US\"/></a:p>");
         pb_s(b, "</p:txBody></p:sp>");
     }
+    int npic = 0;
     for (int k = 0; k < s->nobj; k++) {
         const sobj_t *o = &s->o[k]; char tc[8];
+        if (o->kind == SO_PIC) {
+            ksnprintf(t, sizeof t, "<p:pic><p:nvPicPr><p:cNvPr id=\"%d\" name=\"Picture %d\"/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed=\"rId%d\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x=\"%d\" y=\"%d\"/><a:ext cx=\"%d\" cy=\"%d\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>",
+                4 + k, k + 1, 2 + npic, o->x * 12192, o->y * 6858, o->w * 12192, o->h * 6858);
+            pb_s(b, t); npic++; continue;
+        }
         hex6(tc, sobj_text_rgb(s, o));
         static const char *const prst[4] = { "rect", "roundRect", "ellipse", "rect" };
         bool tbx = o->kind == SO_TEXT;
@@ -99,7 +105,7 @@ bool pptx_export(const deck_t *d, uint8_t **out, size_t *outn) {
     pb_t b = { 0 };
     char name[64], t[600];
     /* [Content_Types].xml */
-    pb_s(&b, XH "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/>"
+    pb_s(&b, XH "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/><Default Extension=\"jpg\" ContentType=\"image/jpeg\"/>"
         "<Override PartName=\"/ppt/presentation.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml\"/>"
         "<Override PartName=\"/ppt/slideMasters/slideMaster1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml\"/>"
         "<Override PartName=\"/ppt/theme/theme1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/>");
@@ -146,15 +152,30 @@ bool pptx_export(const deck_t *d, uint8_t **out, size_t *outn) {
         ksnprintf(name, sizeof name, "ppt/slideLayouts/_rels/slideLayout%d.xml.rels", i);
         if (ok) ok = zipw_add(&z, name, lrels, sizeof lrels - 1);
     }
+    /* pictures (named by pool index, written once) */
+    bool used[SL_MEDIA]; memset(used, 0, sizeof used);
+    for (int i = 0; i < d->n; i++) for (int k = 0; k < d->s[i].nobj; k++) if (d->s[i].o[k].kind == SO_PIC && d->s[i].o[k].media < SL_MEDIA) used[d->s[i].o[k].media] = true;
+    for (int m = 0; m < d->nmedia && ok; m++) if (used[m] && d->media[m].data) {
+        ksnprintf(name, sizeof name, "ppt/media/image%d.%s", m + 1, d->media[m].data[0] == 0x89 ? "png" : "jpg");
+        ok = zipw_add(&z, name, d->media[m].data, d->media[m].n);
+    }
     /* slides */
     for (int i = 0; i < d->n && ok; i++) {
         b.n = 0; slide_xml(&b, &d->s[i]);
         ksnprintf(name, sizeof name, "ppt/slides/slide%d.xml", i + 1);
         ok = !b.bad && zipw_add(&z, name, b.p, b.n);
         int lay = d->s[i].layout == SL_LAY_TITLE ? 1 : d->s[i].layout == SL_LAY_BULLETS ? 2 : 3;
-        ksnprintf(t, sizeof t, XH "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"" REL_NS "slideLayout\" Target=\"../slideLayouts/slideLayout%d.xml\"/></Relationships>", lay);
+        b.n = 0;
+        ksnprintf(t, sizeof t, XH "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"" REL_NS "slideLayout\" Target=\"../slideLayouts/slideLayout%d.xml\"/>", lay);
+        pb_s(&b, t);
+        for (int k = 0, pc = 0; k < d->s[i].nobj; k++) if (d->s[i].o[k].kind == SO_PIC) {
+            int m = d->s[i].o[k].media;
+            ksnprintf(t, sizeof t, "<Relationship Id=\"rId%d\" Type=\"" REL_NS "image\" Target=\"../media/image%d.%s\"/>", 2 + pc++, m + 1, (m < d->nmedia && d->media[m].data && d->media[m].data[0] == 0x89) ? "png" : "jpg");
+            pb_s(&b, t);
+        }
+        pb_s(&b, "</Relationships>");
         ksnprintf(name, sizeof name, "ppt/slides/_rels/slide%d.xml.rels", i + 1);
-        if (ok) ok = zipw_add(&z, name, t, kstrlen(t));
+        if (ok) ok = !b.bad && zipw_add(&z, name, b.p, b.n);
     }
     kfree(b.p);
     if (!ok) { uint8_t *junk = zipw_finish(&z, outn); kfree(junk); return false; }
@@ -246,6 +267,44 @@ static bool read_shape(slide_t *s, const xnode_t *sp, const xnode_t *tb) {   /* 
     o->tf = read_style(tb, 1800, kind != SO_TEXT, SLF_DEFAULT_BODY, sobj_text_rgb(s, o));      /* colours equal to the automatic contrast colour stay automatic */
     return true;
 }
+static const zip_t *g_z; static char g_spath[110]; static char g_mpath[SL_MEDIA][110]; static int g_mnum;
+static void resolve_path(char *out, int max, const char *base, const char *tg) {   /* tg relative to the folder of base (or absolute) */
+    if (tg[0] == '/') { kstrcpy_n(out, tg + 1, max); return; }
+    char dir[110]; kstrcpy_n(dir, base, sizeof dir);
+    int l = (int)kstrlen(dir); while (l > 0 && dir[l - 1] != '/') l--; dir[l] = 0;
+    while (!kstrncmp(tg, "../", 3)) { tg += 3; if (l > 0) { l--; while (l > 0 && dir[l - 1] != '/') l--; dir[l] = 0; } }
+    ksnprintf(out, (size_t)max, "%s%s", dir, tg);
+}
+static void read_pic(deck_t *d, slide_t *s, const xnode_t *pic) {
+    const xnode_t *blip = kid(kid(pic, "blipFill"), "blip"), *xf = kid(kid(pic, "spPr"), "xfrm"), *off = kid(xf, "off"), *ext = kid(xf, "ext");
+    if (!blip || !off || !ext || !g_z || s->nobj >= SL_OBJS) return;
+    const char *rid = NULL;
+    for (const xattr_t *a = blip->attrs; a; a = a->next) { size_t l = kstrlen(a->name); if (l >= 5 && !kstrcmp(a->name + l - 5, "embed")) rid = a->val; }
+    if (!rid) return;
+    int x = emu_pm(xml_attr(off, "x"), g_sw), y = emu_pm(xml_attr(off, "y"), g_sh), w = emu_pm(xml_attr(ext, "cx"), g_sw), h = emu_pm(xml_attr(ext, "cy"), g_sh);
+    if (w < 10 || h < 10 || x < -1000 || y < -1000 || x > 1000 || y > 1000) return;
+    char rp[140], base[110]; kstrcpy_n(base, g_spath, sizeof base);
+    int l = (int)kstrlen(base); int sl = l; while (sl > 0 && base[sl - 1] != '/') sl--;
+    ksnprintf(rp, sizeof rp, "%.*s_rels/%s.rels", sl, base, base + sl);
+    int ri = zip_find(g_z, rp); if (ri < 0) return;
+    size_t rn; uint8_t *rx = zip_read(g_z, ri, &rn); if (!rx) return;
+    xnode_t *rr = xml_parse((const char *)rx, rn);
+    char path[110]; path[0] = 0;
+    for (const xnode_t *r = rr ? rr->child : NULL; r; r = r->next) { const char *id = xml_attr(r, "Id"), *tg = xml_attr(r, "Target"); if (id && tg && !kstrcmp(id, rid)) { resolve_path(path, sizeof path, g_spath, tg); break; } }
+    xml_free(rr); kfree(rx);
+    if (!path[0]) return;
+    int mi = -1;
+    for (int i = 0; i < g_mnum; i++) if (!kstrcmp(g_mpath[i], path)) { mi = i; break; }
+    if (mi < 0) {
+        int zi = zip_find(g_z, path); if (zi < 0) return;
+        size_t fn; uint8_t *fx = zip_read(g_z, zi, &fn); if (!fx) return;
+        mi = deck_media_add(d, fx, fn); kfree(fx);
+        if (mi < 0 || mi >= SL_MEDIA) return;
+        kstrcpy_n(g_mpath[mi], path, sizeof g_mpath[mi]); g_mnum = mi + 1;
+    }
+    int idx = slide_obj_add(s, SO_PIC, x < 0 ? 0 : x, y < 0 ? 0 : y, w > 1000 ? 1000 : w, h > 1000 ? 1000 : h);
+    if (idx >= 0) { s->o[idx].media = (uint8_t)mi; s->o[idx].fill = 0; }
+}
 static bool read_slide(deck_t *d, const uint8_t *xml, size_t n) {
     xnode_t *root = xml_parse((const char *)xml, n);
     if (!root) return false;
@@ -258,6 +317,7 @@ static bool read_slide(deck_t *d, const uint8_t *xml, size_t n) {
     bool has_title = false, has_sub = false, bf_set = false; int blen = 0;
     const xnode_t *tree = kid(csld, "spTree");
     for (const xnode_t *sp = tree ? tree->child : NULL; sp; sp = sp->next) {
+        if (nm_is(sp, "pic")) { read_pic(d, s, sp); continue; }
         if (!nm_is(sp, "sp")) continue;
         const xnode_t *ph = kid(kid(kid(sp, "nvSpPr"), "nvPr"), "ph");
         const char *pt = ph ? xml_attr(ph, "type") : NULL;
@@ -295,7 +355,7 @@ bool pptx_import(deck_t *d, const uint8_t *buf, size_t len) {
     if (!zip_open(&z, buf, len)) return false;
     deck_t *t = deck_new();
     if (!t) { zip_close(&z); return false; }
-    t->n = 0;
+    t->n = 0; g_z = &z; g_mnum = 0; g_spath[0] = 0;
     int pi = zip_find(&z, "ppt/presentation.xml"), ri = zip_find(&z, "ppt/_rels/presentation.xml.rels");
     bool any = false;
     if (pi >= 0 && ri >= 0) {
@@ -311,7 +371,7 @@ bool pptx_import(deck_t *d, const uint8_t *buf, size_t len) {
                 const char *id = xml_attr(r, "Id"), *tg = xml_attr(r, "Target");
                 if (!id || !tg || kstrcmp(id, rid)) continue;
                 char path[110]; if (tg[0] == '/') kstrcpy_n(path, tg + 1, sizeof path); else ksnprintf(path, sizeof path, "ppt/%s", tg);
-                int si = zip_find(&z, path);
+                int si = zip_find(&z, path); kstrcpy_n(g_spath, path, sizeof g_spath);
                 if (si >= 0) { size_t sn; uint8_t *sx = zip_read(&z, si, &sn); if (sx) { if (read_slide(t, sx, sn)) any = true; kfree(sx); } }
                 break;
             }
@@ -321,14 +381,14 @@ bool pptx_import(deck_t *d, const uint8_t *buf, size_t len) {
     if (!any) {                                                      /* no usable slide list: try slide1.xml, slide2.xml, ... */
         for (int i = 1; i <= SL_MAX; i++) {
             char path[48]; ksnprintf(path, sizeof path, "ppt/slides/slide%d.xml", i);
-            int si = zip_find(&z, path); if (si < 0) break;
+            int si = zip_find(&z, path); if (si < 0) break; kstrcpy_n(g_spath, path, sizeof g_spath);
             size_t sn; uint8_t *sx = zip_read(&z, si, &sn); if (sx) { if (read_slide(t, sx, sn)) any = true; kfree(sx); }
         }
     }
-    zip_close(&z);
+    zip_close(&z); g_z = NULL;
     g_sw = 12192000; g_sh = 6858000;
     bool ok = any && t->n > 0;
-    if (ok) { *d = *t; d->modified = false; }
-    kfree(t);
+    if (ok) deck_adopt(d, t);
+    deck_free(t);
     return ok;
 }
