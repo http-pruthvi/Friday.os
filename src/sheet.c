@@ -786,3 +786,66 @@ bool sheet_import_csv(sheet_t *s, const uint8_t *buf, int n) {
     sheet_recalc(s); s->modified = false;
     return true;
 }
+
+/* ---------------- sort ---------------- */
+typedef struct { int src; uint8_t t; int64_t n; const char *s; } skey_t;
+static int lower_c(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+static int skey_cmp(const skey_t *a, const skey_t *b, bool desc) {         /* <0: a first. Empty cells always last; numbers before text */
+    if ((a->t == SV_EMPTY) != (b->t == SV_EMPTY)) return a->t == SV_EMPTY ? 1 : -1;
+    if (a->t == SV_EMPTY) return 0;
+    int ra = a->t == SV_NUM || a->t == SV_BOOL ? 0 : 1, rb = b->t == SV_NUM || b->t == SV_BOOL ? 0 : 1, r;
+    if (ra != rb) r = ra - rb;
+    else if (ra == 0) r = a->n < b->n ? -1 : a->n > b->n ? 1 : 0;
+    else { const char *p = a->s, *q = b->s; while (*p && lower_c((unsigned char)*p) == lower_c((unsigned char)*q)) { p++; q++; } r = lower_c((unsigned char)*p) - lower_c((unsigned char)*q); }
+    return desc ? -r : r;
+}
+bool sheet_sort(sheet_t *s, int c1, int r1, int c2, int r2, int key, bool desc) {
+    if (c1 < 0 || r1 < 0 || c2 >= SH_COLS || r2 >= SH_ROWS || c1 > c2 || r1 >= r2 || key < c1 || key > c2) return false;
+    int n = r2 - r1 + 1, nc = c2 - c1 + 1;
+    skey_t *k = kmalloc(sizeof(skey_t) * (size_t)n);
+    char **tx = kzalloc(sizeof(char *) * (size_t)n * (size_t)nc);
+    uint16_t *fm = kmalloc(sizeof(uint16_t) * (size_t)n * (size_t)nc);
+    bool ok = k && tx && fm;
+    for (int i = 0; ok && i < n; i++) {
+        const sval_t *v = sheet_val(s, key, r1 + i);
+        k[i].src = i; k[i].t = v->t; k[i].n = v->n; k[i].s = v->s;
+        for (int c = 0; c < nc; c++) {
+            const char *raw = sheet_text(s, c1 + c, r1 + i);
+            if (raw[0]) { size_t l = kstrlen(raw) + 1; char *d = kmalloc(l); if (!d) { ok = false; break; } memcpy(d, raw, l); tx[i * nc + c] = d; }
+            fm[i * nc + c] = sheet_getfmt(s, c1 + c, r1 + i);
+        }
+    }
+    if (ok) {
+        skey_t *tmp = kmalloc(sizeof(skey_t) * (size_t)n);                    /* stable merge sort (bottom-up) */
+        if (!tmp) ok = false;
+        else {
+            for (int w = 1; w < n; w *= 2) {
+                for (int lo = 0; lo < n; lo += 2 * w) {
+                    int mid = lo + w < n ? lo + w : n, hi = lo + 2 * w < n ? lo + 2 * w : n, a = lo, b = mid, o = lo;
+                    while (a < mid && b < hi) tmp[o++] = skey_cmp(&k[b], &k[a], desc) < 0 ? k[b++] : k[a++];
+                    while (a < mid) tmp[o++] = k[a++];
+                    while (b < hi) tmp[o++] = k[b++];
+                }
+                skey_t *sw = k; k = tmp; tmp = sw;
+            }
+            kfree(tmp);
+        }
+    }
+    if (ok) {
+        char buf[320];
+        for (int i = 0; i < n; i++) {
+            int sr = k[i].src;
+            for (int c = 0; c < nc; c++) {
+                const char *raw = tx[sr * nc + c];
+                if (raw && raw[0] == '=') { sheet_shift(raw, 0, i - sr, buf, sizeof buf); sheet_put(s, c1 + c, r1 + i, buf); }
+                else sheet_put(s, c1 + c, r1 + i, raw ? raw : "");
+                sheet_setfmt(s, c1 + c, r1 + i, fm[sr * nc + c]);
+            }
+        }
+        sheet_recalc(s);
+        s->modified = true;
+    }
+    if (tx) for (int i = 0; i < n * nc; i++) kfree(tx[i]);
+    kfree(tx); kfree(fm); kfree(k);
+    return ok;
+}

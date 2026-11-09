@@ -39,6 +39,7 @@ void     sheet_display(const sheet_t *s, int col, int row, char *out, int max); 
 bool     sheet_parse_num(const char *s, int64_t *out);                   /* "-12.5" -> scaled; false if not a plain number */
 int      sheet_cellname(int col, int row, char *out, int max);           /* "B7" */
 bool     sheet_parse_ref(const char *s, int *col, int *row);             /* "B7" (also $B$7) must consume the whole string */
+bool     sheet_sort(sheet_t *s, int c1, int r1, int c2, int r2, int key, bool desc);   /* sorts rows r1..r2 of columns c1..c2 by column `key` (stable; formulas get their row-relative refs shifted); false on error */
 void     sheet_shift(const char *src, int dc, int dr, char *out, int max);   /* formula text with relative refs moved by dc/dr (copy/fill) */
 
 /* files */
