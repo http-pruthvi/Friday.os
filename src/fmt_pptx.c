@@ -79,6 +79,12 @@ static void slide_xml(pb_t *b, const slide_t *s) {
                 4 + k, k + 1, 2 + npic, o->x * 12192, o->y * 6858, o->w * 12192, o->h * 6858);
             pb_s(b, t); npic++; continue;
         }
+        if (o->kind >= SO_LINE) {
+            char lc[8]; hex6(lc, o->fill ? SL_TC_RGB[o->fill] : SL_FG_RGB[s->bg]);
+            ksnprintf(t, sizeof t, "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"%d\" name=\"%s %d\"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm%s><a:off x=\"%d\" y=\"%d\"/><a:ext cx=\"%d\" cy=\"%d\"/></a:xfrm><a:prstGeom prst=\"line\"><a:avLst/></a:prstGeom><a:ln w=\"28575\"><a:solidFill><a:srgbClr val=\"%s\"/></a:solidFill>%s</a:ln></p:spPr></p:cxnSp>",
+                4 + k, o->kind == SO_ARROW ? "Arrow" : "Line", k + 1, (o->tf & 1) ? " flipV=\"1\"" : "", o->x * 12192, o->y * 6858, o->w * 12192, o->h * 6858, lc, o->kind == SO_ARROW ? "<a:tailEnd type=\"triangle\"/>" : "");
+            pb_s(b, t); continue;
+        }
         hex6(tc, sobj_text_rgb(s, o));
         static const char *const prst[4] = { "rect", "roundRect", "ellipse", "rect" };
         bool tbx = o->kind == SO_TEXT;
@@ -238,7 +244,26 @@ static void para_text(const xnode_t *p, char *out, int max) {         /* text of
 }
 static int g_sw = 12192000, g_sh = 6858000;                          /* slide size of the file being imported (EMU) */
 static int emu_pm(const char *a, int total) { long long v = 0; bool neg = false; if (a && *a == '-') { neg = true; a++; } while (a && *a >= '0' && *a <= '9' && v < 100000000000LL) v = v * 10 + (*a++ - '0'); v = v * 1000 / (total > 0 ? total : 1); return (int)(neg ? -v : v); }
+static bool read_line(slide_t *s, const xnode_t *sp) {              /* connector / line shape -> SO_LINE or SO_ARROW */
+    const xnode_t *spr = kid(sp, "spPr"), *xf = kid(spr, "xfrm"), *off = kid(xf, "off"), *ext = kid(xf, "ext"), *ln = kid(spr, "ln");
+    if (!off || !ext || s->nobj >= SL_OBJS) return false;
+    int x = emu_pm(xml_attr(off, "x"), g_sw), y = emu_pm(xml_attr(off, "y"), g_sh), w = emu_pm(xml_attr(ext, "cx"), g_sw), h = emu_pm(xml_attr(ext, "cy"), g_sh);
+    if ((w < 4 && h < 4) || x < -1000 || y < -1000 || x > 1000 || y > 1000) return false;
+    const char *fv = xml_attr(xf, "flipV");
+    bool flip = fv && (fv[0] == '1' || fv[0] == 't');
+    const xnode_t *te = kid(ln, "tailEnd"), *he = kid(ln, "headEnd");
+    const char *tt = te ? xml_attr(te, "type") : NULL, *ht = he ? xml_attr(he, "type") : NULL;
+    bool arrow = (tt && kstrcmp(tt, "none")) || (ht && kstrcmp(ht, "none"));
+    int fill = 0;
+    const xnode_t *sf = kid(ln, "solidFill"), *clr = sf ? kid(sf, "srgbClr") : NULL; const char *hv = clr ? xml_attr(clr, "val") : NULL;
+    if (hv && kstrlen(hv) == 6) { uint32_t v = 0; for (int i = 0; i < 6; i++) { int d = hexv(hv[i]); v = (v << 4) | (uint32_t)(d < 0 ? 0 : d); } fill = near_tc(v, SL_FG_RGB[s->bg]); }
+    int idx = slide_obj_add(s, arrow ? SO_ARROW : SO_LINE, x < 0 ? 0 : x, y < 0 ? 0 : y, w > 1000 ? 1000 : w, h > 1000 ? 1000 : h);
+    if (idx < 0) return false;
+    s->o[idx].fill = (uint8_t)fill; s->o[idx].tf = flip ? 1 : 0;
+    return true;
+}
 static bool read_shape(slide_t *s, const xnode_t *sp, const xnode_t *tb) {   /* a non-placeholder shape / text box -> object; false if it could not be taken */
+    { const xnode_t *g0 = kid(kid(sp, "spPr"), "prstGeom"); const char *p0 = g0 ? xml_attr(g0, "prst") : NULL; if (p0 && (!kstrcmp(p0, "line") || !kstrcmp(p0, "straightConnector1"))) return read_line(s, sp); }
     const xnode_t *spr = kid(sp, "spPr"), *xf = kid(spr, "xfrm"), *off = kid(xf, "off"), *ext = kid(xf, "ext");
     if (!off || !ext || s->nobj >= SL_OBJS) return false;
     const xnode_t *geo = kid(spr, "prstGeom"); const char *pr = geo ? xml_attr(geo, "prst") : NULL;
@@ -318,6 +343,7 @@ static bool read_slide(deck_t *d, const uint8_t *xml, size_t n) {
     const xnode_t *tree = kid(csld, "spTree");
     for (const xnode_t *sp = tree ? tree->child : NULL; sp; sp = sp->next) {
         if (nm_is(sp, "pic")) { read_pic(d, s, sp); continue; }
+        if (nm_is(sp, "cxnSp")) { read_line(s, sp); continue; }
         if (!nm_is(sp, "sp")) continue;
         const xnode_t *ph = kid(kid(kid(sp, "nvSpPr"), "nvPr"), "ph");
         const char *pt = ph ? xml_attr(ph, "type") : NULL;

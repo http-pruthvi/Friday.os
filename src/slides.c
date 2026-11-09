@@ -9,7 +9,8 @@ int slide_obj_add(slide_t *s, int kind, int x, int y, int w, int h) {
     if (s->nobj >= SL_OBJS) return -1;
     sobj_t *o = &s->o[s->nobj]; memset(o, 0, sizeof *o);
     o->kind = (uint8_t)kind; o->x = (int16_t)x; o->y = (int16_t)y; o->w = (int16_t)w; o->h = (int16_t)h; o->tf = SLF_DEFAULT_BODY;
-    o->fill = kind == SO_TEXT ? 0 : 4;
+    o->fill = (kind == SO_TEXT || kind >= SO_LINE) ? 0 : 4;
+    if (kind >= SO_LINE) o->tf = 0;
     return s->nobj++;
 }
 uint32_t sobj_text_rgb(const slide_t *s, const sobj_t *o) {
@@ -162,7 +163,7 @@ bool deck_load_native(deck_t *d, const uint8_t *buf, int len, bool keep_media) {
                         while (nv < 7 && j < vl) { int sg = 1, a = 0; if (v[j] == '-') { sg = -1; j++; } while (j < vl && v[j] >= '0' && v[j] <= '9') a = a * 10 + (v[j++] - '0'); val[nv++] = sg * a; if (j < vl) j++; }
                         if (nv == 7) {
                             memset(o, 0, sizeof *o);
-                            o->kind = (uint8_t)(val[0] < 4 ? (val[0] < 0 ? 0 : val[0]) : 0); o->fill = (uint8_t)(val[1] & 7); o->x = (int16_t)val[2]; o->y = (int16_t)val[3]; o->w = (int16_t)val[4]; o->h = (int16_t)val[5]; o->tf = (uint16_t)(val[6] & 0x3FF);
+                            o->kind = (uint8_t)((val[0] < 4 || val[0] == SO_LINE || val[0] == SO_ARROW) ? (val[0] < 0 ? 0 : val[0]) : 0); o->fill = (uint8_t)(val[1] & 7); o->x = (int16_t)val[2]; o->y = (int16_t)val[3]; o->w = (int16_t)val[4]; o->h = (int16_t)val[5]; o->tf = (uint16_t)(val[6] & 0x3FF);
                             int c = vl - j; if (c > SL_OTEXT - 1) c = SL_OTEXT - 1; if (c > 0) memcpy(o->text, v + j, (size_t)c);
                             s->nobj++;
                         }

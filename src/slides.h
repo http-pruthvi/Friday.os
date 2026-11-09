@@ -20,8 +20,8 @@ enum { SL_LAY_TITLE = 0, SL_LAY_BULLETS = 1, SL_LAY_TITLEONLY = 2, SL_LAYOUTS = 
 #define SLF_DEFAULT_BODY  SLF_MK(0, 0, 0, 0, 0)
 #define SL_OBJS    12
 #define SL_OTEXT   120
-enum { SO_RECT, SO_ROUND, SO_ELLIPSE, SO_TEXT, SO_PIC };                /* shape kinds; SO_TEXT = text box (no fill by default) */
-typedef struct { uint8_t kind, fill, media; int16_t x, y, w, h; uint16_t tf; char text[SL_OTEXT]; } sobj_t;      /* media: index in deck_t.media for SO_PIC */   /* x,y,w,h in 1/1000 of the slide; fill 0 = none, 1..7 = SL_TC_RGB */
+enum { SO_RECT, SO_ROUND, SO_ELLIPSE, SO_TEXT, SO_PIC, SO_LINE, SO_ARROW };                /* shape kinds; SO_TEXT = text box (no fill by default) */
+typedef struct { uint8_t kind, fill, media; int16_t x, y, w, h; uint16_t tf; char text[SL_OTEXT]; } sobj_t;      /* media: index in deck_t.media for SO_PIC; lines/arrows: no text, tf bit0 = flipped (runs bottom-left to top-right), fill 0 = automatic ink colour */   /* x,y,w,h in 1/1000 of the slide; fill 0 = none, 1..7 = SL_TC_RGB */
 typedef struct { char title[SL_TITLE]; char body[SL_BODY]; uint8_t layout, bg; uint16_t tf, bf; uint8_t nobj; sobj_t o[SL_OBJS]; } slide_t;     /* body: lines separated by '\n' */
 #define SL_MEDIA   12
 #define SL_MEDIA_BYTES (3u << 20)                              /* total size of embedded pictures per deck */
