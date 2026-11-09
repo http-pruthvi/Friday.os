@@ -71,6 +71,25 @@ static void slide_xml(pb_t *b, const slide_t *s) {
         if (!any) pb_s(b, "<a:p><a:endParaRPr lang=\"en-US\"/></a:p>");
         pb_s(b, "</p:txBody></p:sp>");
     }
+    for (int k = 0; k < s->nobj; k++) {
+        const sobj_t *o = &s->o[k]; char tc[8];
+        hex6(tc, sobj_text_rgb(s, o));
+        static const char *const prst[4] = { "rect", "roundRect", "ellipse", "rect" };
+        bool tbx = o->kind == SO_TEXT;
+        ksnprintf(t, sizeof t, "<p:sp><p:nvSpPr><p:cNvPr id=\"%d\" name=\"%s %d\"/><p:cNvSpPr%s/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"%d\" y=\"%d\"/><a:ext cx=\"%d\" cy=\"%d\"/></a:xfrm><a:prstGeom prst=\"%s\"><a:avLst/></a:prstGeom>",
+            4 + k, tbx ? "TextBox" : "Shape", k + 1, tbx ? " txBox=\"1\"" : "", o->x * 12192, o->y * 6858, o->w * 12192, o->h * 6858, prst[o->kind & 3]);
+        pb_s(b, t);
+        if (o->fill) { char fc[8]; hex6(fc, SL_TC_RGB[o->fill]); ksnprintf(t, sizeof t, "<a:solidFill><a:srgbClr val=\"%s\"/></a:solidFill>", fc); pb_s(b, t); } else pb_s(b, "<a:noFill/>");
+        pb_s(b, "<a:ln><a:noFill/></a:ln></p:spPr>");
+        ksnprintf(t, sizeof t, "<p:txBody><a:bodyPr wrap=\"square\" anchor=\"%s\"><a:normAutofit/></a:bodyPr><a:lstStyle/>", tbx ? "t" : "ctr"); pb_s(b, t);
+        if (o->text[0]) {
+            ksnprintf(t, sizeof t, "<a:p><a:pPr algn=\"%s\"/><a:r><a:rPr lang=\"en-US\"", algn_of(o->tf, !tbx)); pb_s(b, t);
+            rpr_attrs(b, o->tf, 1800, false);
+            ksnprintf(t, sizeof t, "><a:solidFill><a:srgbClr val=\"%s\"/></a:solidFill></a:rPr><a:t>", tc); pb_s(b, t);
+            pb_esc(b, o->text, kstrlen(o->text)); pb_s(b, "</a:t></a:r></a:p>");
+        } else pb_s(b, "<a:p><a:endParaRPr lang=\"en-US\"/></a:p>");
+        pb_s(b, "</p:txBody></p:sp>");
+    }
     pb_s(b, "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>");
 }
 
@@ -196,6 +215,37 @@ static void para_text(const xnode_t *p, char *out, int max) {         /* text of
     if (a) memmove(out, out + a, (size_t)(l - a + 1));
     l = (int)kstrlen(out); while (l > 0 && out[l - 1] == ' ') out[--l] = 0;
 }
+static int g_sw = 12192000, g_sh = 6858000;                          /* slide size of the file being imported (EMU) */
+static int emu_pm(const char *a, int total) { long long v = 0; bool neg = false; if (a && *a == '-') { neg = true; a++; } while (a && *a >= '0' && *a <= '9' && v < 100000000000LL) v = v * 10 + (*a++ - '0'); v = v * 1000 / (total > 0 ? total : 1); return (int)(neg ? -v : v); }
+static bool read_shape(slide_t *s, const xnode_t *sp, const xnode_t *tb) {   /* a non-placeholder shape / text box -> object; false if it could not be taken */
+    const xnode_t *spr = kid(sp, "spPr"), *xf = kid(spr, "xfrm"), *off = kid(xf, "off"), *ext = kid(xf, "ext");
+    if (!off || !ext || s->nobj >= SL_OBJS) return false;
+    const xnode_t *geo = kid(spr, "prstGeom"); const char *pr = geo ? xml_attr(geo, "prst") : NULL;
+    const xnode_t *cnv = kid(kid(sp, "nvSpPr"), "cNvSpPr"); const char *tbx = cnv ? xml_attr(cnv, "txBox") : NULL;
+    int kind = (tbx && tbx[0] == '1') ? SO_TEXT : (pr && !kstrcmp(pr, "ellipse")) ? SO_ELLIPSE : (pr && !kstrcmp(pr, "roundRect")) ? SO_ROUND : SO_RECT;
+    int x = emu_pm(xml_attr(off, "x"), g_sw), y = emu_pm(xml_attr(off, "y"), g_sh), w = emu_pm(xml_attr(ext, "cx"), g_sw), h = emu_pm(xml_attr(ext, "cy"), g_sh);
+    if (w < 10 || h < 10 || x < -1000 || y < -1000 || x > 1000 || y > 1000) return false;
+    int fill = kind == SO_TEXT ? 0 : 4;
+    if (kid(spr, "noFill")) fill = 0;
+    const xnode_t *sf = kid(spr, "solidFill"), *clr = sf ? kid(sf, "srgbClr") : NULL; const char *hv = clr ? xml_attr(clr, "val") : NULL;
+    if (hv && kstrlen(hv) == 6) { uint32_t v = 0; for (int i = 0; i < 6; i++) { int d = hexv(hv[i]); v = (v << 4) | (uint32_t)(d < 0 ? 0 : d); } int f = near_tc(v, 0xFFFFFFFF); fill = f ? f : 4; }
+    char txt[SL_OTEXT]; int l = 0; txt[0] = 0;
+    for (const xnode_t *p = tb ? tb->child : NULL; p; p = p->next) {
+        if (!nm_is(p, "p")) continue;
+        char line[200]; para_text(p, line, sizeof line);
+        if (!line[0]) continue;
+        if (l && l < SL_OTEXT - 1) txt[l++] = ' ';
+        for (int i = 0; line[i] && l < SL_OTEXT - 1; i++) txt[l++] = line[i];
+        txt[l] = 0;
+    }
+    if (!txt[0] && kind == SO_TEXT) return false;
+    int idx = slide_obj_add(s, kind, x < 0 ? 0 : x, y < 0 ? 0 : y, w > 1000 ? 1000 : w, h > 1000 ? 1000 : h);
+    if (idx < 0) return false;
+    sobj_t *o = &s->o[idx]; o->fill = (uint8_t)fill; memcpy(o->text, txt, (size_t)l + 1);
+    o->tf = SLF_DEFAULT_BODY;
+    o->tf = read_style(tb, 1800, kind != SO_TEXT, SLF_DEFAULT_BODY, sobj_text_rgb(s, o));      /* colours equal to the automatic contrast colour stay automatic */
+    return true;
+}
 static bool read_slide(deck_t *d, const uint8_t *xml, size_t n) {
     xnode_t *root = xml_parse((const char *)xml, n);
     if (!root) return false;
@@ -215,6 +265,7 @@ static bool read_slide(deck_t *d, const uint8_t *xml, size_t n) {
         if (pt && !kstrcmp(pt, "ctrTitle")) has_title = true;
         if (pt && !kstrcmp(pt, "subTitle")) has_sub = true;
         const xnode_t *tb = kid(sp, "txBody");
+        if (!ph && read_shape(s, sp, tb)) continue;
         if (tb) {
             uint32_t autoc = SL_FG_RGB[s->bg]; bool any_text = false;
             for (const xnode_t *p = tb->child; p; p = p->next) if (nm_is(p, "p") && kid(p, "r")) { any_text = true; break; }
@@ -250,6 +301,8 @@ bool pptx_import(deck_t *d, const uint8_t *buf, size_t len) {
     if (pi >= 0 && ri >= 0) {
         size_t pn, rn; uint8_t *px = zip_read(&z, pi, &pn), *rx = zip_read(&z, ri, &rn);
         xnode_t *pr = px ? xml_parse((const char *)px, pn) : NULL, *rr = rx ? xml_parse((const char *)rx, rn) : NULL;
+        const xnode_t *szn = kid(pr, "sldSz"); g_sw = 12192000; g_sh = 6858000;
+        if (szn) { const char *a = xml_attr(szn, "cx"), *b = xml_attr(szn, "cy"); int cx = 0, cy = 0; while (a && *a >= '0' && *a <= '9' && cx < 100000000) cx = cx * 10 + (*a++ - '0'); while (b && *b >= '0' && *b <= '9' && cy < 100000000) cy = cy * 10 + (*b++ - '0'); if (cx > 0 && cy > 0) { g_sw = cx; g_sh = cy; } }
         const xnode_t *lst = kid(pr, "sldIdLst");
         for (const xnode_t *sid = lst ? lst->child : NULL; sid && rr; sid = sid->next) {
             const char *rid = nm_is(sid, "sldId") ? rid_of(sid) : NULL;
@@ -273,6 +326,7 @@ bool pptx_import(deck_t *d, const uint8_t *buf, size_t len) {
         }
     }
     zip_close(&z);
+    g_sw = 12192000; g_sh = 6858000;
     bool ok = any && t->n > 0;
     if (ok) { *d = *t; d->modified = false; }
     kfree(t);
