@@ -5,6 +5,7 @@
 /* Friday Sheets: spreadsheet app (grid, formulas, undo, CSV + native files). Engine in sheet.c. */
 
 enum { M_NEW = 1, M_OPEN, M_SAVE, M_SAVEAS, M_EXPCSV, M_UNDO, M_REDO, M_CUT, M_COPY, M_PASTE, M_CLEAR, M_FILL, M_SUM, M_CH_COL, M_CH_LINE, M_CH_PIE, M_CH_OFF,
+       M_SORTA, M_SORTD,
        M_BOLD, M_AL_AUTO, M_AL_L, M_AL_C, M_AL_R, M_NF0, M_NF1, M_NF2, M_NF3, M_NF4, M_NF5, M_COLWIDE, M_COLNARROW,
        M_TC0, M_TC1, M_TC2, M_TC3, M_TC4, M_TC5, M_TC6, M_TC7, M_FL0, M_FL1, M_FL2, M_FL3, M_FL4, M_FL5, M_FL6, M_FL7 };
 static const ui_menuitem_t file_items[] = { { "New", M_NEW, "" }, { "Open...", M_OPEN, "Ctrl+O" }, { "Save", M_SAVE, "Ctrl+S" }, { "Save As...", M_SAVEAS, "" }, { NULL, 0, NULL }, { "Export as CSV...", M_EXPCSV, "" } };
@@ -18,7 +19,8 @@ static const ui_menuitem_t format_items[] = {
 static const ui_menuitem_t colour_items[] = {
     { "Text: default", M_TC0, "" }, { "Text: red", M_TC1, "" }, { "Text: orange", M_TC2, "" }, { "Text: green", M_TC3, "" }, { "Text: blue", M_TC4, "" }, { "Text: purple", M_TC5, "" }, { "Text: gray", M_TC6, "" }, { "Text: white", M_TC7, "" }, { NULL, 0, NULL },
     { "Fill: none", M_FL0, "" }, { "Fill: yellow", M_FL1, "" }, { "Fill: green", M_FL2, "" }, { "Fill: blue", M_FL3, "" }, { "Fill: pink", M_FL4, "" }, { "Fill: orange", M_FL5, "" }, { "Fill: gray", M_FL6, "" }, { "Fill: dark", M_FL7, "" } };
-static const ui_menu_t menus[] = { { "File", file_items, 6 }, { "Edit", edit_items, 10 }, { "Format", format_items, 16 }, { "Colour", colour_items, 17 }, { "Chart", chart_items, 5 } };
+static const ui_menuitem_t data_items[] = { { "Sort A to Z (by active column)", M_SORTA, "" }, { "Sort Z to A (by active column)", M_SORTD, "" } };
+static const ui_menu_t menus[] = { { "File", file_items, 6 }, { "Edit", edit_items, 10 }, { "Format", format_items, 16 }, { "Colour", colour_items, 17 }, { "Data", data_items, 2 }, { "Chart", chart_items, 5 } };
 
 #define FB_Y   UI_MENU_H
 #define FB_H   32
@@ -173,6 +175,21 @@ static void paste_clip(sw_t *w) {
     }
     sheet_recalc(w->sh);
 }
+#define A_ (int)'A'
+static void do_sort(sw_t *w, bool desc) {
+    int c1, r1, c2, r2; sel_rect(w, &c1, &r1, &c2, &r2);
+    if (c1 == c2 && r1 == r2) { c1 = 0; r1 = 0; c2 = imax(0, w->sh->used_cols - 1); r2 = imax(0, w->sh->used_rows - 1); }     /* single cell: the whole data area */
+    int key = w->cur_c < c1 ? c1 : w->cur_c > c2 ? c2 : w->cur_c;
+    bool hdr = false, alltext = true, anynum = false;                                   /* header row: all text above at least one number */
+    for (int c = c1; c <= c2; c++) { const sval_t *v = sheet_val(w->sh, c, r1); if (v->t != SV_TEXT && v->t != SV_EMPTY) alltext = false; }
+    if (r1 < r2) for (int c = c1; c <= c2; c++) if (sheet_val(w->sh, c, r1 + 1)->t == SV_NUM) anynum = true;
+    if (alltext && anynum) { hdr = true; r1++; }
+    if (r1 >= r2) { kstrcpy_n(w->msg, "nothing to sort", sizeof w->msg); return; }
+    undo_push(w);
+    if (!sheet_sort(w->sh, c1, r1, c2, r2, key, desc)) { kstrcpy_n(w->msg, "sort failed", sizeof w->msg); return; }
+    char nm[2] = { (char)(A_ + key), 0 };
+    ksnprintf(w->msg, sizeof w->msg, "sorted by %s%s", nm, hdr ? " (header kept)" : "");
+}
 static void fill_down(sw_t *w) {
     int c1, r1, c2, r2; sel_rect(w, &c1, &r1, &c2, &r2);
     if (r1 == r2) { r2 = imin(SH_ROWS - 1, r1 + 1); if (r2 == r1) return; }          /* single cell: fill the cell below */
@@ -307,6 +324,7 @@ static void act(window_t *win, sw_t *w, int id) {
     case M_PASTE: paste_clip(w); break;
     case M_CLEAR: clear_sel(w); break;
     case M_FILL: fill_down(w); break;
+    case M_SORTA: case M_SORTD: if (w->editing) commit_edit(w, 0, 0); do_sort(w, id == M_SORTD); break;
     case M_SUM: autosum(w); break;
     case M_CH_COL: case M_CH_LINE: case M_CH_PIE: {
         int c1, r1, c2, r2; sel_rect(w, &c1, &r1, &c2, &r2);
@@ -739,7 +757,7 @@ window_t *app_sheets(int x, int y) {
     w->sh = sheet_new();
     if (!w->sh) { kfree(win); kfree(w); return NULL; }
     w->tab_col = -1;
-    w->dir = fs_root(); w->bar.menus = menus; w->bar.nmenus = 5; w->bar.open = -1; w->bar.hot = -1;
+    w->dir = fs_root(); w->bar.menus = menus; w->bar.nmenus = 6; w->bar.open = -1; w->bar.hot = -1;
     win->x = x; win->y = y; win->w = 900; win->h = 540 + TITLE_H;
     w->cw = win->w - 2; w->ch = win->h - TITLE_H - 1;
     win->draw = sw_draw; win->key = sw_key; win->mouse = sw_mouse; win->wheel = sw_wheel; win->destroy = sw_destroy; win->resize = sw_resize; win->can_close = sw_can_close;
