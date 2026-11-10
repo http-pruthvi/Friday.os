@@ -307,7 +307,11 @@ void kbd_set_mods(bool shift, bool ctrl);
 void mouse_move(int dx, int dy_down, int buttons, int wheel_down);   /* USB mouse: relative move (dy + = down), buttons bit0 left, wheel + = scroll down */
 
 /* ---- USB xHCI keyboard/mouse (xhci.c) ---- */
-bool xhci_init(void);
+bool xhci_init(void);                /* safe to call twice; works before interrupts are on */
+int  usb_storage_count(void);
+void usb_storage_select(int i);
+bool usb_read(uint64_t lba, uint32_t count, void *buf);
+bool usb_write(uint64_t lba, uint32_t count, const void *buf);
 void xhci_poll(void);
 const char *xhci_info(void);
 

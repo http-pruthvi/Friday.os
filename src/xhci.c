@@ -11,8 +11,8 @@
 
 typedef struct { uint32_t p0, p1, st, ctl; } trb_t;
 typedef struct { trb_t *base; int enq, cycle; uint64_t phys; } ring_t;
-typedef struct { uint8_t dci, kind, valid, iface; ring_t ring; uint8_t *buf; uint64_t bphys; int mps; } hep_t;   /* kind 1 keyboard, 2 mouse */
-typedef struct {
+typedef struct { uint8_t dci, kind, valid, iface; ring_t ring; uint8_t *buf; uint64_t bphys; int mps; } hep_t;   /* kind 1 keyboard, 2 mouse, 3 bulk IN, 4 bulk OUT (mass storage) */
+typedef struct udev {
     bool used; int slot, port, speed, mps0;
     uint8_t *devctx, *inctx; uint64_t devphys, inphys;
     ring_t ep0; uint8_t *cbuf; uint64_t cphys;
@@ -30,6 +30,8 @@ static volatile int xdone[MAXSLOT + 1][32];        /* transfer completion code p
 static volatile int cmd_code, cmd_slot; static volatile bool cmd_done;
 static uint8_t *arena; static int arena_used, arena_pages;
 static char info[256];
+static bool tried;
+static void msc_attach(struct udev *d);
 
 static uint64_t hhdm_;
 static uint64_t phys_of(const void *v) { return (uint64_t)v - hhdm_; }
@@ -40,8 +42,13 @@ static void *page_alloc(void) {
     return p;
 }
 static void msleep(int ms) {
-    uint64_t t = ticks + (uint64_t)(ms + 9) / 10 + 1;
-    for (long guard = 0; ticks < t && guard < 80000000L; guard++) __asm__ volatile ("pause");
+    uint64_t fl; __asm__ volatile ("pushfq; pop %0" : "=r"(fl));
+    if (fl & 0x200) {                                                       /* interrupts on: the 100 Hz timer is running */
+        uint64_t t = ticks + (uint64_t)(ms + 9) / 10 + 1;
+        for (long guard = 0; ticks < t && guard < 80000000L; guard++) __asm__ volatile ("pause");
+    } else {                                                                /* early boot: ~1 us per ISA port-80 write */
+        for (long i = 0; i < (long)ms * 1000; i++) outb(0x80, 0);
+    }
 }
 static void slog(const char *s) { serial_puts("xhci: "); serial_puts(s); serial_puts("\n"); }
 
@@ -84,7 +91,7 @@ static void process_events(void) {
                 xdone[slot][dci] = (int)code ? (int)code : 1;
                 udev_t *d = &dev[slot];
                 if (d->used && dci != 1)
-                    for (int i = 0; i < d->nep; i++) if (d->ep[i].valid && d->ep[i].dci == dci) {
+                    for (int i = 0; i < d->nep; i++) if (d->ep[i].valid && d->ep[i].dci == dci && d->ep[i].kind <= 2) {
                         hep_t *e = &d->ep[i];
                         int got = 8 - (int)(t->st & 0xFFFFFF); if (got < 0) got = 0;
                         if (code == 1 || code == 13) hid_report(d, e, got);
@@ -162,6 +169,7 @@ static void kbd_report(const uint8_t *r) {
 static void hid_report(udev_t *d, hep_t *e, int len) {
     (void)d;
     const uint8_t *r = e->buf;
+    if (!fb.width) return;                                                  /* screen not up yet (early USB storage probe) */
     if (e->kind == 1 && len >= 8) kbd_report(r);
     else if (e->kind == 2 && len >= 3) mouse_move((int8_t)r[1], (int8_t)r[2], r[0] & 7, len >= 4 ? -(int8_t)r[3] : 0);
 }
@@ -200,11 +208,11 @@ static void setup_hid(udev_t *d) {
     if (total > 255) total = 255;
     if (total > 9 && !ctrl(d, 0x80, 6, 0x0200, 0, (uint16_t)total)) { slog("get full config failed"); return; }
     uint8_t cfg[256]; memcpy(cfg, b, (size_t)total);
-    int kind = 0, iface = 0; d->nep = 0;
+    int kind = 0, iface = 0, msc = 0; d->nep = 0;
     for (int i = 0; i + 2 <= total;) {
         int l = cfg[i];
         if (l < 2 || i + l > total) break;
-        if (cfg[i + 1] == 4 && l >= 9) { kind = (cfg[i + 5] == 3 && cfg[i + 6] == 1 && (cfg[i + 7] == 1 || cfg[i + 7] == 2)) ? cfg[i + 7] : 0; iface = cfg[i + 2]; }
+        if (cfg[i + 1] == 4 && l >= 9) { msc = cfg[i + 5] == 8 && cfg[i + 6] == 6 && cfg[i + 7] == 0x50; kind = (cfg[i + 5] == 3 && cfg[i + 6] == 1 && (cfg[i + 7] == 1 || cfg[i + 7] == 2)) ? cfg[i + 7] : 0; iface = cfg[i + 2]; }
         else if (cfg[i + 1] == 5 && l >= 7 && kind && d->nep < MAXEP && (cfg[i + 3] & 3) == 3 && (cfg[i + 2] & 0x80)) {
             hep_t *e = &d->ep[d->nep];
             e->kind = (uint8_t)kind; e->dci = (uint8_t)((cfg[i + 2] & 15) * 2 + 1); e->mps = cfg[i + 4] | ((cfg[i + 5] & 7) << 8);
@@ -214,6 +222,13 @@ static void setup_hid(udev_t *d) {
             else e->ring.enq = iv > 0 ? iv - 1 : 0;
             e->iface = (uint8_t)iface;
             d->nep++; kind = 0;
+        }
+        else if (cfg[i + 1] == 5 && l >= 7 && msc && d->nep < MAXEP && (cfg[i + 3] & 3) == 2) {           /* bulk endpoint of a mass-storage interface */
+            hep_t *e = &d->ep[d->nep];
+            bool in = cfg[i + 2] & 0x80;
+            e->kind = in ? 3 : 4; e->dci = (uint8_t)((cfg[i + 2] & 15) * 2 + (in ? 1 : 0)); e->mps = cfg[i + 4] | ((cfg[i + 5] & 7) << 8);
+            e->valid = 1; e->ring.enq = 0; e->iface = (uint8_t)iface;
+            d->nep++;
         }
         i += l;
     }
@@ -232,7 +247,7 @@ static void setup_hid(udev_t *d) {
         e->ring.cycle = 1;
         uint32_t *ec = ctx_at(d->inctx, 1 + e->dci);
         ec[0] = (uint32_t)ex << 16;
-        ec[1] = (3u << 1) | (7u << 3) | ((uint32_t)e->mps << 16);
+        ec[1] = (3u << 1) | ((e->kind == 3 ? 6u : e->kind == 4 ? 2u : 7u) << 3) | ((uint32_t)e->mps << 16);   /* interrupt IN / bulk IN / bulk OUT */
         ec[2] = (uint32_t)e->ring.phys | 1u; ec[3] = (uint32_t)(e->ring.phys >> 32);
         ec[4] = (uint32_t)e->mps | ((uint32_t)e->mps << 16);
         add |= 1u << e->dci;
@@ -245,9 +260,10 @@ static void setup_hid(udev_t *d) {
     int c = command((uint32_t)d->inphys, (uint32_t)(d->inphys >> 32), (12u << 10) | ((uint32_t)d->slot << 24));   /* controller first, then the device (as Linux does) */
     if (c != 1) { char m[48]; ksnprintf(m, sizeof m, "configure endpoint failed (%d)", c); slog(m); return; }
     if (!ctrl(d, 0x00, 9, (uint16_t)cfgval, 0, 0)) { slog("set configuration failed"); return; }
+    if (msc) { msc_attach(d); return; }
     /* boot protocol + no idle, then start listening */
     for (int i = 0; i < d->nep; i++) {
-        if (!d->ep[i].valid) continue;
+        if (!d->ep[i].valid || d->ep[i].kind > 2) continue;
         ctrl(d, 0x21, 0x0B, 0, d->ep[i].iface, 0);
         ctrl(d, 0x21, 0x0A, 0, d->ep[i].iface, 0);
     }
@@ -294,7 +310,99 @@ static void enumerate_port(int p) {
     setup_hid(d);
 }
 
+/* ---- USB mass storage: bulk-only transport + SCSI (READ/WRITE(10), 512-byte blocks) ---- */
+#define MAXMSC 2
+#define MSC_CHUNK 64                                    /* sectors per command (32 KB bounce buffer) */
+typedef struct { udev_t *d; hep_t *in, *out; uint64_t nblocks; bool ok; } msc_t;
+static msc_t msc_dev[MAXMSC]; static int n_msc, sel_msc;
+static uint8_t *mbuf; static uint64_t mphys;            /* 32 KB aligned bounce buffer (a TRB must not cross 64 KB) */
+static uint8_t *cmdb; static uint64_t cmdp;             /* CBW at +0, CSW at +64 */
+static uint32_t msc_tag;
+
+static bool bulk(udev_t *d, hep_t *e, uint64_t ph, uint32_t len) {
+    xdone[d->slot][e->dci] = 0;
+    ring_put(&e->ring, (uint32_t)ph, (uint32_t)(ph >> 32), len, (1u << 10) | (1u << 5));
+    db[d->slot] = e->dci;
+    for (long i = 0; i < 40000000L; i++) {
+        process_events();
+        int c = xdone[d->slot][e->dci];
+        if (c) return c == 1 || c == 13;
+        __asm__ volatile ("pause");
+    }
+    return false;
+}
+static void ep_recover(udev_t *d, hep_t *e) {                            /* after a STALL: reset endpoint, skip the TD, clear HALT */
+    command(0, 0, (14u << 10) | ((uint32_t)e->dci << 16) | ((uint32_t)d->slot << 24));
+    uint64_t p = e->ring.phys + (uint64_t)e->ring.enq * sizeof(trb_t);
+    command((uint32_t)p | (uint32_t)e->ring.cycle, (uint32_t)(p >> 32), (16u << 10) | ((uint32_t)e->dci << 16) | ((uint32_t)d->slot << 24));
+    ctrl(d, 0x02, 1, 0, (uint16_t)((e->dci >> 1) | ((e->dci & 1) << 7)), 0);
+}
+static bool scsi(msc_t *m, const uint8_t *cb, int cbl, bool in, uint64_t ph, uint32_t len) {
+    uint8_t *w = cmdb; memset(w, 0, 64);
+    uint32_t sig = 0x43425355, tag = ++msc_tag, fl = in ? 0x80 : 0;
+    memcpy(w, &sig, 4); memcpy(w + 4, &tag, 4); memcpy(w + 8, &len, 4); w[12] = (uint8_t)fl; w[14] = (uint8_t)cbl; memcpy(w + 15, cb, (size_t)cbl);
+    if (!bulk(m->d, m->out, cmdp, 31)) { ep_recover(m->d, m->out); return false; }
+    bool dok = true;
+    if (len) { hep_t *de = in ? m->in : m->out; dok = bulk(m->d, de, ph, len); if (!dok) ep_recover(m->d, de); }
+    bool got = false;
+    for (int t = 0; t < 2 && !got; t++) { got = bulk(m->d, m->in, cmdp + 64, 13); if (!got) ep_recover(m->d, m->in); }
+    if (!got) return false;
+    uint32_t csig, ctag; memcpy(&csig, cmdb + 64, 4); memcpy(&ctag, cmdb + 68, 4);
+    return dok && csig == 0x53425355 && ctag == tag && cmdb[64 + 12] == 0;
+}
+static void msc_attach(udev_t *d) {
+    if (n_msc >= MAXMSC || !mbuf) return;
+    msc_t *m = &msc_dev[n_msc]; memset(m, 0, sizeof *m); m->d = d;
+    for (int i = 0; i < d->nep; i++) { if (d->ep[i].kind == 3) m->in = &d->ep[i]; else if (d->ep[i].kind == 4) m->out = &d->ep[i]; }
+    if (!m->in || !m->out) { slog("mass storage: bulk endpoints missing"); return; }
+    ctrl(d, 0xA1, 0xFF, 0, 0, 1);                                         /* GET_MAX_LUN (many sticks stall: ignored) */
+    if (xdone[d->slot][1] != 1) {                                          /* stalled: reset the control endpoint, skip the TD */
+        command(0, 0, (14u << 10) | (1u << 16) | ((uint32_t)d->slot << 24));
+        uint64_t p = d->ep0.phys + (uint64_t)d->ep0.enq * sizeof(trb_t);
+        command((uint32_t)p | (uint32_t)d->ep0.cycle, (uint32_t)(p >> 32), (16u << 10) | (1u << 16) | ((uint32_t)d->slot << 24));
+    }
+    bool ready_ = false;
+    for (int t = 0; t < 12 && !ready_; t++) {
+        uint8_t tur[6] = { 0 };
+        if (scsi(m, tur, 6, false, 0, 0)) { ready_ = true; break; }
+        uint8_t rs[6] = { 0x03, 0, 0, 0, 18, 0 };
+        scsi(m, rs, 6, true, mphys, 18);
+        msleep(100);
+    }
+    if (!ready_) { slog("mass storage: not ready"); return; }
+    uint8_t rc[10] = { 0x25 };
+    if (!scsi(m, rc, 10, true, mphys, 8)) { slog("mass storage: read capacity failed"); return; }
+    uint32_t last = ((uint32_t)mbuf[0] << 24) | ((uint32_t)mbuf[1] << 16) | ((uint32_t)mbuf[2] << 8) | mbuf[3];
+    uint32_t bs = ((uint32_t)mbuf[4] << 24) | ((uint32_t)mbuf[5] << 16) | ((uint32_t)mbuf[6] << 8) | mbuf[7];
+    if (bs != 512) { char x[56]; ksnprintf(x, sizeof x, "mass storage: block size %u not supported (need 512)", (unsigned)bs); slog(x); return; }
+    m->nblocks = (uint64_t)last + 1; m->ok = true; n_msc++;
+    char x[64]; ksnprintf(x, sizeof x, "mass storage ready: %u MB", (unsigned)(m->nblocks >> 11)); slog(x);
+    int l = (int)kstrlen(info); ksnprintf(info + l, sizeof info - (size_t)l, "usb storage %d: %u MB on port %d\n", n_msc, (unsigned)(m->nblocks >> 11), d->port + 1);
+}
+int  usb_storage_count(void) { return n_msc; }
+void usb_storage_select(int i) { if (i >= 0 && i < n_msc) sel_msc = i; }
+static bool msc_rw(uint64_t lba, uint32_t count, void *buf, bool write) {
+    if (!n_msc || !msc_dev[sel_msc].ok) return false;
+    msc_t *m = &msc_dev[sel_msc];
+    if (lba + count > m->nblocks || lba + count > 0xFFFFFFFFull) return false;
+    uint64_t fl = irq_save(); bool ok = true; uint8_t *p = buf;
+    while (count && ok) {
+        uint32_t n = count > MSC_CHUNK ? MSC_CHUNK : count;
+        uint8_t cb[10] = { write ? 0x2A : 0x28, 0, (uint8_t)(lba >> 24), (uint8_t)(lba >> 16), (uint8_t)(lba >> 8), (uint8_t)lba, 0, (uint8_t)(n >> 8), (uint8_t)n, 0 };
+        if (write) memcpy(mbuf, p, (size_t)n * 512);
+        ok = scsi(m, cb, 10, !write, mphys, n * 512);
+        if (ok && !write) memcpy(p, mbuf, (size_t)n * 512);
+        lba += n; p += (size_t)n * 512; count -= n;
+    }
+    irq_restore(fl);
+    return ok;
+}
+bool usb_read(uint64_t lba, uint32_t count, void *buf) { return msc_rw(lba, count, buf, false); }
+bool usb_write(uint64_t lba, uint32_t count, const void *buf) { return msc_rw(lba, count, (void *)buf, true); }
+
 bool xhci_init(void) {
+    if (tried) return ready;
+    tried = true;
     uint8_t b, dv, f;
     if (!pci_find_class(0x0C, 0x03, 0x30, &b, &dv, &f)) { slog("no xHCI controller"); return false; }
     hhdm_ = mem_hhdm();
@@ -335,7 +443,7 @@ bool xhci_init(void) {
     int ms = maxslots < MAXSLOT ? maxslots : MAXSLOT;
     uint32_t nsp = ((hcs2 >> 21) & 31) << 5 | ((hcs2 >> 27) & 31);
     if (nsp > 64) nsp = 64;
-    arena_pages = 24 + (int)nsp + 1 + MAXSLOT * 5;
+    arena_pages = 24 + (int)nsp + 1 + MAXSLOT * 5 + 16 + 1;
     arena = pmm_alloc_contig((size_t)arena_pages);
     if (!arena) { slog("no memory for DMA"); return false; }
     op[0x14 / 4] = 0;
@@ -359,6 +467,11 @@ bool xhci_init(void) {
     rt[0x20 / 4 + 4] = (uint32_t)ep_; rt[0x20 / 4 + 5] = (uint32_t)(ep_ >> 32);   /* ERSTBA last */
     op[0] |= 1u;                                                            /* run */
     for (int i = 0; i < 100 && (op[1] & 1u); i++) msleep(10);
+    {   /* mass-storage bounce buffer: 16 pages, 32 KB-aligned window inside it */
+        uint8_t *blk = arena + (size_t)arena_used * 4096; arena_used += 16; memset(blk, 0, 16 * 4096);
+        uint64_t bp = phys_of(blk); mphys = (bp + 0x7FFF) & ~0x7FFFull; mbuf = blk + (mphys - bp);
+        cmdb = page_alloc(); cmdp = phys_of(cmdb);
+    }
     ready = true;
     char msg[80]; ksnprintf(msg, sizeof msg, "controller up: %d ports, %d slots, ctx %d bytes", nports, ms, csz); slog(msg);
     msleep(100);                                                            /* let ports settle after power */
