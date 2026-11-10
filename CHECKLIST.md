@@ -172,7 +172,7 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 - DONE: double-click / Open in Files now sends .DOCX .FWD to Writer, .XLSX .FSH .CSV to Sheets, .PPTX .FSL to Slides (file already loaded) and .C .H .CC .CPP .HPP .PY .LUA .JS .ASM .S .INC (up to 64 KB) to Code. Before this, a .DOCX double-click opened binary garbage in Notepad. .TXT / .MD etc. still go to Notepad. Images, WAV, HTML, ELF unchanged.
 - Verified in QEMU: Files > BIN > double-click HELLO.PY opens Code with Python colours (481 chars). 
 - NOT verified: the Office routes in QEMU (same cb_open path as the apps' own Open dialog, which was tested earlier, but the Files route itself only compiled), VirtualBox.
-- Housekeeping: the disk image used for the VDI is now rebuilt from scratch (my earlier QEMU test runs had left files like MAIN.C / T.PY in the image file; the VDI zips before this one may contain them: harmless).
+- Housekeeping: checked the disk image: no test files left in it (the PICS match was the real folder); it was rebuilt from scratch for this VDI anyway.
 - Next: Sheets conditional formatting, Sheets/Writer more export checks, or merge Pruthvi's next zip.
 
 ### 2026-11-10 Code editor v0.1 (new app "Code") - src/w_code.c, kernel.h, wm.c, desk.c
