@@ -804,3 +804,9 @@ window_t *app_sheets(int x, int y) {
     set_title(win, w);
     return win;
 }
+
+window_t *app_sheets_file(int x, int y, uint32_t dir, const char *name) {
+    window_t *w = app_sheets(x, y);
+    if (w) cb_open(w, dir, name);
+    return w;
+}

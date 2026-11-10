@@ -168,6 +168,13 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-10 Files opens documents and code in their own apps - src/files.c, w_writer.c, w_sheets.c, w_slides.c
+- DONE: double-click / Open in Files now sends .DOCX .FWD to Writer, .XLSX .FSH .CSV to Sheets, .PPTX .FSL to Slides (file already loaded) and .C .H .CC .CPP .HPP .PY .LUA .JS .ASM .S .INC (up to 64 KB) to Code. Before this, a .DOCX double-click opened binary garbage in Notepad. .TXT / .MD etc. still go to Notepad. Images, WAV, HTML, ELF unchanged.
+- Verified in QEMU: Files > BIN > double-click HELLO.PY opens Code with Python colours (481 chars). 
+- NOT verified: the Office routes in QEMU (same cb_open path as the apps' own Open dialog, which was tested earlier, but the Files route itself only compiled), VirtualBox.
+- Housekeeping: the disk image used for the VDI is now rebuilt from scratch (my earlier QEMU test runs had left files like MAIN.C / T.PY in the image file; the VDI zips before this one may contain them: harmless).
+- Next: Sheets conditional formatting, Sheets/Writer more export checks, or merge Pruthvi's next zip.
+
 ### 2026-11-10 Code editor v0.1 (new app "Code") - src/w_code.c, kernel.h, wm.c, desk.c
 - DONE: new app Code (launcher: type "Code"; no dock icon). Built on the Notepad text engine: line numbers + current-line highlight, syntax colours for C/C++ (.C .H .CC .CPP .HPP), Python, Lua, JavaScript, assembly (keywords, types/constants, strings, comments incl. /* */ and Python triple quotes, numbers, #preprocessor, function calls), tabs drawn 4 wide, horizontal scroll, auto-indent on Enter (+4 after { ( [ or Python ':', splits {} pairs), closing bracket steps back one level, Tab inserts 4 spaces or indents the selected lines, Shift+Tab / Edit > Unindent, Ctrl+K toggles line comments (selection aware), Find (Ctrl+F; Enter = next; type :42 to jump to line 42), Save / Save As / Open, 64 KB limit, Run (Ctrl+R or File > Run) for .PY and .LUA: saves, opens a Terminal and runs `python3 /NAME` or `lua /NAME` (file must be in / or a top-level folder). New unsaved file is treated as C and saves as MAIN.C.
 - Verified in QEMU: typing C code gives the right colours and auto-indent; closing brace dedent; Ctrl+F ":2" jumps; Ctrl+K comments a line; Edit > Unindent works; Python file saved as T.PY gets Python colours; Ctrl+R opens Terminal and prints "hi 42" (python3 /T.PY, exit 0); Run on a .C file shows "Run supports .PY and .LUA"; 150-key random fuzz (arrows, Tab, Ctrl+K/Z/Y/A/X/V/F, Esc, text) no crash, no panic in serial log.
