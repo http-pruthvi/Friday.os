@@ -168,6 +168,11 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-10 FIX: kernel panic when opening a .pptx with pictures - src/fmt_pptx.c
+- BUG (found in QEMU, caused by my pictures code in Slides v0.4): ksnprintf in the kernel has no `%.*s`, so importing a pptx that contains pictures crashed the kernel (page fault, red panic screen). Host tests did not show it because the host shim uses libc snprintf. Fixed by copying the folder prefix by hand. The VDIs delivered since Slides v0.4 (pictures) have this bug when you open a .pptx WITH pictures; use this VDI instead. Rule for me: ksnprintf supports only %s %d %u %x %c %% with 0-padding / width and the l prefix; nothing else (grep found no other use).
+- Verified in QEMU after the fix: Files > /BIN/P.PPTX (2 slides, PNG + JPEG pictures, made on the host) opens in Slides from Files: both slides loaded, the red/blue picture is shown on slide 1, grey blocks in the thumbnails. This also verifies the Files > Slides route.
+- NOT verified: Files > Writer / Sheets routes (compile only), VirtualBox.
+
 ### 2026-11-10 Files opens documents and code in their own apps - src/files.c, w_writer.c, w_sheets.c, w_slides.c
 - DONE: double-click / Open in Files now sends .DOCX .FWD to Writer, .XLSX .FSH .CSV to Sheets, .PPTX .FSL to Slides (file already loaded) and .C .H .CC .CPP .HPP .PY .LUA .JS .ASM .S .INC (up to 64 KB) to Code. Before this, a .DOCX double-click opened binary garbage in Notepad. .TXT / .MD etc. still go to Notepad. Images, WAV, HTML, ELF unchanged.
 - Verified in QEMU: Files > BIN > double-click HELLO.PY opens Code with Python colours (481 chars). 
