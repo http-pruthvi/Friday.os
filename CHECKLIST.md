@@ -43,7 +43,7 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | AHCI (SATA) polled DMA | [x] | Q | |
 | GPT/MBR | [x] | Q | |
 | Block cache | [ ] | - | |
-| NVMe | [ ] | - | many modern PCs need it |
+| NVMe | [~] | Q | polled driver, 512-byte sectors only, namespace 1; boots + reads/writes in QEMU. NOT tried on a real SSD |
 | USB mass storage | [ ] | - | |
 | Own FS (journaling, permissions) | [ ] | - | |
 | Mount/unmount, multiple disks | [ ] | - | |
@@ -71,7 +71,8 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | TLS ChaCha20 / AES-256 / HelloRetryRequest / resumption / revocation | [ ] | - | some sites will fail until added |
 | Listen/accept (server sockets) | [ ] | - | |
 | IPv6, firewall | [ ] | - | |
-| Multiple simultaneous TCP connections | [ ] | - | blocks browsers/real apps |
+| Multiple simultaneous TCP connections | [~] | Q | 3 Linux sockets at once + 1 kernel stream (wget/TLS/browser). Kernel API still one stream |
+| USB mass storage (boot stick access) | [ ] | - | NEEDED for real PC: booting from a USB stick, the OS cannot read its own files from the stick without it (or a RAM disk) |
 
 ## 5. Desktop / GUI
 | Glass UI, dock, launcher, top bar, widgets, notifications | [x] | Q | |
@@ -167,6 +168,13 @@ Risk: ALL tiers will NOT fit in 8 weeks together with the Office suite. Order of
 USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNIX, real job control, demand paging + COW, multi-connection TCP, TLS leftovers (ChaCha20, AES-256, HRR), SDL2 backend, QuickJS, multi-user login, installer.
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
+
+### NVMe + multiple TCP connections (2026-11-10)
+- DONE NVMe: `src/nvme.c` (admin + 1 I/O queue, polled, PRP lists, 64 KB bounce buffer). `src/disk.c`: `storage_init()` tries AHCI then NVMe and keeps the controller that has the Friday FAT32; `disk_read/disk_write` dispatch to it.
+- DONE TCP: net.c connection table (4 slots). Slot 0 = kernel API (wget, TLS, browser, one stream). `tcp_open/tcp_h*` handles for Linux sockets (3 at once); lsys.c uses them.
+- VERIFIED in QEMU: boot from `-device nvme` (storage ready), wget writes a file that persists in the image, python3 (big binary, PRP lists) + HELLO.PY run; AHCI boot still fine; Python opens 2 sockets at the same time and gets both pages; native wget still works.
+- NOT verified: real NVMe SSD (4K-sector drives are refused, namespace other than 1), VirtualBox NVMe, two native (kernel) streams at once (still one), TLS while Linux sockets are open.
+- IMPORTANT GAP found: booting from a USB stick on a real PC, the OS has no driver for the stick itself, so it cannot read its files. Needs a USB mass-storage driver on top of xHCI (or a RAM disk loaded by Limine). Listed as next critical item.
 
 ### Sheets v0.6 conditional formatting + Code editor languages + Files routes (2026-11-10)
 - DONE Sheets: new "Rules" menu. Highlight > / < / = / contains the ACTIVE cell, blank cells, red-yellow-green colour scale, clear all. Covers the selection, or the whole column if one cell is selected. Up to 16 rules, newest wins, evaluated while drawing (cells untouched). Saved in the native .FSH file (`@CF` lines) and in undo.

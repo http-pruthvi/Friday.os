@@ -21,7 +21,8 @@ enum { FD_FREE = 0, FD_OUT, FD_IN, FD_FILE, FD_DIR, FD_WFILE, FD_PIPE_R, FD_PIPE
 
 typedef struct {                          /* AF_INET socket; shared by dup/fork copies through ref */
     int ref, type, nb, udp;              /* type 1 = stream, 2 = datagram; udp = index in the net.c table */
-    bool connected, owns, shut_wr;       /* owns: this socket holds the (single) TCP connection */
+    bool connected, owns, shut_wr;       /* owns: this socket holds a TCP connection (handle th, see tcp_open) */
+    int th;
     uint32_t rip; uint16_t rport;
 } lsock_t;
 
@@ -216,7 +217,7 @@ static int fd_alloc(lproc_t *lp) {
 static void fd_close(lfd_t *f) {
     if (f->type == FD_SOCK) {
         if (--f->sk->ref <= 0) {
-            if (f->sk->owns) tcp_close();
+            if (f->sk->owns) tcp_hclose(f->sk->th);
             if (f->sk->udp >= 0) udp_sock_close(f->sk->udp);
             kfree(f->sk);
         }
@@ -435,7 +436,7 @@ static int64_t sock_send(lproc_t *lp, lsock_t *sk, uint64_t buf, uint64_t n, uin
     uint64_t sent = 0;
     while (sent < n) {
         uint64_t c = n - sent > 8192 ? 8192 : n - sent;
-        int k = tcp_send((const void *)(buf + sent), (int)c);
+        int k = tcp_hsend(sk->th, (const void *)(buf + sent), (int)c);
         if (k < 0) return sent ? (int64_t)sent : -32;
         sent += c;
     }
@@ -454,11 +455,11 @@ static int64_t sock_recv(lproc_t *lp, lsock_t *sk, uint64_t buf, uint64_t n, int
             if (got >= 0) { sa_put(sa, salen, ip, port); return (flags & 0x20) ? got : (got < (int)n ? got : (int64_t)n); }
         } else {
             if (!sk->owns) return -107;
-            if (tcp_ready() & 1) {
-                int k = tcp_recv((void *)buf, (int)(n > 65536 ? 65536 : n), 0);
+            if (tcp_hready(sk->th) & 1) {
+                int k = tcp_hrecv(sk->th, (void *)buf, (int)(n > 65536 ? 65536 : n), 0);
                 if (k > 0) { sa_put(sa, salen, sk->rip, sk->rport); return k; }
-            } else if (tcp_ready() & 2) {
-                int k = tcp_recv((void *)buf, 1, 0);
+            } else if (tcp_hready(sk->th) & 2) {
+                int k = tcp_hrecv(sk->th, (void *)buf, 1, 0);
                 return k == -2 ? -104 : 0;                          /* ECONNRESET / EOF */
             }
         }
@@ -482,7 +483,7 @@ static int fd_ready(lproc_t *lp, int fd) {
         lsock_t *sk = f->sk;
         if (sk->type == 2) return (udp_sock_pending(sk->udp) > 0 ? 1 : 0) | 4;
         if (!sk->owns) return 4 | 0x10;
-        int t = tcp_ready();
+        int t = tcp_hready(sk->th);
         return ((t & 1) ? 1 : 0) | ((t & 2) ? 0x11 : 0) | (sk->shut_wr ? 0 : 4);
     }
     default: return 5;
@@ -929,9 +930,9 @@ void lsyscall_c(struct regs *r) {
         if (sk->type == 2) { sk->rip = ip; sk->rport = port; sk->connected = true; ret = 0; break; }
         if (sk->owns) { ret = -106; break; }                            /* EISCONN */
         if (!net.bound) { ret = -101; break; }
-        if (tcp_busy()) { ret = -105; break; }                          /* the stack serves one connection at a time */
-        if (!tcp_connect(ip, port, 5000)) { ret = -111; break; }
-        sk->owns = true; sk->connected = true; sk->rip = ip; sk->rport = port;
+        int th = tcp_open(ip, port, 5000);                              /* up to 3 sockets at the same time */
+        if (th < 0) { ret = -111; break; }
+        sk->th = th; sk->owns = true; sk->connected = true; sk->rip = ip; sk->rport = port;
         ret = 0; break;
     }
     case 44: {                                                          /* sendto(fd, buf, len, flags, addr, alen) */
@@ -998,7 +999,7 @@ void lsyscall_c(struct regs *r) {
         lsock_t *sk = get_sock(lp, (int)a0);
         if (!sk) { ret = -88; break; }
         if (no == 52) { if (!sk->connected) { ret = -107; break; } sa_put(a1, a2, sk->rip, sk->rport); }
-        else sa_put(a1, a2, net.ip, sk->type == 2 ? udp_sock_port(sk->udp) : (sk->owns ? tcp_local_port() : 0));
+        else sa_put(a1, a2, net.ip, sk->type == 2 ? udp_sock_port(sk->udp) : (sk->owns ? tcp_hport(sk->th) : 0));
         ret = 0; break;
     }
     case 54: ret = get_sock(lp, (int)a0) ? 0 : -88; break;              /* setsockopt: accepted, ignored */
@@ -1111,7 +1112,7 @@ void lsyscall_c(struct regs *r) {
         } else if (ou->type == FD_SOCK && ou->sk->type == 1 && ou->sk->owns) {
             while ((uint64_t)done < n) {
                 int c = n - (uint64_t)done > 8192 ? 8192 : (int)(n - (uint64_t)done);
-                if (tcp_send(src + done, c) < 0) { if (!done) done = -32; break; }
+                if (tcp_hsend(ou->sk->th, src + done, c) < 0) { if (!done) done = -32; break; }
                 done += c;
             }
         } else if (ou->type == FD_WFILE) {
@@ -1143,7 +1144,7 @@ void lsyscall_c(struct regs *r) {
             else if (a1 == 0x541B && uok(a2, 4)) {
                 int avail = 0;
                 if (sk->type == 2) { uint8_t tmp[4]; net_poll(); int g = udp_sock_recv(sk->udp, tmp, 0, NULL, NULL, false); avail = g > 0 ? g : 0; }
-                else if (sk->owns) { net_poll(); avail = tcp_avail(); }
+                else if (sk->owns) { net_poll(); avail = tcp_havail(sk->th); }
                 *(int *)a2 = avail; ret = 0;
             } else ret = -ENOTTY;
             break;

@@ -130,7 +130,7 @@ static bool rw(uint64_t lba, uint32_t count, bool write) {
     return false;
 }
 
-bool disk_read(uint64_t lba, uint32_t count, void *buf) {
+bool ahci_read(uint64_t lba, uint32_t count, void *buf) {
     uint64_t fl = irq_save();
     bool ok = true;
     uint8_t *out = buf;
@@ -144,7 +144,7 @@ bool disk_read(uint64_t lba, uint32_t count, void *buf) {
     return ok;
 }
 
-bool disk_write(uint64_t lba, uint32_t count, const void *buf) {
+bool ahci_write(uint64_t lba, uint32_t count, const void *buf) {
     uint64_t fl = irq_save();
     bool ok = true;
     const uint8_t *in = buf;

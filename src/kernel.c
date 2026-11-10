@@ -183,7 +183,7 @@ void kmain(void) {
     if (rsdp_request.response) acpi_init((uint64_t)rsdp_request.response->address);
     sched_init();
     linux_init();
-    if (ahci_init() && fs_init()) serial_puts("storage ready\n");
+    if (storage_init()) serial_puts("storage ready\n");
     else                           serial_puts("no usable disk/filesystem (Files app will be empty)\n");
 
     char msg[64];
