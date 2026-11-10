@@ -310,7 +310,8 @@ static void read_pic(deck_t *d, slide_t *s, const xnode_t *pic) {
     if (w < 10 || h < 10 || x < -1000 || y < -1000 || x > 1000 || y > 1000) return;
     char rp[140], base[110]; kstrcpy_n(base, g_spath, sizeof base);
     int l = (int)kstrlen(base); int sl = l; while (sl > 0 && base[sl - 1] != '/') sl--;
-    ksnprintf(rp, sizeof rp, "%.*s_rels/%s.rels", sl, base, base + sl);
+    char dirp[110]; memcpy(dirp, base, (size_t)sl); dirp[sl] = 0;                    /* (ksnprintf has no %.*s) */
+    ksnprintf(rp, sizeof rp, "%s_rels/%s.rels", dirp, base + sl);
     int ri = zip_find(g_z, rp); if (ri < 0) return;
     size_t rn; uint8_t *rx = zip_read(g_z, ri, &rn); if (!rx) return;
     xnode_t *rr = xml_parse((const char *)rx, rn);
