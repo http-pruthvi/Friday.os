@@ -212,6 +212,8 @@ static void t_exec(term_t *t) {
     } else if (!kstrcmp(c, "audio")) {
         ksnprintf(out, sizeof out, "sound card: %s\n", audio_name());
         t_puts(t, out);
+    } else if (!kstrcmp(c, "usb")) {
+        t_puts(t, xhci_info());
     } else if (!kstrncmp(c, "sysprot", 7)) {
         if (!kstrcmp(c, "sysprot off")) sysprot_set(false);
         else if (!kstrcmp(c, "sysprot on")) sysprot_set(true);

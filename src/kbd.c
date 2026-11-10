@@ -5,8 +5,10 @@ static volatile uint16_t q[QSIZE];
 static volatile uint32_t q_head, q_tail;
 
 static bool shift, ctrl;
-bool kbd_shift_down(void) { return shift; }
-bool kbd_ctrl_down(void) { return ctrl; }
+static bool ushift, uctrl;                           /* modifiers reported by a USB keyboard */
+bool kbd_shift_down(void) { return shift || ushift; }
+bool kbd_ctrl_down(void) { return ctrl || uctrl; }
+void kbd_set_mods(bool s, bool c) { ushift = s; uctrl = c; }
 static bool ext;                       /* saw 0xE0 prefix */
 
 /* scancode set 1 (the PS/2 controller translates set 2 to this by default) */
@@ -22,6 +24,8 @@ static void push(uint16_t c) {
     q_head = next;
 }
 
+void kbd_inject(uint16_t key) { uint64_t fl = irq_save(); push(key); irq_restore(fl); }
+
 int kbd_get(void) {
     if (q_tail == q_head) return -1;
     uint16_t c = q[q_tail];
@@ -30,7 +34,7 @@ int kbd_get(void) {
 }
 
 void kbd_init(void) {
-    while (inb(0x64) & 0x01) (void)inb(0x60);
+    for (int i = 0; i < 64 && (inb(0x64) & 0x01); i++) (void)inb(0x60);   /* bounded: a PC without PS/2 reads 0xFF forever */
 }
 
 void kbd_irq_c(void) {

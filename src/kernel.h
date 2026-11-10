@@ -296,6 +296,15 @@ int  kbd_get(void);                  /* -1 if empty, else ASCII (8=backspace, 10
 bool kbd_shift_down(void);          /* modifier state right now (for Shift+arrow selection etc.) */
 bool kbd_ctrl_down(void);
 
+void kbd_inject(uint16_t key);       /* USB keyboard: queue one key (same codes as kbd_get) */
+void kbd_set_mods(bool shift, bool ctrl);
+void mouse_move(int dx, int dy_down, int buttons, int wheel_down);   /* USB mouse: relative move (dy + = down), buttons bit0 left, wheel + = scroll down */
+
+/* ---- USB xHCI keyboard/mouse (xhci.c) ---- */
+bool xhci_init(void);
+void xhci_poll(void);
+const char *xhci_info(void);
+
 /* ---- window manager (wm.c) ---- */
 #define TITLE_H     30
 #define BAR_H       28

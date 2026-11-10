@@ -62,7 +62,8 @@ static bool mouse_write(uint8_t v) {
 
 bool mouse_init(void) {
     /* flush any stale output */
-    while (inb(PS2_STATUS) & 0x01) (void)inb(PS2_DATA);
+    for (int i = 0; i < 64 && (inb(PS2_STATUS) & 0x01); i++) (void)inb(PS2_DATA);   /* bounded: no PS/2 controller reads 0xFF forever */
+    if (inb(PS2_STATUS) == 0xFF) { mouse.x = (int)fb.width / 2; mouse.y = (int)fb.height / 2; return false; }   /* floating bus: no controller (USB-only PC) */
 
     if (!wait_write()) return false;
     outb(PS2_CMD, 0xA8);              /* enable auxiliary device */
@@ -121,6 +122,21 @@ static void handle_packet(void) {
     mouse.middle = b0 & 0x04;
     mouse.moved  = true;
     mq_push(nx, ny, (b0 & 7), dz);
+}
+
+/* USB mouse: same state and event queue as the PS/2 mouse */
+void mouse_move(int dx, int dy, int buttons, int wheel) {
+    uint64_t fl = irq_save();
+    int nx = mouse.x + dx, ny = mouse.y + dy;
+    if (nx < 0) nx = 0;
+    if (ny < 0) ny = 0;
+    if (nx >= (int)fb.width)  nx = (int)fb.width  - 1;
+    if (ny >= (int)fb.height) ny = (int)fb.height - 1;
+    mouse.x = nx; mouse.y = ny;
+    mouse.left = buttons & 1; mouse.right = buttons & 2; mouse.middle = buttons & 4;
+    mouse.moved = true;
+    mq_push(nx, ny, buttons & 7, wheel);
+    irq_restore(fl);
 }
 
 /* called from irq12_stub in cpu.asm */
