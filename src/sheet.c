@@ -586,8 +586,52 @@ sheet_t *sheet_new(void) {
 }
 void sheet_clear(sheet_t *s) {
     for (int i = 0; i < SH_COLS * SH_ROWS; i++) { kfree(s->c[i].txt); memset(&s->c[i], 0, sizeof s->c[i]); }
-    s->used_cols = s->used_rows = 0; s->gen++; s->modified = false; s->chart_type = 0;
+    s->used_cols = s->used_rows = 0; s->gen++; s->modified = false; s->chart_type = 0; s->ncf = 0;
     memset(s->colw, 0, sizeof s->colw);
+}
+void sheet_cf_add(sheet_t *s, const scf_t *r) {
+    if (s->ncf == SH_NCF) { for (int i = 1; i < SH_NCF; i++) s->cf[i - 1] = s->cf[i]; s->ncf--; }
+    s->cf[s->ncf++] = *r;
+}
+void sheet_cf_clear(sheet_t *s) { s->ncf = 0; }
+static bool ci_eq_(const char *a, const char *b, bool sub) {
+    int al = (int)kstrlen(a), bl = (int)kstrlen(b);
+    if (!sub && al != bl) return false;
+    for (int i = 0; i + bl <= al; i++) {
+        int k = 0;
+        while (k < bl) { char x = a[i + k], y = b[k]; if (x >= 'A' && x <= 'Z') x = (char)(x + 32); if (y >= 'A' && y <= 'Z') y = (char)(y + 32); if (x != y) break; k++; }
+        if (k == bl) return true;
+        if (!sub) break;
+    }
+    return false;
+}
+static uint32_t mix_(uint32_t a, uint32_t b, int t) {           /* t 0..1000 */
+    uint32_t o = 0;
+    for (int sh = 0; sh < 24; sh += 8) { int x = (int)((a >> sh) & 255), y = (int)((b >> sh) & 255); o |= (uint32_t)(x + (y - x) * t / 1000) << sh; }
+    return o;
+}
+bool sheet_cf_style(const sheet_t *s, int col, int row, uint32_t *rgb) {
+    for (int i = s->ncf - 1; i >= 0; i--) {
+        const scf_t *r = &s->cf[i];
+        if (col < r->c1 || col > r->c2 || row < r->r1 || row > r->r2) continue;
+        const sval_t *v = sheet_val(s, col, row);
+        bool hit = false;
+        switch (r->op) {
+        case CF_GT: hit = v->t == SV_NUM && v->n > r->a; break;
+        case CF_LT: hit = v->t == SV_NUM && v->n < r->a; break;
+        case CF_EQ: hit = r->s[0] ? (v->t != SV_EMPTY && ci_eq_(sheet_text(s, col, row), r->s, false)) : (v->t == SV_NUM && v->n == r->a); break;
+        case CF_HAS: hit = v->t != SV_EMPTY && r->s[0] && ci_eq_(sheet_text(s, col, row), r->s, true); break;
+        case CF_BLANK: hit = v->t == SV_EMPTY; break;
+        case CF_SCALE:
+            if (v->t != SV_NUM) break;
+            { int64_t span = r->b - r->a; int t = 500;
+              if (span > 0) { int64_t q = span / 1000 + 1; int64_t d = (v->n - r->a) / q; t = d < 0 ? 0 : d > 1000 ? 1000 : (int)d; }
+              *rgb = t < 500 ? mix_(0x00F8696B, 0x00FFEB84, t * 2) : mix_(0x00FFEB84, 0x0063BE7B, (t - 500) * 2);
+              return true; }
+        }
+        if (hit) { *rgb = SF_FILL_RGB[r->fill & 7]; return true; }
+    }
+    return false;
 }
 void sheet_free(sheet_t *s) { if (!s) return; sheet_clear(s); kfree(s->c); kfree(s); }
 
@@ -700,6 +744,11 @@ int sheet_save_native(const sheet_t *s, uint8_t **out) {
     sbuf_t b = { 0 };
     sb_add(&b, "FSH1\n", 5);
     if (s->chart_type) { char h[64]; int l = ksnprintf(h, sizeof h, "@CHART\t%d\t%d,%d,%d,%d\n", s->chart_type, s->chart_rng[0], s->chart_rng[1], s->chart_rng[2], s->chart_rng[3]); sb_add(&b, h, l); }
+    for (int i = 0; i < s->ncf; i++) {
+        const scf_t *r = &s->cf[i]; char h[120];
+        int l = ksnprintf(h, sizeof h, "@CF\t%d\t%d,%d,%d,%d\t%d\t%ld\t%ld\t", r->op, r->c1, r->r1, r->c2, r->r2, r->fill, (long)r->a, (long)r->b);
+        sb_add(&b, h, l); sb_add(&b, r->s, (int)kstrlen(r->s)); sb_add(&b, "\n", 1);
+    }
     for (int r = 0; r < s->used_rows; r++) for (int c = 0; c < s->used_cols; c++) {
         const char *t = sheet_text(s, c, r);
         if (!*t) continue;
@@ -729,6 +778,23 @@ bool sheet_load_native(sheet_t *s, const uint8_t *buf, int n) {
                 else { if (in) v[k++] = cur; cur = 0; in = false; }
             }
             if (k == 5 && v[0] >= 1 && v[0] <= 3 && v[1] < SH_COLS && v[3] < SH_COLS && v[2] < SH_ROWS && v[4] < SH_ROWS) { s->chart_type = v[0]; for (int q = 0; q < 4; q++) s->chart_rng[q] = v[q + 1]; }
+        } else if (e - i > 4 && !memcmp(buf + i, "@CF\t", 4)) {
+            int64_t f[8]; int nf = 0, p = i + 4;                     /* op, c1,r1,c2,r2, fill, a, b  then the text after the last tab */
+            while (nf < 8 && p < e) {
+                int64_t sg = 1, v = 0; bool dig = false;
+                if (buf[p] == '-') { sg = -1; p++; }
+                while (p < e && buf[p] >= '0' && buf[p] <= '9') { v = v * 10 + (buf[p++] - '0'); dig = true; }
+                if (!dig) break;
+                f[nf++] = sg * v;
+                if (p < e && (buf[p] == '\t' || buf[p] == ',')) p++; else break;
+            }
+            if (nf == 8 && f[0] >= 1 && f[0] <= 6 && f[1] >= 0 && f[2] >= 0 && f[3] >= 0 && f[4] >= 0 && f[1] < SH_COLS && f[3] < SH_COLS && f[2] < SH_ROWS && f[4] < SH_ROWS) {
+                scf_t rr; memset(&rr, 0, sizeof rr);
+                rr.op = (uint8_t)f[0]; rr.c1 = (uint16_t)f[1]; rr.r1 = (uint16_t)f[2]; rr.c2 = (uint16_t)f[3]; rr.r2 = (uint16_t)f[4];
+                rr.fill = (uint8_t)(f[5] & 7); rr.a = f[6]; rr.b = f[7];
+                if (p < e) { int l = e - p; if (l > 23) l = 23; memcpy(rr.s, buf + p, (size_t)l); }
+                sheet_cf_add(s, &rr);
+            }
         } else if (e - i > 3 && buf[i] == '@' && (buf[i + 1] == 'F' || buf[i + 1] == 'W') && buf[i + 2] == '\t') {
             char name[16]; int l = 0; int p = i + 3;
             while (p < e && buf[p] != '\t' && l < 15) name[l++] = (char)buf[p++];

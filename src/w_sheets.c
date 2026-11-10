@@ -6,6 +6,7 @@
 
 enum { M_NEW = 1, M_OPEN, M_SAVE, M_SAVEAS, M_EXPCSV, M_UNDO, M_REDO, M_CUT, M_COPY, M_PASTE, M_CLEAR, M_FILL, M_SUM, M_CH_COL, M_CH_LINE, M_CH_PIE, M_CH_OFF,
        M_SORTA, M_SORTD, M_FLT_EQ, M_FLT_HAS, M_FLT_NB, M_FLT_OFF,
+       M_CF_GT, M_CF_LT, M_CF_EQ, M_CF_HAS, M_CF_BLANK, M_CF_SCALE, M_CF_CLEAR,
        M_BOLD, M_AL_AUTO, M_AL_L, M_AL_C, M_AL_R, M_NF0, M_NF1, M_NF2, M_NF3, M_NF4, M_NF5, M_COLWIDE, M_COLNARROW,
        M_TC0, M_TC1, M_TC2, M_TC3, M_TC4, M_TC5, M_TC6, M_TC7, M_FL0, M_FL1, M_FL2, M_FL3, M_FL4, M_FL5, M_FL6, M_FL7 };
 static const ui_menuitem_t file_items[] = { { "New", M_NEW, "" }, { "Open...", M_OPEN, "Ctrl+O" }, { "Save", M_SAVE, "Ctrl+S" }, { "Save As...", M_SAVEAS, "" }, { NULL, 0, NULL }, { "Export as CSV...", M_EXPCSV, "" } };
@@ -20,7 +21,8 @@ static const ui_menuitem_t colour_items[] = {
     { "Text: default", M_TC0, "" }, { "Text: red", M_TC1, "" }, { "Text: orange", M_TC2, "" }, { "Text: green", M_TC3, "" }, { "Text: blue", M_TC4, "" }, { "Text: purple", M_TC5, "" }, { "Text: gray", M_TC6, "" }, { "Text: white", M_TC7, "" }, { NULL, 0, NULL },
     { "Fill: none", M_FL0, "" }, { "Fill: yellow", M_FL1, "" }, { "Fill: green", M_FL2, "" }, { "Fill: blue", M_FL3, "" }, { "Fill: pink", M_FL4, "" }, { "Fill: orange", M_FL5, "" }, { "Fill: gray", M_FL6, "" }, { "Fill: dark", M_FL7, "" } };
 static const ui_menuitem_t data_items[] = { { "Sort A to Z (by active column)", M_SORTA, "" }, { "Sort Z to A (by active column)", M_SORTD, "" }, { "Filter: rows equal to active cell", M_FLT_EQ, "" }, { "Filter: rows containing active cell", M_FLT_HAS, "" }, { "Filter: hide blank rows (active column)", M_FLT_NB, "" }, { "Show all rows", M_FLT_OFF, "" } };
-static const ui_menu_t menus[] = { { "File", file_items, 6 }, { "Edit", edit_items, 10 }, { "Format", format_items, 16 }, { "Colour", colour_items, 17 }, { "Data", data_items, 6 }, { "Chart", chart_items, 5 } };
+static const ui_menuitem_t rules_items[] = { { "Highlight: greater than active cell", M_CF_GT, "" }, { "Highlight: less than active cell", M_CF_LT, "" }, { "Highlight: equal to active cell", M_CF_EQ, "" }, { "Highlight: containing active cell text", M_CF_HAS, "" }, { "Highlight: blank cells", M_CF_BLANK, "" }, { "Colour scale (red-yellow-green)", M_CF_SCALE, "" }, { NULL, 0, NULL }, { "Clear all highlight rules", M_CF_CLEAR, "" } };
+static const ui_menu_t menus[] = { { "File", file_items, 6 }, { "Edit", edit_items, 10 }, { "Format", format_items, 16 }, { "Colour", colour_items, 17 }, { "Data", data_items, 6 }, { "Rules", rules_items, 8 }, { "Chart", chart_items, 5 } };
 
 #define FB_Y   UI_MENU_H
 #define FB_H   32
@@ -340,6 +342,41 @@ static void apply_fmt(sw_t *w, int kind, int val) {            /* kind 0 bold to
     }
     w->sh->modified = true;
 }
+/* conditional formatting: the rule compares against the ACTIVE cell; it covers the selection, or the whole column when only one cell is selected */
+static void add_rule(sw_t *w, int id) {
+    if (id == M_CF_CLEAR) { undo_push(w); sheet_cf_clear(w->sh); w->sh->modified = true; kstrcpy_n(w->msg, "highlight rules cleared", sizeof w->msg); return; }
+    int c1, r1, c2, r2; sel_rect(w, &c1, &r1, &c2, &r2);
+    if (c1 == c2 && r1 == r2) { r1 = 0; r2 = SH_ROWS - 1; }
+    scf_t r; memset(&r, 0, sizeof r);
+    r.c1 = (uint16_t)c1; r.r1 = (uint16_t)r1; r.c2 = (uint16_t)c2; r.r2 = (uint16_t)r2;
+    const sval_t *v = sheet_val(w->sh, w->cur_c, w->cur_r);
+    if (id == M_CF_GT || id == M_CF_LT) {
+        if (v->t != SV_NUM) { kstrcpy_n(w->msg, "active cell must hold a number", sizeof w->msg); return; }
+        r.op = id == M_CF_GT ? CF_GT : CF_LT; r.fill = id == M_CF_GT ? 4 : 3; r.a = v->n;
+    } else if (id == M_CF_EQ) {
+        if (v->t == SV_EMPTY) { kstrcpy_n(w->msg, "active cell is empty", sizeof w->msg); return; }
+        r.op = CF_EQ; r.fill = 1;
+        if (v->t == SV_NUM) r.a = v->n; else kstrcpy_n(r.s, sheet_text(w->sh, w->cur_c, w->cur_r), sizeof r.s);
+    } else if (id == M_CF_HAS) {
+        const char *t = sheet_text(w->sh, w->cur_c, w->cur_r);
+        if (!*t) { kstrcpy_n(w->msg, "active cell is empty", sizeof w->msg); return; }
+        r.op = CF_HAS; r.fill = 2; kstrcpy_n(r.s, t, sizeof r.s);
+    } else if (id == M_CF_BLANK) {
+        r.op = CF_BLANK; r.fill = 6;
+        r.r2 = (uint16_t)imin(r.r2, imax(w->sh->used_rows, 1) - 1);       /* only up to the last used row, not 500 */
+    } else {
+        int64_t lo = 0, hi = 0; bool any = false;
+        for (int rr = r1; rr <= r2 && rr < SH_ROWS; rr++) for (int cc = c1; cc <= c2; cc++) {
+            const sval_t *x = sheet_val(w->sh, cc, rr);
+            if (x->t != SV_NUM) continue;
+            if (!any) { lo = hi = x->n; any = true; } else { if (x->n < lo) lo = x->n; if (x->n > hi) hi = x->n; }
+        }
+        if (!any) { kstrcpy_n(w->msg, "no numbers in range", sizeof w->msg); return; }
+        r.op = CF_SCALE; r.a = lo; r.b = hi;
+    }
+    undo_push(w); sheet_cf_add(w->sh, &r); w->sh->modified = true;
+    kstrcpy_n(w->msg, "rule added (Rules > Clear to remove)", sizeof w->msg);
+}
 static void col_resize(sw_t *w, int delta) {
     int c1, r1, c2, r2; sel_rect(w, &c1, &r1, &c2, &r2);
     undo_push(w);
@@ -363,6 +400,7 @@ static void act(window_t *win, sw_t *w, int id) {
     case M_CLEAR: clear_sel(w); break;
     case M_FILL: fill_down(w); break;
     case M_SORTA: case M_SORTD: if (w->editing) commit_edit(w, 0, 0); do_sort(w, id == M_SORTD); break;
+    case M_CF_GT: case M_CF_LT: case M_CF_EQ: case M_CF_HAS: case M_CF_BLANK: case M_CF_SCALE: case M_CF_CLEAR: add_rule(w, id); break;
     case M_FLT_EQ: case M_FLT_HAS: case M_FLT_NB: case M_FLT_OFF: do_filter(w, id); break;
     case M_SUM: autosum(w); break;
     case M_CH_COL: case M_CH_LINE: case M_CH_PIE: {
@@ -594,7 +632,9 @@ static void sw_draw(window_t *win, int cx, int cy) {
         for (int c = w->left_col, x = gx; c < SH_COLS && x < gx + gw; x += cwd_(w, c), c++) {
             int cwc = cwd_(w, c);
             uint16_t f = sheet_getfmt(w->sh, c, r);
+            uint32_t cfc;
             if (SF_FILL(f)) gfx_fill_rect(x, y, cwc - 1, RH - 1, SF_FILL_RGB[SF_FILL(f)]);
+            if (w->sh->ncf && sheet_cf_style(w->sh, c, r, &cfc)) gfx_fill_rect(x, y, cwc - 1, RH - 1, cfc);
             gfx_fill_rect(x + cwc - 1, y, 1, RH, 0x00E8EAEE);
             const sval_t *v = sheet_val(w->sh, c, r);
             if (v->t == SV_EMPTY) continue;
@@ -796,7 +836,7 @@ window_t *app_sheets(int x, int y) {
     w->sh = sheet_new();
     if (!w->sh) { kfree(win); kfree(w); return NULL; }
     w->tab_col = -1;
-    w->dir = fs_root(); w->bar.menus = menus; w->bar.nmenus = 6; w->bar.open = -1; w->bar.hot = -1;
+    w->dir = fs_root(); w->bar.menus = menus; w->bar.nmenus = 7; w->bar.open = -1; w->bar.hot = -1;
     win->x = x; win->y = y; win->w = 900; win->h = 540 + TITLE_H;
     w->cw = win->w - 2; w->ch = win->h - TITLE_H - 1;
     win->draw = sw_draw; win->key = sw_key; win->mouse = sw_mouse; win->wheel = sw_wheel; win->destroy = sw_destroy; win->resize = sw_resize; win->can_close = sw_can_close;
