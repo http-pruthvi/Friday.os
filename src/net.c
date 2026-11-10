@@ -356,102 +356,104 @@ bool net_resolve(const char *name, uint32_t *ip) {
 /* --------------------------------------------------------------------- TCP */
 #define RBS 32768
 enum { T_CLOSED, T_SYN, T_EST };
-static struct {
+typedef struct {
     int state; uint32_t rip; uint16_t lport, rport;
     uint32_t snd_nxt, snd_una, rcv_nxt;
-    uint8_t *rb; uint32_t rh, rt; bool fin_rx, rst;
-} tcp;
+    uint8_t *rb; uint32_t rh, rt; bool fin_rx, rst, held;
+} tcp_t;
+#define NCONN 4                      /* slot 0 = kernel API (wget, browser, TLS); slots 1..3 = Linux sockets (tcp_open) */
+static tcp_t conn[NCONN];
 static uint16_t tcp_next_port = 50000;
 
-static uint32_t rb_used(void) { return (tcp.rh - tcp.rt) % RBS; }
+static uint32_t rb_used(const tcp_t *c) { return (c->rh - c->rt) % RBS; }
 
-static void tcp_seg(uint8_t flags, const uint8_t *data, size_t len, bool mss) {
+static void tcp_seg(tcp_t *c, uint8_t flags, const uint8_t *data, size_t len, bool mss) {
     uint8_t seg[1500];
     size_t hl = mss ? 24 : 20;
     if (hl + len > sizeof seg) return;
-    wr16(seg, tcp.lport); wr16(seg + 2, tcp.rport);
-    wr32(seg + 4, (flags & 2) ? tcp.snd_nxt - 0 : tcp.snd_nxt);
-    wr32(seg + 8, (flags & 0x10) ? tcp.rcv_nxt : 0);
+    wr16(seg, c->lport); wr16(seg + 2, c->rport);
+    wr32(seg + 4, (flags & 2) ? c->snd_nxt - 0 : c->snd_nxt);
+    wr32(seg + 8, (flags & 0x10) ? c->rcv_nxt : 0);
     seg[12] = (uint8_t)(hl / 4 << 4); seg[13] = flags;
-    uint32_t freew = RBS - 1 - rb_used();
+    uint32_t freew = RBS - 1 - rb_used(c);
     wr16(seg + 14, (uint16_t)(freew > 65535 ? 65535 : freew));
     wr16(seg + 16, 0); wr16(seg + 18, 0);
     if (mss) { seg[20] = 2; seg[21] = 4; wr16(seg + 22, 1460); }
     if (len) memcpy(seg + hl, data, len);
     uint8_t ph[12 + 1500];
-    wr32(ph, net.ip); wr32(ph + 4, tcp.rip); ph[8] = 0; ph[9] = 6; wr16(ph + 10, (uint16_t)(hl + len));
+    wr32(ph, net.ip); wr32(ph + 4, c->rip); ph[8] = 0; ph[9] = 6; wr16(ph + 10, (uint16_t)(hl + len));
     memcpy(ph + 12, seg, hl + len);
     wr16(seg + 16, csum(ph, 12 + hl + len));
-    ip_send(tcp.rip, 6, seg, hl + len);
+    ip_send(c->rip, 6, seg, hl + len);
 }
 
-static void tcp_rx(uint32_t src, const uint8_t *d, size_t n) {
-    if (n < 20 || tcp.state == T_CLOSED || src != tcp.rip) return;
-    if (rd16(d) != tcp.rport || rd16(d + 2) != tcp.lport) return;
+static void tcp_rx1(tcp_t *c, uint32_t src, const uint8_t *d, size_t n) {
+    if (n < 20 || c->state == T_CLOSED || src != c->rip) return;
+    if (rd16(d) != c->rport || rd16(d + 2) != c->lport) return;
     size_t hl = (size_t)(d[12] >> 4) * 4;
     if (hl < 20 || hl > n) return;
     uint8_t fl = d[13];
     uint32_t seq = rd32(d + 4), ack = rd32(d + 8);
     const uint8_t *pl = d + hl; size_t pn = n - hl;
-    if (fl & 4) { tcp.rst = true; tcp.state = T_CLOSED; return; }
-    if (tcp.state == T_SYN) {
-        if ((fl & 0x12) == 0x12 && ack == tcp.snd_nxt) {
-            tcp.rcv_nxt = seq + 1; tcp.snd_una = ack; tcp.state = T_EST;
-            tcp_seg(0x10, NULL, 0, false);
+    if (fl & 4) { c->rst = true; c->state = T_CLOSED; return; }
+    if (c->state == T_SYN) {
+        if ((fl & 0x12) == 0x12 && ack == c->snd_nxt) {
+            c->rcv_nxt = seq + 1; c->snd_una = ack; c->state = T_EST;
+            tcp_seg(c, 0x10, NULL, 0, false);
         }
         return;
     }
-    if ((fl & 0x10) && (int32_t)(ack - tcp.snd_una) > 0 && (int32_t)(ack - tcp.snd_nxt) <= 0) tcp.snd_una = ack;
+    if ((fl & 0x10) && (int32_t)(ack - c->snd_una) > 0 && (int32_t)(ack - c->snd_nxt) <= 0) c->snd_una = ack;
     bool need_ack = false;
     if (pn) {
-        if (seq == tcp.rcv_nxt) {
-            size_t room = RBS - 1 - rb_used(), take = pn < room ? pn : room;
-            for (size_t i = 0; i < take; i++) { tcp.rb[tcp.rh] = pl[i]; tcp.rh = (tcp.rh + 1) % RBS; }
-            tcp.rcv_nxt += (uint32_t)take;
+        if (seq == c->rcv_nxt) {
+            size_t room = RBS - 1 - rb_used(c), take = pn < room ? pn : room;
+            for (size_t i = 0; i < take; i++) { c->rb[c->rh] = pl[i]; c->rh = (c->rh + 1) % RBS; }
+            c->rcv_nxt += (uint32_t)take;
             if (take < pn) pn = take;                          /* the rest will be retransmitted */
         }
         need_ack = true;
     }
-    if ((fl & 1) && seq + (uint32_t)pn == tcp.rcv_nxt && !tcp.fin_rx) { tcp.rcv_nxt++; tcp.fin_rx = true; need_ack = true; }
-    if (need_ack) tcp_seg(0x10, NULL, 0, false);
+    if ((fl & 1) && seq + (uint32_t)pn == c->rcv_nxt && !c->fin_rx) { c->rcv_nxt++; c->fin_rx = true; need_ack = true; }
+    if (need_ack) tcp_seg(c, 0x10, NULL, 0, false);
 }
 
-bool tcp_connect(uint32_t ip, uint16_t port, int timeout_ms) {
+static bool tcp_connect_c(tcp_t *c, uint32_t ip, uint16_t port, int timeout_ms) {
     if (!net.bound) return false;
-    if (!tcp.rb) tcp.rb = kmalloc(RBS);
-    if (!tcp.rb) return false;
-    tcp.rip = ip; tcp.rport = port; tcp.lport = tcp_next_port++;
-    tcp.rh = tcp.rt = 0; tcp.fin_rx = tcp.rst = false;
-    tcp.snd_nxt = tcp.snd_una = (uint32_t)(ticks * 7919u + 12345u); tcp.rcv_nxt = 0;
-    tcp.state = T_SYN;
+    if (!c->rb) c->rb = kmalloc(RBS);
+    if (!c->rb) return false;
+    c->rip = ip; c->rport = port; c->lport = tcp_next_port++;
+    c->rh = c->rt = 0; c->fin_rx = c->rst = false;
+    c->snd_nxt = c->snd_una = (uint32_t)(ticks * 7919u + 12345u); c->rcv_nxt = 0;
+    c->state = T_SYN;
     uint64_t end = ticks + (uint64_t)timeout_ms / 10;
-    while (ticks < end && tcp.state == T_SYN) {
-        tcp.snd_nxt = tcp.snd_una;
-        tcp_seg(0x02, NULL, 0, true);
-        tcp.snd_nxt = tcp.snd_una + 1;                         /* SYN consumes one sequence number */
+    while (ticks < end && c->state == T_SYN) {
+        c->snd_nxt = c->snd_una;
+        tcp_seg(c, 0x02, NULL, 0, true);
+        c->snd_nxt = c->snd_una + 1;                         /* SYN consumes one sequence number */
         uint64_t t = ticks + 100;
-        while (ticks < t && ticks < end && tcp.state == T_SYN) net_poll();
+        while (ticks < t && ticks < end && c->state == T_SYN) net_poll();
     }
-    if (tcp.state != T_EST) { tcp.state = T_CLOSED; return false; }
+    if (c->state != T_EST) { c->state = T_CLOSED; return false; }
     return true;
 }
 
-int tcp_send(const void *data, int len) {
+static int tcp_send_c(tcp_t *c, const void *data, int len) {
     const uint8_t *p = data;
     int sent = 0;
     while (sent < len) {
-        if (tcp.state != T_EST) return -1;
+        if (c->state != T_EST) return -1;
         int chunk = len - sent > 1400 ? 1400 : len - sent;
-        uint32_t start = tcp.snd_nxt;
-        tcp.snd_nxt += (uint32_t)chunk;
+        uint32_t start = c->snd_nxt;
+        c->snd_nxt += (uint32_t)chunk;
         bool acked = false;
         for (int tries = 0; tries < 8 && !acked; tries++) {
-            uint32_t keep = tcp.snd_nxt; tcp.snd_nxt = start;
-            tcp_seg(0x18, p + sent, (size_t)chunk, false);
-            tcp.snd_nxt = keep;
+            uint32_t keep = c->snd_nxt; c->snd_nxt = start;
+            tcp_seg(c, 0x18, p + sent, (size_t)chunk, false);
+            c->snd_nxt = keep;
             uint64_t t = ticks + 50;
-            while (ticks < t) { net_poll(); if ((int32_t)(tcp.snd_una - tcp.snd_nxt) >= 0 || tcp.state != T_EST) break; }
-            acked = (int32_t)(tcp.snd_una - tcp.snd_nxt) >= 0;
+            while (ticks < t) { net_poll(); if ((int32_t)(c->snd_una - c->snd_nxt) >= 0 || c->state != T_EST) break; }
+            acked = (int32_t)(c->snd_una - c->snd_nxt) >= 0;
         }
         if (!acked) return -1;
         sent += chunk;
@@ -459,40 +461,62 @@ int tcp_send(const void *data, int len) {
     return sent;
 }
 
-int tcp_recv(void *buf, int max, int timeout_ms) {
+static int tcp_recv_c(tcp_t *c, void *buf, int max, int timeout_ms) {
     uint8_t *o = buf;
     uint64_t end = ticks + (uint64_t)timeout_ms / 10;
     for (;;) {
         net_poll();
-        uint32_t avail = rb_used();
+        uint32_t avail = rb_used(c);
         if (avail) {
             int n = 0;
-            while (n < max && tcp.rt != tcp.rh) { o[n++] = tcp.rb[tcp.rt]; tcp.rt = (tcp.rt + 1) % RBS; }
-            if (rb_used() < RBS / 2 && n) tcp_seg(0x10, NULL, 0, false);      /* window update */
+            while (n < max && c->rt != c->rh) { o[n++] = c->rb[c->rt]; c->rt = (c->rt + 1) % RBS; }
+            if (rb_used(c) < RBS / 2 && n) tcp_seg(c, 0x10, NULL, 0, false);      /* window update */
             return n;
         }
-        if (tcp.fin_rx) return 0;
-        if (tcp.rst || tcp.state == T_CLOSED) return -2;
+        if (c->fin_rx) return 0;
+        if (c->rst || c->state == T_CLOSED) return -2;
         if (ticks >= end) return -1;
     }
 }
 
-void tcp_close(void) {
-    if (tcp.state == T_EST) {
-        uint32_t start = tcp.snd_nxt;
-        tcp_seg(0x11, NULL, 0, false);
-        tcp.snd_nxt = start + 1;
+static void tcp_close_c(tcp_t *c) {
+    if (c->state == T_EST) {
+        uint32_t start = c->snd_nxt;
+        tcp_seg(c, 0x11, NULL, 0, false);
+        c->snd_nxt = start + 1;
         uint64_t t = ticks + 50;
-        while (ticks < t && (int32_t)(tcp.snd_una - tcp.snd_nxt) < 0 && tcp.state == T_EST) net_poll();
+        while (ticks < t && (int32_t)(c->snd_una - c->snd_nxt) < 0 && c->state == T_EST) net_poll();
     }
-    tcp.state = T_CLOSED;
+    c->state = T_CLOSED;
 }
 
-/* TCP state queries for the Linux socket layer */
-bool tcp_busy(void) { return tcp.state != T_CLOSED; }
-int  tcp_ready(void) { return (rb_used() ? 1 : 0) | ((tcp.fin_rx || tcp.rst || tcp.state == T_CLOSED) ? 2 : 0); }   /* 1 = data, 2 = EOF/reset */
-int  tcp_avail(void) { return (int)rb_used(); }
-uint16_t tcp_local_port(void) { return tcp.lport; }
+static void tcp_rx(uint32_t src, const uint8_t *d, size_t n) { for (int i = 0; i < NCONN; i++) tcp_rx1(&conn[i], src, d, n); }
+static int rdy(const tcp_t *c) { return (rb_used(c) ? 1 : 0) | ((c->fin_rx || c->rst || c->state == T_CLOSED) ? 2 : 0); }   /* 1 = data, 2 = EOF/reset */
+/* kernel API: one stream at a time (slot 0) */
+bool tcp_connect(uint32_t ip, uint16_t port, int timeout_ms) { return tcp_connect_c(&conn[0], ip, port, timeout_ms); }
+int  tcp_send(const void *data, int len) { return tcp_send_c(&conn[0], data, len); }
+int  tcp_recv(void *buf, int max, int timeout_ms) { return tcp_recv_c(&conn[0], buf, max, timeout_ms); }
+void tcp_close(void) { tcp_close_c(&conn[0]); }
+bool tcp_busy(void) { return conn[0].state != T_CLOSED; }
+/* handle API: several connections at once (Linux sockets) */
+int  tcp_open(uint32_t ip, uint16_t port, int timeout_ms) {
+    int h = -1;
+    for (int i = 1; i < NCONN; i++) if (conn[i].state == T_CLOSED && !conn[i].held) { h = i; break; }
+    if (h < 0) return -1;
+    conn[h].held = true;
+    if (!tcp_connect_c(&conn[h], ip, port, timeout_ms)) { conn[h].held = false; return -1; }
+    return h;
+}
+int  tcp_hsend(int h, const void *d, int n) { return h > 0 && h < NCONN ? tcp_send_c(&conn[h], d, n) : -1; }
+int  tcp_hrecv(int h, void *b, int max, int ms) { return h > 0 && h < NCONN ? tcp_recv_c(&conn[h], b, max, ms) : -1; }
+void tcp_hclose(int h) { if (h > 0 && h < NCONN) { tcp_close_c(&conn[h]); conn[h].held = false; } }
+int  tcp_hready(int h) { return h > 0 && h < NCONN ? rdy(&conn[h]) : 2; }
+int  tcp_havail(int h) { return h > 0 && h < NCONN ? (int)rb_used(&conn[h]) : 0; }
+uint16_t tcp_hport(int h) { return h > 0 && h < NCONN ? conn[h].lport : 0; }
+/* legacy names used by tls/wget code paths */
+int  tcp_ready(void) { return rdy(&conn[0]); }
+int  tcp_avail(void) { return (int)rb_used(&conn[0]); }
+uint16_t tcp_local_port(void) { return conn[0].lport; }
 
 char http_location[160];
 

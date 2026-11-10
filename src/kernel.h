@@ -150,6 +150,12 @@ uint32_t pci_read32(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off);
 void     pci_write32(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off, uint32_t v);
 bool     pci_find_class(uint8_t cls, uint8_t sub, uint8_t prog, uint8_t *bus, uint8_t *dev, uint8_t *fn);
 bool     ahci_init(void);
+bool     ahci_read(uint64_t lba, uint32_t count, void *buf);
+bool     ahci_write(uint64_t lba, uint32_t count, const void *buf);
+bool     nvme_init(void);
+bool     nvme_read(uint64_t lba, uint32_t count, void *buf);
+bool     nvme_write(uint64_t lba, uint32_t count, const void *buf);
+bool     storage_init(void);                 /* disk.c: finds the controller with the Friday OS FAT32 and mounts it */
 bool     disk_read(uint64_t lba, uint32_t count, void *buf);
 bool     disk_write(uint64_t lba, uint32_t count, const void *buf);
 
@@ -398,6 +404,14 @@ bool tcp_connect(uint32_t ip, uint16_t port, int timeout_ms);       /* one conne
 int  tcp_send(const void *data, int len);              /* blocks until acknowledged; <0 on error */
 int  tcp_recv(void *buf, int max, int timeout_ms);     /* >0 bytes, 0 = peer closed, <0 timeout/reset */
 void tcp_close(void);
+/* handle API (net.c): up to 3 more connections at the same time, used by the Linux socket layer */
+int  tcp_open(uint32_t ip, uint16_t port, int timeout_ms);     /* handle 1..3 or -1 */
+int  tcp_hsend(int h, const void *data, int len);
+int  tcp_hrecv(int h, void *buf, int max, int timeout_ms);
+void tcp_hclose(int h);
+int  tcp_hready(int h);
+int  tcp_havail(int h);
+uint16_t tcp_hport(int h);
 bool tcp_busy(void);                                   /* a connection exists (the stack serves one at a time) */
 int  tcp_ready(void);                                  /* bit0 data waiting, bit1 EOF/reset */
 uint16_t tcp_local_port(void);
