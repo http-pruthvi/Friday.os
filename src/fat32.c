@@ -436,6 +436,7 @@ static bool new_entry(uint32_t dir, uint8_t **buf, uint32_t *len, const char *na
 
 bool fs_write_file(uint32_t dir, const char *name, const void *data, uint32_t size) {
     if (!fs.ok) return false;
+    if (sysprot_denies(dir, name)) return false;
     uint8_t *buf; uint32_t len;
     if (!dir_load(dir, &buf, &len)) return false;
 
@@ -494,6 +495,7 @@ bool fs_write_file(uint32_t dir, const char *name, const void *data, uint32_t si
 
 bool fs_mkdir(uint32_t dir, const char *name) {
     if (!fs.ok) return false;
+    if (sysprot_denies(dir, name)) return false;
     if (!name[0] || !kstrcmp(name, ".") || !kstrcmp(name, "..") || kstrlen(name) > 63) return false;
     uint8_t *buf; uint32_t len;
     if (!dir_load(dir, &buf, &len)) return false;
@@ -528,6 +530,7 @@ bool fs_mkdir(uint32_t dir, const char *name) {
 
 bool fs_delete(uint32_t dir, const char *name) {
     if (!fs.ok) return false;
+    if (sysprot_denies(dir, name)) return false;
     uint8_t *buf; uint32_t len;
     if (!dir_load(dir, &buf, &len)) return false;
     uint32_t i = 0, first, idx;

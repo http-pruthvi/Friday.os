@@ -149,6 +149,7 @@ static void do_delete(files_t *f) {
         return;
     }
     if (fs_delete(f->dir, e->name)) say(f, "deleted");
+    else if (sysprot_last_denied()) say(f, "protected system file (Terminal: sysprot off)");
     else say(f, e->is_dir ? "folder not empty" : "delete failed");
     reload(f);
 }

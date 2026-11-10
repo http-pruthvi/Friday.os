@@ -62,7 +62,7 @@ static void reg_add(const char *cmd, const char *title) {
     static char out[PKG_MAX * 48];
     int o = 0;
     for (int i = 0; i < reg_n; i++) o += ksnprintf(out + o, sizeof out - (size_t)o, "%s|%s\n", reg_cmd[i], reg_name[i]);
-    fs_write_file(fs_root(), "APPS.TXT", out, (uint32_t)o);
+    sysprot_unlock(1); fs_write_file(fs_root(), "APPS.TXT", out, (uint32_t)o); sysprot_unlock(-1);
 }
 
 /* ---------------- background installer ---------------- */

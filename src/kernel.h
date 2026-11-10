@@ -170,6 +170,13 @@ bool     fs_write_file(uint32_t dir, const char *name, const void *data, uint32_
 bool     fs_delete(uint32_t dir, const char *name);
 bool     fs_mkdir(uint32_t dir, const char *name);
 
+/* ---- system file protection (sysprot.c): checked inside fs_write_file / fs_delete / fs_mkdir ---- */
+bool     sysprot_denies(uint32_t dir, const char *name);
+void     sysprot_unlock(int delta);          /* +1 / -1 around kernel code that may change protected files */
+bool     sysprot_enabled(void);
+void     sysprot_set(bool on);
+bool     sysprot_last_denied(void);          /* true once after a write/delete was refused by the protection */
+
 /* ---- GDT/TSS extras (idt.c) ---- */
 void tss_set_rsp0(uint64_t rsp0);
 #define USER_CS 0x23

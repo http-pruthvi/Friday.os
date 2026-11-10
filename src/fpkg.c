@@ -55,7 +55,8 @@ int fpkg_get(const char *url0, const char *name, char *msg, int mmax) {
         fs_dirent_t bd;
         uint32_t dir = fs_root();
         if (fs_find(fs_root(), "BIN", &bd) && bd.is_dir) dir = bd.cluster;
-        if (!fs_write_file(dir, name, buf, (uint32_t)n)) { kstrcpy_n(msg, "could not write to disk (8.3 name?)", (size_t)mmax); n = -5; goto out; }
+        sysprot_unlock(1); bool wok = fs_write_file(dir, name, buf, (uint32_t)n); sysprot_unlock(-1);
+        if (!wok) { kstrcpy_n(msg, "could not write to disk (8.3 name?)", (size_t)mmax); n = -5; goto out; }
         msg[0] = 0;
         goto out;
     }

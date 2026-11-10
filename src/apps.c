@@ -129,7 +129,9 @@ static void t_exec(term_t *t) {
             else { ksnprintf(out, sizeof out, "fpkg: %s\n", nm[0] ? msg : "give a name"); t_puts(t, out); }
         } else if (!kstrncmp(sub, "rm ", 3)) {
             fs_dirent_t bd;
+            sysprot_unlock(1);
             bool ok = fs_ready() && fs_find(fs_root(), "BIN", &bd) && fs_delete(bd.cluster, sub + 3);
+            sysprot_unlock(-1);
             t_puts(t, ok ? "removed\n" : "fpkg: not found\n");
         } else if (!kstrcmp(sub, "list")) {
             fs_dirent_t bd, ents[40];
@@ -210,6 +212,11 @@ static void t_exec(term_t *t) {
     } else if (!kstrcmp(c, "audio")) {
         ksnprintf(out, sizeof out, "sound card: %s\n", audio_name());
         t_puts(t, out);
+    } else if (!kstrncmp(c, "sysprot", 7)) {
+        if (!kstrcmp(c, "sysprot off")) sysprot_set(false);
+        else if (!kstrcmp(c, "sysprot on")) sysprot_set(true);
+        t_puts(t, sysprot_enabled() ? "system files are protected (boot files, /EFI /boot /LIB /PY, limine.conf, CA.PEM, BUSYBOX, PYTHON3, LUA). 'sysprot off' unlocks until reboot\n"
+                                    : "WARNING: system file protection is OFF until reboot ('sysprot on' re-enables)\n");
     } else if (!kstrncmp(c, "tlsverify", 9)) {
         if (!kstrcmp(c, "tlsverify off")) tls_verify = false;
         else if (!kstrcmp(c, "tlsverify on")) tls_verify = true;
