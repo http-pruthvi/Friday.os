@@ -212,6 +212,18 @@ static void t_exec(term_t *t) {
     } else if (!kstrcmp(c, "audio")) {
         ksnprintf(out, sizeof out, "sound card: %s\n", audio_name());
         t_puts(t, out);
+    } else if (!kstrncmp(c, "bootlog", 7)) {
+        unsigned n; const char *lg = klog_text(&n);
+        if (!kstrcmp(c, "bootlog save")) {
+            t_puts(t, fs_ready() && fs_write_file(fs_root(), "BOOTLOG.TXT", lg, n) ? "saved BOOTLOG.TXT on the disk (copy it to another PC to share)\n" : "could not save BOOTLOG.TXT\n");
+        } else {
+            char ln[120]; int k = 0;                        /* show the whole log, one line at a time */
+            for (unsigned i = 0; i < n; i++) {
+                if (lg[i] == '\n' || k >= (int)sizeof ln - 2) { ln[k++] = '\n'; ln[k] = 0; t_puts(t, ln); k = 0; if (lg[i] != '\n') ln[k++] = lg[i]; }
+                else ln[k++] = lg[i];
+            }
+            if (k) { ln[k++] = '\n'; ln[k] = 0; t_puts(t, ln); }
+        }
     } else if (!kstrcmp(c, "usb")) {
         t_puts(t, xhci_info());
     } else if (!kstrncmp(c, "sysprot", 7)) {

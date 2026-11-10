@@ -169,6 +169,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### Real-PC debugging aids (2026-11-10)
+- DONE: kernel log is also kept in RAM (16 KB). Terminal `bootlog` shows it, `bootlog save` writes BOOTLOG.TXT to the disk (so a real PC without serial can report what happened). `BOOT_ON_REAL_PC.md` guide (Rufus/dd, BIOS settings, what works, what to report).
+- VERIFIED in QEMU: `bootlog` and `bootlog save` (file present on the image). NOT verified: on real hardware.
+
 ### USB mass storage (2026-11-10)
 - DONE: bulk-only transport + SCSI (TEST UNIT READY, REQUEST SENSE, READ CAPACITY, READ/WRITE(10)) in `src/xhci.c`, stall recovery (reset endpoint, set dequeue, clear halt). `storage_init()` falls back to USB if no SATA/NVMe disk holds the Friday FAT32, so a real PC booted from the stick can read and write its own files. `xhci_init()` now works before interrupts are on (port-80 delay) and is idempotent.
 - VERIFIED in QEMU: boot with ONLY `-device qemu-xhci -device usb-storage` (no SATA/NVMe): storage ready, wget writes a file that persists, python3 + HELLO.PY run, USB keyboard works. Normal AHCI boot and USB keyboard/mouse still fine.
