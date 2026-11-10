@@ -458,6 +458,9 @@ window_t *app_files(int x, int y);
 window_t *app_writer(int x, int y);
 window_t *app_sheets(int x, int y);
 window_t *app_slides(int x, int y);
+window_t *app_writer_file(int x, int y, uint32_t dir, const char *name);   /* Office apps with a file loaded (Files app) */
+window_t *app_sheets_file(int x, int y, uint32_t dir, const char *name);
+window_t *app_slides_file(int x, int y, uint32_t dir, const char *name);
 window_t *app_code(int x, int y, uint32_t dir, const char *name);   /* name NULL = new file */
 window_t *app_notepad(int x, int y, uint32_t dir, const char *name);   /* name NULL = new file */
 

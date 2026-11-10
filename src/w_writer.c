@@ -436,3 +436,9 @@ window_t *app_writer(int x, int y) {
     relayout(w); set_title(win, w);
     return win;
 }
+
+window_t *app_writer_file(int x, int y, uint32_t dir, const char *name) {      /* Writer with a file already loaded (Files app) */
+    window_t *w = app_writer(x, y);
+    if (w) cb_open(w, dir, name);
+    return w;
+}

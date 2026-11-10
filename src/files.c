@@ -125,6 +125,14 @@ static void open_selected(files_t *f) {
         if (ph) wm_open(ph); else say(f, "could not open image");
         return;
     }
+    {   /* Office documents and code go to their own apps */
+        window_t *ow = NULL; const char *nm = e->name;
+        if (has_ext(nm, ".DOCX") || has_ext(nm, ".FWD")) ow = app_writer_file(70, 50, f->dir, nm);
+        else if (has_ext(nm, ".XLSX") || has_ext(nm, ".FSH") || has_ext(nm, ".CSV")) ow = app_sheets_file(70, 50, f->dir, nm);
+        else if (has_ext(nm, ".PPTX") || has_ext(nm, ".FSL")) ow = app_slides_file(60, 40, f->dir, nm);
+        else if (e->size <= 65536 && (has_ext(nm, ".C") || has_ext(nm, ".H") || has_ext(nm, ".CC") || has_ext(nm, ".CPP") || has_ext(nm, ".HPP") || has_ext(nm, ".PY") || has_ext(nm, ".LUA") || has_ext(nm, ".JS") || has_ext(nm, ".ASM") || has_ext(nm, ".S") || has_ext(nm, ".INC"))) ow = app_code(80, 50, f->dir, nm);
+        if (ow) { wm_open(ow); ow->app = has_ext(nm, ".DOCX") || has_ext(nm, ".FWD") ? APP_WRITER : (has_ext(nm, ".XLSX") || has_ext(nm, ".FSH") || has_ext(nm, ".CSV")) ? APP_SHEETS : (has_ext(nm, ".PPTX") || has_ext(nm, ".FSL")) ? APP_SLIDES : APP_CODE; return; }
+    }
     if (e->size > 32768) { say(f, "too big for Notepad (32 KB max)"); return; }
     window_t *np = app_notepad(80, 50, f->dir, e->name);
     if (np) wm_open(np); else say(f, "could not open");
