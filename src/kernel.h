@@ -501,6 +501,7 @@ window_t *app_notepad(int x, int y, uint32_t dir, const char *name);   /* name N
 /* ---- debug / panic ---- */
 void serial_init(void);
 void serial_puts(const char *s);
+const char *klog_text(unsigned *len);          /* kernel log kept in RAM (first 16 KB) */
 void serial_put_hex(uint64_t v);
 __attribute__((noreturn)) void panic_screen(uint32_t color);
 

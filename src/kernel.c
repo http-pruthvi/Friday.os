@@ -70,13 +70,17 @@ static void serial_putc(char c) {
     for (int i = 0; i < 100000 && !(inb(COM1 + 5) & 0x20); i++) {}
     outb(COM1, (uint8_t)c);
 }
+/* kernel log: everything sent to the serial port is also kept in RAM, so on a real PC (no serial cable) 'bootlog' in the Terminal can show it */
+static char klog_buf[16384]; static unsigned klog_len;
+static void klog_add(char c) { if (klog_len < sizeof klog_buf) klog_buf[klog_len++] = c; }
+const char *klog_text(unsigned *len) { *len = klog_len; return klog_buf; }
 void serial_puts(const char *s) {
-    while (*s) { if (*s == '\n') serial_putc('\r'); serial_putc(*s++); }
+    while (*s) { klog_add(*s); if (*s == '\n') serial_putc('\r'); serial_putc(*s++); }
 }
 void serial_put_hex(uint64_t v) {
     static const char *h = "0123456789abcdef";
     serial_puts("0x");
-    for (int i = 60; i >= 0; i -= 4) serial_putc(h[(v >> i) & 0xF]);
+    for (int i = 60; i >= 0; i -= 4) { klog_add(h[(v >> i) & 0xF]); serial_putc(h[(v >> i) & 0xF]); }
 }
 
 __attribute__((noreturn)) void panic_screen(uint32_t color) {
