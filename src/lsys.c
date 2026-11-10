@@ -366,6 +366,7 @@ static int do_open(lproc_t *lp, const char *path, int flags) {
         if (found && e.is_dir) return -EISDIR;
         if (!found && !(flags & 0x40)) return -ENOENT;
         if (!leaf[0]) return -EINVAL;
+        if (sysprot_denies(parent, leaf)) return -13;               /* EACCES: protected system file */
         f->cap = 4096; f->data = kmalloc(f->cap);
         if (!f->data) return -ENOMEM;
         f->size = 0;
@@ -1291,8 +1292,8 @@ void lsyscall_c(struct regs *r) {
         fs_dirent_t e; uint32_t parent; char leaf[64];
         if (!user_str(pp, path, sizeof path)) { ret = -EFAULT; break; }
         bool found = lookup(lp, path, &e, &parent, leaf);
-        if (no == 83 || no == 258) ret = found ? -17 : (fs_mkdir(parent, leaf) ? 0 : -EINVAL);
-        else ret = !found ? -ENOENT : (fs_delete(parent, leaf) ? 0 : -EINVAL);
+        if (no == 83 || no == 258) ret = found ? -17 : (fs_mkdir(parent, leaf) ? 0 : (sysprot_last_denied() ? -13 : -EINVAL));
+        else ret = !found ? -ENOENT : (fs_delete(parent, leaf) ? 0 : (sysprot_last_denied() ? -13 : -EINVAL));
         break;
     }
     case 318: {                                                         /* getrandom */
