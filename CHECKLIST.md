@@ -54,7 +54,7 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | AC97 audio | [x] | Q (wav capture) | |
 | Intel HDA audio | [~] | Q | real Realtek codecs untested |
 | Framebuffer (diff flip) | [x] | Q | no GPU acceleration |
-| USB xHCI (USB keyboard/mouse) | [ ] | - | NEXT hardware item; real PCs often have no PS/2 |
+| USB xHCI (USB keyboard/mouse) | [~] | Q | root-port HID boot keyboard + mouse work in QEMU (no PS/2). No hubs, no hot-plug, no USB storage, no tablet. NOT tried on real HW/VirtualBox |
 | ACPI (battery, power, sleep) | [ ] | - | |
 | Wi-Fi, Bluetooth | [ ] | - | |
 | Touchpad, touchscreen | [ ] | - | |
@@ -167,6 +167,12 @@ Risk: ALL tiers will NOT fit in 8 weeks together with the Office suite. Order of
 USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNIX, real job control, demand paging + COW, multi-connection TCP, TLS leftovers (ChaCha20, AES-256, HRR), SDL2 backend, QuickJS, multi-user login, installer.
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
+
+### USB xHCI keyboard + mouse (2026-11-10)
+- DONE: `src/xhci.c` (polled, no interrupts): BIOS handoff, controller reset, command/event rings, port reset, enable slot, address device, config descriptor parse, Configure Endpoint, boot-protocol HID keyboard and mouse, software key repeat. Terminal command `usb` lists found devices. Hooks: `kbd_inject`, `kbd_set_mods`, `mouse_move`; `xhci_init()` after `sti`, `xhci_poll()` in the main loop.
+- FIXED (real-PC bug): kbd_init and mouse_init looped forever when there is no PS/2 controller (port reads 0xFF). Now bounded; no-PS/2 PCs boot.
+- VERIFIED in QEMU (`-machine q35,i8042=off -device qemu-xhci -device usb-kbd -device usb-mouse`): enumeration log, typing with Shift, `usb` command, mouse move + click (maximize). Also re-checked normal QEMU with PS/2 and no xHCI.
+- NOT verified: VirtualBox xHCI, any real controller (Intel/AMD/ASMedia quirks), key repeat visually, devices behind hubs (NOT supported: many front-panel ports and some keyboards use hubs), USB 3 ports, hot-plug, wheel, laptop touchpads (I2C, not USB), usb-tablet.
 
 ### Sheets v0.6 conditional formatting + Code editor languages + Files routes (2026-11-10)
 - DONE Sheets: new "Rules" menu. Highlight > / < / = / contains the ACTIVE cell, blank cells, red-yellow-green colour scale, clear all. Covers the selection, or the whole column if one cell is selected. Up to 16 rules, newest wins, evaluated while drawing (cells untouched). Saved in the native .FSH file (`@CF` lines) and in undo.
