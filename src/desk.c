@@ -362,6 +362,14 @@ static void draw_app_icon(int kind, int x, int y, int s) {
         for (int k = 1; k < 4; k++) { gfx_fill_rect(x + P(8), y + P(8) + k * P(7), P(28), 1, 0x00B8BCC6); gfx_fill_rect(x + P(8) + k * P(7), y + P(8), 1, P(28), 0x00B8BCC6); }
         gfx_fill_rect(x + P(8), y + P(8), P(28), P(7), 0x00158A3E);
         break;
+    case APP_CODE:
+        gfx_rrect_v(x, y, s, s, r, 0x00404654, 0x0014161C, 255);
+        gfx_text_c(&font_med, x + P(13), y + P(9), "<", 0x0064D2FF);
+        gfx_text_c(&font_med, x + P(25), y + P(9), "/", 0x00FFB347);
+        gfx_text_c(&font_med, x + P(32), y + P(9), ">", 0x0064D2FF);
+        gfx_rrect(x + P(9), y + P(28), P(14), 3, 1, 0x00FF7AB2, 255);
+        gfx_rrect(x + P(26), y + P(28), P(9), 3, 1, 0x0090E0A0, 255);
+        break;
     case APP_SLIDES:
         gfx_rrect_v(x, y, s, s, r, 0x00FFB347, 0x00E8590C, 255);
         gfx_rrect(x + P(7), y + P(10), P(30), P(21), 3, 0x00FFFFFF, 250);
@@ -618,7 +626,7 @@ static void lc_pos(int i, int *x, int *y) {
     *y = LC_Y0 + (i / cols - lc_scroll) * 120;
 }
 void desk_wheel(int dz) { if (launcher_open) { lc_scroll += dz > 0 ? 1 : -1; lc_clamp(); } }
-static const int lc_order[NAPPS] = { APP_TERMINAL, APP_BROWSER, APP_FILES, APP_NOTEPAD, APP_WRITER, APP_SHEETS, APP_SLIDES, APP_PHOTOS, APP_PLAYER, APP_PAINT, APP_BREAKOUT, APP_STORE, APP_TASKS, APP_SETTINGS, APP_ABOUT };
+static const int lc_order[NAPPS] = { APP_TERMINAL, APP_BROWSER, APP_FILES, APP_NOTEPAD, APP_WRITER, APP_SHEETS, APP_SLIDES, APP_CODE, APP_PHOTOS, APP_PLAYER, APP_PAINT, APP_BREAKOUT, APP_STORE, APP_TASKS, APP_SETTINGS, APP_ABOUT };
 
 static void draw_launcher(void) {
     gfx_blur_region(0, 0, SW, SH, 12);
