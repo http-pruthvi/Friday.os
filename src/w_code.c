@@ -63,12 +63,23 @@ typedef struct {
 } cd_t;
 
 static char lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
+static const char *const kw_mk[] = { "ifeq", "ifneq", "ifdef", "ifndef", "else", "endif", "include", "define", "endef", "export", "override", "wildcard", "patsubst", "subst", "shell", "foreach", "filter", "firstword", NULL };
+static const char *const ty_mk[] = { "PHONY", "all", "clean", "install", "run", "CC", "CFLAGS", "LDFLAGS", "OBJ", "SRC", NULL };
+static const char *const kw_sh[] = { "if", "then", "else", "elif", "fi", "for", "while", "do", "done", "case", "esac", "in", "function", "return", "exit", "export", "local", "echo", "cd", "set", "unset", "source", NULL };
+static const char *const ty_sh[] = { "true", "false", NULL };
+static const char *const ty_json[] = { "true", "false", "null", NULL };
+static const lang_t L_JSON = { "JSON", NULL, NULL, ty_json, false, false, false, true };
+static const lang_t L_MK   = { "Makefile", "#", kw_mk, ty_mk, false, false, false, true };
+static const lang_t L_SH   = { "Shell", "#", kw_sh, ty_sh, false, false, false, true };
+static const lang_t L_MD   = { "Markdown", NULL, NULL, NULL, false, true, false, false };   /* '#' headings use the preprocessor colour */
+
 static bool is_id0(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
 static bool is_id(char c) { return is_id0(c) || (c >= '0' && c <= '9'); }
 
 static const lang_t *lang_for(const char *name) {
     int n = (int)kstrlen(name), d = n;
     while (d > 0 && name[d - 1] != '.') d--;
+    if (!kstrcmp(name, "Makefile") || !kstrcmp(name, "MAKEFILE") || !kstrcmp(name, "makefile")) return &L_MK;
     if (d == 0) return &L_PLAIN;
     char e[6]; int k = 0;
     for (int i = d; i < n && k < 5; i++) e[k++] = lower(name[i]);
@@ -78,6 +89,10 @@ static const lang_t *lang_for(const char *name) {
     if (!kstrcmp(e, "lua")) return &L_LUA;
     if (!kstrcmp(e, "js")) return &L_JS;
     if (!kstrcmp(e, "asm") || !kstrcmp(e, "s") || !kstrcmp(e, "inc")) return &L_ASM;
+    if (!kstrcmp(e, "json")) return &L_JSON;
+    if (!kstrcmp(e, "mk")) return &L_MK;
+    if (!kstrcmp(e, "sh")) return &L_SH;
+    if (!kstrcmp(e, "md")) return &L_MD;
     return &L_PLAIN;
 }
 
@@ -103,12 +118,14 @@ static int token(const lang_t *l, const char *b, int i, int len, bool bol, bool 
     if (l->strs && (c == '"' || c == '\'' || (c == '`' && l == &L_JS))) {
         int j = i + 1;
         while (j < len && b[j] != '\n') { if (b[j] == '\\' && j + 1 < len && b[j + 1] != '\n') { j += 2; continue; } if (b[j] == c) { j++; break; } j++; }
-        *cls = C_STR; return j - i;
+        *cls = C_STR;
+        if (l == &L_JSON) { int k = j; while (k < len && b[k] == ' ') k++; if (k < len && b[k] == ':') *cls = C_TYPE; }   /* object keys */
+        return j - i;
     }
     if (c >= '0' && c <= '9') { int j = i; while (j < len && (is_id(b[j]) || b[j] == '.')) j++; *cls = C_NUM; return j - i; }
     if (is_id0(c)) {
         int j = i; while (j < len && is_id(b[j])) j++;
-        if (classify && l->kw) {
+        if (classify && (l->kw || l->ty)) {
             char w[20]; int n = j - i;
             if (n < (int)sizeof w) {
                 memcpy(w, b + i, (size_t)n); w[n] = 0;

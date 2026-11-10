@@ -168,6 +168,13 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### Sheets v0.6 conditional formatting + Code editor languages + Files routes (2026-11-10)
+- DONE Sheets: new "Rules" menu. Highlight > / < / = / contains the ACTIVE cell, blank cells, red-yellow-green colour scale, clear all. Covers the selection, or the whole column if one cell is selected. Up to 16 rules, newest wins, evaluated while drawing (cells untouched). Saved in the native .FSH file (`@CF` lines) and in undo.
+- DONE Code editor: JSON (keys/values/true/false/null), Makefile (also name `Makefile`), Shell (.sh), Markdown (# headings). Files opens .JSON/.MK/.SH/Makefile in Code.
+- Files: protected delete now shows "protected system file (Terminal: sysprot off)" (verified in QEMU on CA.PEM).
+- VERIFIED in QEMU: > rule colours, colour scale, Ctrl+Z restores previous rule then none (native save/load round trip), JSON highlight from Files.
+- NOT verified: =, contains, blank rules visually in QEMU; Makefile/Shell/Markdown colours; rules in xlsx export (NOT exported - native format only); VirtualBox.
+
 ### System file protection (2026-11-10)
 - DONE: `src/sysprot.c`; check inside `fs_write_file/fs_delete/fs_mkdir`, so Files, editors, Terminal and Linux programs are all covered. Protected: /EFI, /boot, /LIB, /PY (all subfolders), limine.conf, CA.PEM, APPS.TXT, PKGS.TXT, folders BIN/LIB/PY/EFI/boot, and BUSYBOX, PYTHON3, LUA in /BIN. New files in /BIN (fpkg install) and everything else stay free.
 - Terminal: `sysprot` (status), `sysprot off|on` (RAM only, back ON after reboot). Files shows "protected system file (Terminal: sysprot off)". Linux programs get EACCES (Permission denied). pkg registry, fpkg install/rm bypass it internally.
