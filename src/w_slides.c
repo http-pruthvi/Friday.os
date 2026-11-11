@@ -491,7 +491,7 @@ static void sw_draw(window_t *win, int cx, int cy) {
         if (ty > w->ch - STAT_H) break;
         char nb[8]; ksnprintf(nb, sizeof nb, "%d", i + 1);
         gfx_text(&font_sm, cx + 6, cy + ty + 4, nb, COL_INK2);
-        if (i == w->cur) gfx_rrect_border(cx + 24, cy + ty - 3, THW + 6, THH + 6, 5, COL_BLUE, 255);
+        if (i == w->cur) gfx_rrect_border(cx + 24, cy + ty - 3, THW + 6, THH + 6, 5, COL_ACC, 255);
         draw_thumb(&w->d->s[i], cx + 27, cy + ty);
     }
     gfx_clip_reset();

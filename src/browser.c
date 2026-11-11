@@ -584,8 +584,8 @@ static void br_draw(window_t *w, int cx, int cy) {
             }
             if (wd->flags & WF_HR) { gfx_fill_rect(dx, dy, wd->w, 1, COL_LINE); continue; }
             bool lk = wd->flags & WF_LINK;
-            gfx_text(fnt(wd->font), dx, dy, b->pool + wd->off, lk ? (i == b->hover ? COL_BLUE_D : COL_BLUE) : COL_INK);
-            if (lk) gfx_fill_rect(dx, dy + fnt(wd->font)->height + 1, wd->w, 1, COL_BLUE);
+            gfx_text(fnt(wd->font), dx, dy, b->pool + wd->off, lk ? (i == b->hover ? COL_ACC_D : COL_ACC) : COL_INK);
+            if (lk) gfx_fill_rect(dx, dy + fnt(wd->font)->height + 1, wd->w, 1, COL_ACC);
         }
         /* scrollbar */
         int tx = cx + BW - SBW, ty = cy + PAGE_Y;
@@ -600,16 +600,16 @@ static void br_draw(window_t *w, int cx, int cy) {
     /* toolbar (drawn after the page so partially scrolled words are hidden) */
     gfx_fill_rect(cx, cy, BW, TOOL_H, COL_SIDEBAR);
     gfx_fill_rect(cx, cy + TOOL_H - 1, BW, 1, COL_LINE);
-    gfx_rrect(cx + 8, cy + 7, 26, 24, 7, b->hpos > 0 ? COL_BLUE : COL_LINE, 255);
+    gfx_rrect(cx + 8, cy + 7, 26, 24, 7, b->hpos > 0 ? COL_ACC : COL_LINE, 255);
     gfx_text_c(&font_ub, cx + 21, cy + 11, "<", 0x00FFFFFF);
-    gfx_rrect(cx + 40, cy + 7, 26, 24, 7, COL_BLUE, 255);
+    gfx_rrect(cx + 40, cy + 7, 26, 24, 7, COL_ACC, 255);
     gfx_text_c(&font_ub, cx + 53, cy + 11, "R", 0x00FFFFFF);
     int ux = cx + 74, uw = BW - 74 - 62;
     gfx_rrect(ux, cy + 6, uw, 26, 13, 0x00FFFFFF, 255);
-    gfx_rrect_border(ux, cy + 6, uw, 26, 13, b->editing ? COL_BLUE : COL_LINE, 255);
+    gfx_rrect_border(ux, cy + 6, uw, 26, 13, b->editing ? COL_ACC : COL_LINE, 255);
     const char *shown = b->editing ? b->edit : (b->pending ? b->url : b->url);
     int tx2 = gfx_text(&font_ui, ux + 12, cy + 12, shown[0] ? shown : "about:home", COL_INK);
-    if (b->editing && (ticks / 50) % 2 == 0) gfx_fill_rect(tx2 + 1, cy + 11, 2, 15, COL_BLUE);
+    if (b->editing && (ticks / 50) % 2 == 0) gfx_fill_rect(tx2 + 1, cy + 11, 2, 15, COL_ACC);
     gfx_rrect(cx + BW - 54, cy + 7, 46, 24, 7, COL_GREEN, 255);
     gfx_text_c(&font_ub, cx + BW - 31, cy + 11, "Go", 0x00FFFFFF);
 

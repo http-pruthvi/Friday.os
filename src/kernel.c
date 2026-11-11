@@ -189,6 +189,7 @@ void kmain(void) {
     linux_init();
     if (storage_init()) serial_puts("storage ready\n");
     else                           serial_puts("no usable disk/filesystem (Files app will be empty)\n");
+    theme_init();
 
     char msg[64];
     ksnprintf(msg, sizeof msg, "memory: %lu MB total, %lu MB free\n",

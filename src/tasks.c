@@ -24,7 +24,7 @@ static void tasks_draw(window_t *w, int cx, int cy) {
         int bx = cx + 8 + i * (BTN_W + 8);
         char label[24];
         ksnprintf(label, sizeof label, "Run %s", proc_name(i));
-        gfx_rrect(bx, cy + 8, BTN_W, BTN_H, 7, COL_BLUE, 255);
+        gfx_rrect(bx, cy + 8, BTN_W, BTN_H, 7, COL_ACC, 255);
         gfx_text_c(&font_ui, bx + BTN_W / 2, cy + 12, label, 0x00FFFFFF);
     }
 

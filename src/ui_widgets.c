@@ -3,7 +3,7 @@
 bool ui_hit(int x, int y, int w, int h, int px, int py) { return px >= x && px < x + w && py >= y && py < y + h; }
 
 void ui_button(int x, int y, int w, int h, const char *label, bool primary, bool hot) {
-    uint32_t bg = primary ? (hot ? COL_BLUE_D : COL_BLUE) : (hot ? 0x00E3E6EB : 0x00FFFFFF);
+    uint32_t bg = primary ? (hot ? COL_ACC_D : COL_ACC) : (hot ? 0x00E3E6EB : 0x00FFFFFF);
     gfx_rrect(x, y, w, h, 7, bg, 255);
     if (!primary) gfx_rrect_border(x, y, w, h, 7, COL_LINE, 255);
     gfx_text_c(&font_ub, x + w / 2, y + (h - 14) / 2, label, primary ? 0x00FFFFFF : COL_INK);
@@ -69,7 +69,7 @@ void ui_menubar_draw(const ui_menubar_t *b, int cx, int cy, int width) {
     gfx_fill_rect(cx, cy + UI_MENU_H - 1, width, 1, COL_LINE);
     for (int i = 0; i < b->nmenus; i++) {
         int x = menu_x(b, i), tw = gfx_text_w(&font_ui, b->menus[i].title);
-        if (b->open == i) gfx_rrect(cx + x - 7, cy + 2, tw + 14, UI_MENU_H - 4, 5, COL_BLUE, 255);
+        if (b->open == i) gfx_rrect(cx + x - 7, cy + 2, tw + 14, UI_MENU_H - 4, 5, COL_ACC, 255);
         gfx_text(&font_ui, cx + x, cy + 5, b->menus[i].title, b->open == i ? 0x00FFFFFF : COL_INK);
     }
     if (b->open < 0 || b->open >= b->nmenus) return;
@@ -83,7 +83,7 @@ void ui_menubar_draw(const ui_menubar_t *b, int cx, int cy, int width) {
         const ui_menuitem_t *it = &m->items[i];
         if (!it->label) { gfx_fill_rect(mx + 10, y + 4, mw - 20, 1, COL_LINE); y += 9; continue; }
         bool hot = b->hot == i;
-        if (hot) gfx_rrect(mx + 4, y, mw - 8, ITEM_H, 5, COL_BLUE, 255);
+        if (hot) gfx_rrect(mx + 4, y, mw - 8, ITEM_H, 5, COL_ACC, 255);
         gfx_text(&font_ui, mx + 14, y + 4, it->label, hot ? 0x00FFFFFF : COL_INK);
         if (it->hint) gfx_text(&font_ui, mx + mw - 14 - gfx_text_w(&font_ui, it->hint), y + 4, it->hint, hot ? 0x00FFFFFF : COL_INK2);
         y += ITEM_H;
@@ -128,7 +128,7 @@ int ui_menubar_mouse(ui_menubar_t *b, int lx, int ly, int buttons, int ev) {
 /* ---- single-line text field ---- */
 void ui_field_draw(const ui_field_t *f, int x, int y, int w, int h) {
     gfx_rrect(x, y, w, h, 6, 0x00FFFFFF, 255);
-    gfx_rrect_border(x, y, w, h, 6, f->focus ? COL_BLUE : COL_LINE, 255);
+    gfx_rrect_border(x, y, w, h, 6, f->focus ? COL_ACC : COL_LINE, 255);
     int maxc = (w - 12) / 8;                                       /* font_ui is not fixed-width; scroll by characters */
     int start = f->caret > maxc ? f->caret - maxc : 0;
     char tmp[96]; int n = 0;
@@ -139,7 +139,7 @@ void ui_field_draw(const ui_field_t *f, int x, int y, int w, int h) {
         char pre[96]; int p = 0;
         for (int i = start; i < f->caret && p < (int)sizeof pre - 1; i++) pre[p++] = f->buf[i];
         pre[p] = 0;
-        gfx_fill_rect(x + 6 + gfx_text_w(&font_ui, pre), y + 4, 1, h - 8, COL_BLUE);
+        gfx_fill_rect(x + 6 + gfx_text_w(&font_ui, pre), y + 4, 1, h - 8, COL_ACC);
     }
 }
 static void fins(ui_field_t *f, const char *s, int n) {

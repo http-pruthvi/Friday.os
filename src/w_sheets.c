@@ -609,10 +609,10 @@ static void sw_draw(window_t *win, int cx, int cy) {
     gfx_rrect(cx + 8, cy + FB_Y + 5, 80, 22, 6, 0x00FFFFFF, 255); gfx_rrect_border(cx + 8, cy + FB_Y + 5, 80, 22, 6, COL_LINE, 255);
     gfx_text_c(&font_ui, cx + 48, cy + FB_Y + 9, nm, COL_INK);
     gfx_text(&font_ub, cx + 100, cy + FB_Y + 8, "fx", COL_INK2);
-    gfx_rrect(cx + 124, cy + FB_Y + 5, w->cw - 134, 22, 6, 0x00FFFFFF, 255); gfx_rrect_border(cx + 124, cy + FB_Y + 5, w->cw - 134, 22, 6, w->editing ? COL_BLUE : COL_LINE, 255);
+    gfx_rrect(cx + 124, cy + FB_Y + 5, w->cw - 134, 22, 6, 0x00FFFFFF, 255); gfx_rrect_border(cx + 124, cy + FB_Y + 5, w->cw - 134, 22, 6, w->editing ? COL_ACC : COL_LINE, 255);
     gfx_clip(cx + 128, cy + FB_Y + 5, w->cw - 142, 22);
     gfx_text(&font_ui, cx + 130, cy + FB_Y + 9, w->editing ? w->ed : sheet_text(w->sh, w->cur_c, w->cur_r), COL_INK);
-    if (w->editing) { char t[256]; memcpy(t, w->ed, (size_t)w->edcaret); t[w->edcaret] = 0; gfx_fill_rect(cx + 130 + gfx_text_w(&font_ui, t), cy + FB_Y + 9, 1, 14, COL_BLUE); }
+    if (w->editing) { char t[256]; memcpy(t, w->ed, (size_t)w->edcaret); t[w->edcaret] = 0; gfx_fill_rect(cx + 130 + gfx_text_w(&font_ui, t), cy + FB_Y + 9, 1, 14, COL_ACC); }
     gfx_clip_reset();
     /* headers */
     gfx_fill_rect(cx, cy + HDR_Y, w->cw, HDR_H, COL_SIDEBAR);
@@ -654,7 +654,7 @@ static void sw_draw(window_t *win, int cx, int cy) {
     {
         int sx = gx + col_off(w, c1), sy = gy + (visidx(w, r1) - w->top_row) * RH;
         int sw2 = col_off(w, c2) + cwd_(w, c2) - col_off(w, c1), sh2 = (visidx(w, r2) - visidx(w, r1) + 1) * RH;
-        if (c1 != c2 || r1 != r2) gfx_fill_rect_a(sx, sy, sw2, sh2, COL_BLUE, 28);
+        if (c1 != c2 || r1 != r2) gfx_fill_rect_a(sx, sy, sw2, sh2, COL_ACC, 28);
         int ax = gx + col_off(w, w->cur_c), ay = gy + (visidx(w, w->cur_r) - w->top_row) * RH, cwa = cwd_(w, w->cur_c);
         if (w->editing) {
             int tw = gfx_text_w(&font_ui, w->ed) + 16, bw = tw > cwa ? tw : cwa;
@@ -662,11 +662,11 @@ static void sw_draw(window_t *win, int cx, int cy) {
             gfx_clip(ax, ay, bw, RH);
             gfx_text(&font_ui, ax + 6, ay + 4, w->ed, COL_INK);
             char t[256]; memcpy(t, w->ed, (size_t)w->edcaret); t[w->edcaret] = 0;
-            gfx_fill_rect(ax + 6 + gfx_text_w(&font_ui, t), ay + 4, 1, 14, COL_BLUE);
+            gfx_fill_rect(ax + 6 + gfx_text_w(&font_ui, t), ay + 4, 1, 14, COL_ACC);
             gfx_clip(gx, gy, gw, gh);
-            gfx_fill_rect(ax, ay, bw, 2, COL_BLUE); gfx_fill_rect(ax, ay + RH - 2, bw, 2, COL_BLUE); gfx_fill_rect(ax, ay, 2, RH, COL_BLUE); gfx_fill_rect(ax + bw - 2, ay, 2, RH, COL_BLUE);
+            gfx_fill_rect(ax, ay, bw, 2, COL_ACC); gfx_fill_rect(ax, ay + RH - 2, bw, 2, COL_ACC); gfx_fill_rect(ax, ay, 2, RH, COL_ACC); gfx_fill_rect(ax + bw - 2, ay, 2, RH, COL_ACC);
         } else {
-            gfx_fill_rect(ax, ay, cwa, 2, COL_BLUE); gfx_fill_rect(ax, ay + RH - 2, cwa, 2, COL_BLUE); gfx_fill_rect(ax, ay, 2, RH, COL_BLUE); gfx_fill_rect(ax + cwa - 2, ay, 2, RH, COL_BLUE);
+            gfx_fill_rect(ax, ay, cwa, 2, COL_ACC); gfx_fill_rect(ax, ay + RH - 2, cwa, 2, COL_ACC); gfx_fill_rect(ax, ay, 2, RH, COL_ACC); gfx_fill_rect(ax + cwa - 2, ay, 2, RH, COL_ACC);
         }
     }
     gfx_clip_reset();

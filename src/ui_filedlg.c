@@ -100,7 +100,7 @@ static void fd_draw(window_t *w, int cx, int cy) {
         int y = cy + LY + r * RH;
         if (i == d->sel) gfx_rrect(cx + LX + 3, y + 1, LW - 6, RH - 2, 5, COL_PILL, 255);
         fs_dirent_t *e = &d->ent[i];
-        gfx_rrect(cx + LX + 10, y + 5, 14, 12, 3, e->is_dir ? COL_BLUE : 0x00B4B7BD, 255);
+        gfx_rrect(cx + LX + 10, y + 5, 14, 12, 3, e->is_dir ? COL_ACC : 0x00B4B7BD, 255);
         gfx_text(&font_ui, cx + LX + 32, y + 4, e->name, COL_INK);
         if (!e->is_dir) { char sz[24]; ksnprintf(sz, sizeof sz, "%u B", (unsigned)e->size); gfx_text(&font_sm, cx + LX + LW - 12 - gfx_text_w(&font_sm, sz), y + 6, sz, COL_INK2); }
     }
@@ -109,7 +109,7 @@ static void fd_draw(window_t *w, int cx, int cy) {
     ui_vscroll_draw(&s);
     gfx_text(&font_ui, cx + LX, cy + 270, d->save ? "Save as:" : "File:", COL_INK2);
     ui_field_t f = d->name; f.focus = d->save && d->name_focus;
-    if (d->save) { ui_field_draw(&f, cx + 70, cy + 262, 300, 28); if (d->fresh) gfx_fill_rect_a(cx + 76, cy + 266, gfx_text_w(&font_ui, d->name.buf), 20, COL_BLUE, 60); }
+    if (d->save) { ui_field_draw(&f, cx + 70, cy + 262, 300, 28); if (d->fresh) gfx_fill_rect_a(cx + 76, cy + 266, gfx_text_w(&font_ui, d->name.buf), 20, COL_ACC, 60); }
     else { gfx_rrect(cx + 70, cy + 262, 300, 28, 6, 0x00F0F1F4, 255); gfx_text(&font_ui, cx + 76, cy + 269, d->sel >= 0 && !d->ent[d->sel].is_dir ? d->ent[d->sel].name : "", COL_INK); }
     ui_button(cx + DW - 12 - 2 - 80 - 8 - 80, cy + 298, 80, 28, "Cancel", false, ui_hit(DW - 182, 298, 80, 28, mouse.x - cx, mouse.y - cy));
     ui_button(cx + DW - 14 - 80, cy + 298, 80, 28, d->save ? "Save" : "Open", true, ui_hit(DW - 94, 298, 80, 28, mouse.x - cx, mouse.y - cy));

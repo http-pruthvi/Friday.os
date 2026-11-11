@@ -397,7 +397,7 @@ void rdoc_draw(rdoc_t *d, int x, int y, int w, int h, int scroll, bool focus) {
             int a = sa > l->start ? sa : l->start, b = sb < l->end ? sb : l->end;
             int xa = x + pos_x(d, l, a), xb = x + pos_x(d, l, b);
             if (sb > l->end && last) xb += 6;                          /* selected paragraph mark */
-            if (xb > xa) gfx_fill_rect_a(xa, ly, xb - xa, l->h, COL_BLUE, 90);
+            if (xb > xa) gfx_fill_rect_a(xa, ly, xb - xa, l->h, COL_ACC, 90);
         }
         /* list marker */
         if (pa->list && (li == 0 || d->ln[li - 1].para != l->para)) {
@@ -444,7 +444,7 @@ void rdoc_draw(rdoc_t *d, int x, int y, int w, int h, int scroll, bool focus) {
     }
     if (focus && (ticks / 50) % 2 == 0 && !hasSel && d->nln) {
         int cx, cy, ch; rdoc_caret_xy(d, &cx, &cy, &ch);
-        gfx_fill_rect(x + cx, y + cy - scroll + 1, 2, ch - 2, COL_BLUE);
+        gfx_fill_rect(x + cx, y + cy - scroll + 1, 2, ch - 2, COL_ACC);
     }
     gfx_clip_reset();
 }

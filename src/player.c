@@ -73,7 +73,7 @@ static void pl_draw(window_t *w, int cx, int cy) {
     gfx_rrect(cx + 16, cy + 142, PW - 32, 6, 3, 0x00DCDEE3, 255);
     if (len > 0) {
         int fw = (PW - 32) * (pos < len ? pos : len) / len; if (fw < 6) fw = 6;
-        gfx_rrect(cx + 16, cy + 142, fw, 6, 3, COL_BLUE, 255);
+        gfx_rrect(cx + 16, cy + 142, fw, 6, 3, COL_ACC, 255);
         fmt_time(t2, len); ksnprintf(tt, sizeof tt, "%s / %s", t1, t2);
     } else ksnprintf(tt, sizeof tt, "%s", t1);
     gfx_text(&font_sm, cx + 16, cy + 154, tt, COL_INK2);
@@ -82,7 +82,7 @@ static void pl_draw(window_t *w, int cx, int cy) {
     int mx = cx + 130, my = cy + 188;
     circle_btn(mx - 56, my, 16, 0x00E6E8EE);
     gfx_text_c(&font_ub, mx - 55, my - 8, "<<", COL_INK);
-    circle_btn(mx, my, 22, COL_BLUE);
+    circle_btn(mx, my, 22, COL_ACC);
     if (audio_playing()) { gfx_rrect(mx - 8, my - 9, 5, 18, 2, 0x00FFFFFF, 255); gfx_rrect(mx + 3, my - 9, 5, 18, 2, 0x00FFFFFF, 255); }
     else for (int i = 0; i < 20; i++) gfx_fill_rect(mx - 5, my - 10 + i, 15 - (i < 10 ? 10 - i : i - 10) * 15 / 10, 1, 0x00FFFFFF);
     circle_btn(mx + 56, my, 16, 0x00E6E8EE);
@@ -92,7 +92,7 @@ static void pl_draw(window_t *w, int cx, int cy) {
     gfx_text(&font_sm, cx + 270, cy + 168, "Volume", COL_INK2);
     gfx_rrect(cx + 270, cy + 190, 150, 6, 3, 0x00DCDEE3, 255);
     int vw = 150 * audio_volume() / 100; if (vw < 6) vw = 6;
-    gfx_rrect(cx + 270, cy + 190, vw, 6, 3, COL_BLUE, 255);
+    gfx_rrect(cx + 270, cy + 190, vw, 6, 3, COL_ACC, 255);
     gfx_circle(cx + 270 + vw - 3, cy + 193, 8, 0x00FFFFFF, 255);
     gfx_rrect_border(cx + 270 + vw - 11, cy + 185, 16, 16, 8, 0x00000000, 40);
 

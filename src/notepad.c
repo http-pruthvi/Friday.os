@@ -135,7 +135,7 @@ static void np_draw(window_t *w, int cx, int cy) {
         col++;
     }
     if (!n->find.focus && (ticks / 50) % 2 == 0 && crow >= n->top && crow < n->top + rows && ccol < cols)
-        gfx_fill_rect(cx + TX + ccol * 8, cy + ty + (crow - n->top) * 16 + 1, 2, 15, COL_BLUE);
+        gfx_fill_rect(cx + TX + ccol * 8, cy + ty + (crow - n->top) * 16 + 1, 2, 15, COL_ACC);
 
     /* scrollbar */
     n->sb.x = n->cw - SBW; n->sb.y = UI_MENU_H + (n->find_open ? FINDH : 0); n->sb.h = n->ch - n->sb.y - STATH;
