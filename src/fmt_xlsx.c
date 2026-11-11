@@ -71,7 +71,32 @@ bool xlsx_export(const sheet_t *sh, uint8_t **out, size_t *outn) {
         }
         xb_s(&sx, "</row>");
     }
-    xb_s(&sx, "</sheetData></worksheet>");
+    xb_s(&sx, "</sheetData>");
+    for (int i = 0; i < sh->ncf; i++) {                                       /* conditional formatting rules (newest = priority 1) */
+        const scf_t *r = &sh->cf[i]; char rg[40], a1[16], a2[16], t[240], na[40], nb[40];
+        sheet_cellname(r->c1, r->r1, a1, sizeof a1); sheet_cellname(r->c2, r->r2, a2, sizeof a2);
+        ksnprintf(rg, sizeof rg, "%s:%s", a1, a2);
+        sval_t va = { SV_NUM, r->a, "" }, vb = { SV_NUM, r->b, "" }; sheet_fmt(&va, na, sizeof na); sheet_fmt(&vb, nb, sizeof nb);
+        ksnprintf(t, sizeof t, "<conditionalFormatting sqref=\"%s\">", rg); xb_s(&sx, t);
+        int pri = sh->ncf - i, dxf = r->fill & 7;
+        if (r->op == CF_SCALE) {
+            sval_t vm = { SV_NUM, (r->a + r->b) / 2, "" }; char nm[40]; sheet_fmt(&vm, nm, sizeof nm);
+            ksnprintf(t, sizeof t, "<cfRule type=\"colorScale\" priority=\"%d\"><colorScale><cfvo type=\"num\" val=\"%s\"/><cfvo type=\"num\" val=\"%s\"/><cfvo type=\"num\" val=\"%s\"/>", pri, na, nm, nb); xb_s(&sx, t);
+            xb_s(&sx, "<color rgb=\"FFF8696B\"/><color rgb=\"FFFFEB84\"/><color rgb=\"FF63BE7B\"/></colorScale></cfRule>");
+        } else if (r->op == CF_BLANK) {
+            ksnprintf(t, sizeof t, "<cfRule type=\"containsBlanks\" dxfId=\"%d\" priority=\"%d\"><formula>LEN(TRIM(%s))=0</formula></cfRule>", dxf, pri, a1); xb_s(&sx, t);
+        } else if (r->op == CF_HAS) {
+            ksnprintf(t, sizeof t, "<cfRule type=\"containsText\" dxfId=\"%d\" priority=\"%d\" operator=\"containsText\" text=\"", dxf, pri); xb_s(&sx, t); xb_esc(&sx, r->s);
+            xb_s(&sx, "\"><formula>NOT(ISERROR(SEARCH(\""); xb_esc(&sx, r->s); xb_s(&sx, "\","); xb_s(&sx, a1); xb_s(&sx, ")))</formula></cfRule>");
+        } else {
+            const char *op = r->op == CF_GT ? "greaterThan" : r->op == CF_LT ? "lessThan" : "equal";
+            ksnprintf(t, sizeof t, "<cfRule type=\"cellIs\" dxfId=\"%d\" priority=\"%d\" operator=\"%s\"><formula>", dxf, pri, op); xb_s(&sx, t);
+            if (r->op == CF_EQ && r->s[0]) { xb_s(&sx, "\""); xb_esc(&sx, r->s); xb_s(&sx, "\""); } else xb_s(&sx, na);
+            xb_s(&sx, "</formula></cfRule>");
+        }
+        xb_s(&sx, "</conditionalFormatting>");
+    }
+    xb_s(&sx, "</worksheet>");
     static const char ct[] = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/></Types>";
     static const char rels[] = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>";
     static const char wb[] = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>";
@@ -103,7 +128,11 @@ bool xlsx_export(const sheet_t *sh, uint8_t **out, size_t *outn) {
         if (al) { xb_s(&st, "<alignment horizontal=\""); xb_s(&st, hal[al]); xb_s(&st, "\"/>"); }
         xb_s(&st, "</xf>");
     }
-    xb_s(&st, "</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>");
+    xb_s(&st, "</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>");
+    xb_s(&st, "<dxfs count=\"8\">");
+    for (int i = 0; i < 8; i++) { char col[8], t[160]; hex6(col, SF_FILL_RGB[i]); ksnprintf(t, sizeof t, "<dxf><fill><patternFill><bgColor rgb=\"FF%s\"/></patternFill></fill></dxf>", col); xb_s(&st, t); }
+    xb_s(&st, "</dxfs></styleSheet>");
+
     bool ok = !sx.bad && !st.bad;
     zipw_t z; zipw_init(&z);
     if (ok) ok = zipw_add(&z, "[Content_Types].xml", ct, sizeof ct - 1) && zipw_add(&z, "_rels/.rels", rels, sizeof rels - 1)
@@ -239,6 +268,62 @@ static int load_styles(zip_t *z, uint16_t *xf, int max) {              /* parses
     xml_free(root); kfree(buf);
     return cnt;
 }
+/* conditional formatting: dxf fills -> palette index, then <conditionalFormatting> rules -> sheet rules */
+static int load_dxf_fills(zip_t *z, uint8_t *out, int max) {
+    int i = zip_find(z, "xl/styles.xml"); if (i < 0) return 0;
+    size_t n; uint8_t *buf = zip_read(z, i, &n); xnode_t *root = buf ? xml_parse((const char *)buf, n) : NULL; int cnt = 0;
+    const xnode_t *dx = kid(root, "dxfs");
+    for (const xnode_t *d = dx ? dx->child : NULL; d && cnt < max; d = d->next) {
+        if (!nm_is(d, "dxf")) continue;
+        uint32_t rgb; const xnode_t *pf = kid(kid(d, "fill"), "patternFill"); uint8_t f = 1;
+        if (node_rgb(kid(pf, "bgColor"), &rgb) || node_rgb(kid(pf, "fgColor"), &rgb)) f = (uint8_t)near_pal(SF_FILL_RGB, 1, rgb);
+        out[cnt++] = f;
+    }
+    xml_free(root); kfree(buf);
+    return cnt;
+}
+static void load_cf(sheet_t *sh, const xnode_t *root, const uint8_t *dxf, int ndxf) {
+    for (const xnode_t *cf = root->child; cf; cf = cf->next) {
+        if (!nm_is(cf, "conditionalFormatting")) continue;
+        const char *sq = xml_attr(cf, "sqref"); int c1, r1, c2, r2; char tok[40]; int k = 0;
+        if (!sq) continue;
+        while (*sq && *sq != ' ' && k < 39) tok[k++] = *sq++;
+        tok[k] = 0;
+        char *colon = tok; while (*colon && *colon != ':') colon++;
+        bool two = *colon == ':'; if (two) *colon = 0;
+        if (!sheet_parse_ref(tok, &c1, &r1)) continue;
+        c2 = c1; r2 = r1; if (two && !sheet_parse_ref(colon + 1, &c2, &r2)) continue;
+        if (c2 < c1 || r2 < r1 || c2 >= SH_COLS || r2 >= SH_ROWS) continue;
+        for (const xnode_t *ru = cf->child; ru; ru = ru->next) {
+            if (!nm_is(ru, "cfRule")) continue;
+            const char *ty = xml_attr(ru, "type"), *op = xml_attr(ru, "operator"), *di = xml_attr(ru, "dxfId"); if (!ty) continue;
+            scf_t r; memset(&r, 0, sizeof r); r.c1 = (uint16_t)c1; r.r1 = (uint16_t)r1; r.c2 = (uint16_t)c2; r.r2 = (uint16_t)r2;
+            int d = di ? katoi_(di) : -1; r.fill = (uint8_t)(d >= 0 && d < ndxf ? dxf[d] : 1);
+            const xnode_t *fo = kid(ru, "formula");
+            if (!kstrcmp(ty, "cellIs") && op && fo) {
+                const char *ft = xml_text(fo); int64_t a;
+                r.op = !kstrcmp(op, "greaterThan") ? CF_GT : !kstrcmp(op, "lessThan") ? CF_LT : !kstrcmp(op, "equal") ? CF_EQ : 0;
+                if (!r.op) continue;
+                if (ft[0] == '"') { size_t l = kstrlen(ft); if (r.op != CF_EQ || l < 2) continue; char tmp[26]; size_t m = l - 2 < 24 ? l - 2 : 24; memcpy(tmp, ft + 1, m); tmp[m] = 0; ascii_copy(r.s, tmp, sizeof r.s); }
+                else if (sheet_parse_num(ft, &a)) r.a = a;
+                else continue;
+            } else if (!kstrcmp(ty, "containsText")) {
+                const char *tx = xml_attr(ru, "text"); if (!tx || !tx[0]) continue;
+                r.op = CF_HAS; ascii_copy(r.s, tx, sizeof r.s);
+            } else if (!kstrcmp(ty, "containsBlanks")) r.op = CF_BLANK;
+            else if (!kstrcmp(ty, "colorScale")) {
+                const xnode_t *cs = kid(ru, "colorScale"); const char *first = NULL, *last = NULL; int64_t lo = 0, hi = 0; bool any = false;
+                for (const xnode_t *v = cs ? cs->child : NULL; v; v = v->next) if (nm_is(v, "cfvo")) { const char *vt = xml_attr(v, "type"), *vv = xml_attr(v, "val"); if (vt && !kstrcmp(vt, "num") && vv) { if (!first) first = vv; last = vv; } else { if (!first) first = ""; last = ""; } }
+                for (int rr = r1; rr <= r2 && rr < SH_ROWS; rr++) for (int cc = c1; cc <= c2; cc++) { const sval_t *x = sheet_val(sh, cc, rr); if (x->t != SV_NUM) continue; if (!any) { lo = hi = x->n; any = true; } else { if (x->n < lo) lo = x->n; if (x->n > hi) hi = x->n; } }
+                int64_t t;
+                if (first && first[0] && sheet_parse_num(first, &t)) lo = t;
+                if (last && last[0] && sheet_parse_num(last, &t)) hi = t;
+                r.op = CF_SCALE; r.a = lo; r.b = hi;
+            } else continue;
+            sheet_cf_add(sh, &r);
+        }
+    }
+}
 bool xlsx_import(sheet_t *sh, const uint8_t *buf, size_t len) {
     zip_t z;
     if (!zip_open(&z, buf, len)) return false;
@@ -320,7 +405,9 @@ bool xlsx_import(sheet_t *sh, const uint8_t *buf, size_t len) {
                 }
             }
         }
-        sheet_recalc(sh); sh->modified = false;
+        sheet_recalc(sh);
+        { uint8_t dxf[64]; int nd = load_dxf_fills(&z, dxf, 64); load_cf(sh, root, dxf, nd); }
+        sh->modified = false;
         ok = true;
     }
     xml_free(root); kfree(sxm); kfree(xfs);

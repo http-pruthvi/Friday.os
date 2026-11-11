@@ -67,6 +67,7 @@ void wm_close(window_t *w) {
 }
 
 void wm_launch(int app) {
+    if (lock_active()) return;
     static int cascade;
     int x = 260 + (cascade % 6) * 30;
     int y = BAR_H + 190 + (cascade % 6) * 22;
@@ -188,6 +189,7 @@ static bool overlap(int ax0, int ay0, int ax1, int ay1, int bx0, int by0, int bx
 uint64_t prof_scene, prof_win, prof_shell, prof_clip_n, prof_clip_t, prof_full_n, prof_full_t;
 static inline uint64_t tsc_now(void) { uint32_t lo, hi; __asm__ volatile ("rdtsc" : "=a"(lo), "=d"(hi)); return ((uint64_t)hi << 32) | lo; }
 void wm_draw(void) {
+    if (lock_active()) { dm_full = false; dm_has = false; desk_draw_scene(); lock_draw(); return; }
     bool full = dm_full || !dm_has;
     int rx0 = dm_x0, ry0 = dm_y0, rx1 = dm_x1, ry1 = dm_y1;
     dm_full = false; dm_has = false;
@@ -265,6 +267,7 @@ static void win_toggle_max(window_t *w) {
 }
 
 bool wm_mouse(int mx, int my, int buttons, int dz) {
+    if (lock_active()) return false;
     bool dirty = desk_hover(mx, my);
     if (dirty || !(dragging && (buttons & 1))) wm_damage_all();     /* only a pure window drag gets a small damage area */
     if (desk_modal() && !dragging) {                      /* menus / launcher swallow everything */
@@ -343,6 +346,8 @@ bool wm_mouse(int mx, int my, int buttons, int dz) {
 }
 
 bool wm_key(int ch) {
+    if (lock_active()) return lock_key(ch);
+    if (ch == (KEY_CTRL | 'l') && kbd_shift_down()) { lock_now(); return true; }
     if (desk_modal() || ch == 27) { if (desk_key(ch)) return true; }
     window_t *w = wm_front();
     if (w && w->key) { w->key(w, ch); return true; }
