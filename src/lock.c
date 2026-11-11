@@ -48,6 +48,7 @@ static void store(const char *pw) {                      /* empty password = rem
     have_pw = true;
 }
 
+void lock_write_config(const char *pw) { store(pw); }
 bool lock_active(void) { return mode != LK_OFF; }
 bool lock_has_password(void) { load(); return have_pw; }
 

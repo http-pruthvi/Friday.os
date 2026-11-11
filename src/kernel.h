@@ -150,6 +150,9 @@ uint32_t pci_read32(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off);
 void     pci_write32(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off, uint32_t v);
 bool     pci_find_class(uint8_t cls, uint8_t sub, uint8_t prog, uint8_t *bus, uint8_t *dev, uint8_t *fn);
 bool     ahci_init(void);
+int      ahci_count(void);                     /* SATA disks found (up to 4) */
+uint64_t ahci_sectors(int i);
+void     ahci_select(int i);
 bool     ahci_read(uint64_t lba, uint32_t count, void *buf);
 bool     ahci_write(uint64_t lba, uint32_t count, const void *buf);
 bool     nvme_init(void);
@@ -158,6 +161,15 @@ bool     nvme_write(uint64_t lba, uint32_t count, const void *buf);
 bool     storage_init(void);                 /* disk.c: finds the controller with the Friday OS FAT32 and mounts it */
 bool     disk_read(uint64_t lba, uint32_t count, void *buf);
 bool     disk_write(uint64_t lba, uint32_t count, const void *buf);
+/* device list: SATA disks, NVMe, USB sticks. disk_select() routes disk_read/disk_write to one of them (the FAT32 driver follows). */
+int      disk_scan(void);                      /* (re)build the list, initialising controllers that were not needed for boot; returns count */
+int      disk_count(void);
+const char *disk_name(int i);                  /* "SATA 0", "NVMe 0", "USB 1" */
+uint64_t disk_sectors(int i);
+int      disk_boot_index(void);                /* the device the running system lives on (-1 unknown) */
+bool     disk_select(int i);
+uint64_t nvme_sectors(void);
+uint64_t usb_storage_sectors(int i);
 
 typedef struct {
     char     name[64];
@@ -466,6 +478,14 @@ void lock_now(void);
 void lock_boot(void);                   /* at startup: lock if a password is set */
 void lock_set_password(void);           /* modal dialog: new password twice (empty = remove) */
 bool lock_has_password(void);
+void lock_write_config(const char *pw);   /* write /LOCK.CFG on the CURRENTLY mounted volume (installer) */
+/* ---- installer engine (install.c) ---- */
+typedef struct { char user[24]; char password[33]; int wallpaper, accent, tz_min, kbd, dark; } inst_opts_t;
+bool inst_begin(int target_disk, const inst_opts_t *opts);   /* false + message on refusal (own disk, too small...) */
+bool inst_step(void);                                        /* small slice of work; true while running */
+void inst_abort(void);
+bool inst_done(void); bool inst_failed(void); bool inst_running(void);
+const char *inst_message(void); int inst_percent(void);
 extern bool set_magnify, set_depth;     /* Settings app */
 void desk_rebuild(void);
 void wm_draw(void);

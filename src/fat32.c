@@ -99,6 +99,7 @@ static bool try_mount(uint64_t lba) {
 }
 
 bool fs_init(void) {
+    fc_sec = ~0ULL; fs.ok = false;
     uint8_t s[SECT], e[SECT];
     uint64_t cand[16];
     int nc = 0;

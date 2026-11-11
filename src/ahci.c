@@ -32,11 +32,15 @@ typedef struct {
 #define DMA_SECTORS 128
 #define DMA_BYTES   (DMA_SECTORS * 512)
 
+#define MAXP 4
 static hba_port_t   *port;
 static cmd_header_t *cl;
 static cmd_table_t  *ct;
 static uint8_t      *dma;
-static bool          ready;
+static bool          ready, tried;
+static struct { hba_port_t *p; cmd_header_t *cl; uint64_t sectors; } pt[MAXP];
+static int           npt, selp;
+static bool ident(uint64_t *sectors);
 
 static uint64_t phys(void *v) { return (uint64_t)v - mem_hhdm(); }
 
@@ -52,6 +56,8 @@ static bool port_stop(hba_port_t *p) {
 }
 
 bool ahci_init(void) {
+    if (tried) return ready;
+    tried = true;
     uint8_t b, d, f;
     if (!pci_find_class(0x01, 0x06, 0x01, &b, &d, &f)) { serial_puts("ahci: no controller\n"); return false; }
 
@@ -64,39 +70,38 @@ bool ahci_init(void) {
     if (!hba) { serial_puts("ahci: mmio map failed\n"); return false; }
     hba->ghc |= (1u << 31);                                       /* AHCI enable */
 
+    uint8_t *mem = pmm_alloc_contig(1 + MAXP * 2 + DMA_BYTES / 4096 + 1);
+    if (!mem) return false;
+    memset(mem, 0, 4096 * (1 + MAXP * 2));
+    ct  = (cmd_table_t *)mem;                    /* one command table shared by all ports (commands are issued one at a time) */
+    dma = mem + 4096 * (1 + MAXP * 2);
     uint32_t pi = hba->pi;
-    for (int i = 0; i < 32 && !port; i++) {
+    for (int i = 0; i < 32 && npt < MAXP; i++) {
         if (!(pi & (1u << i))) continue;
         hba_port_t *p = &hba->ports[i];
         if ((p->ssts & 0xF) != 3 || ((p->ssts >> 8) & 0xF) != 1) continue;   /* no device / not active */
         if (p->sig != 0x00000101) continue;                                   /* SATA disk only */
-        port = p;
+        if (!port_stop(p)) { serial_puts("ahci: port stop timeout\n"); continue; }
+        cmd_header_t *c = (cmd_header_t *)(mem + 4096 * (1 + npt * 2)); uint8_t *fis = mem + 4096 * (2 + npt * 2);
+        p->clb = (uint32_t)phys(c);  p->clbu = (uint32_t)(phys(c) >> 32);
+        p->fb  = (uint32_t)phys(fis); p->fbu = (uint32_t)(phys(fis) >> 32);
+        p->serr = ~0u; p->is = ~0u;
+        wait_clear(&p->cmd, 1u << 15, 1000000);
+        p->cmd |= (1u << 4);                     /* FRE */
+        p->cmd |= 1u;                            /* ST  */
+        pt[npt].p = p; pt[npt].cl = c; npt++;
     }
-    if (!port) { serial_puts("ahci: no SATA disk\n"); return false; }
-
-    uint8_t *mem = pmm_alloc_contig(3 + DMA_BYTES / 4096);
-    if (!mem) return false;
-    memset(mem, 0, 3 * 4096);
-    cl  = (cmd_header_t *)mem;                   /* 1 KiB command list */
-    uint8_t *fis = mem + 4096;                   /* 256 B received-FIS area */
-    ct  = (cmd_table_t *)(mem + 2 * 4096);
-    dma = mem + 3 * 4096;
-
-    if (!port_stop(port)) { serial_puts("ahci: port stop timeout\n"); return false; }
-    port->clb = (uint32_t)phys(cl);  port->clbu = (uint32_t)(phys(cl) >> 32);
-    port->fb  = (uint32_t)phys(fis); port->fbu  = (uint32_t)(phys(fis) >> 32);
-    port->serr = ~0u;
-    port->is = ~0u;
-    wait_clear(&port->cmd, 1u << 15, 1000000);
-    port->cmd |= (1u << 4);                      /* FRE */
-    port->cmd |= 1u;                             /* ST  */
-
+    if (!npt) { serial_puts("ahci: no SATA disk\n"); return false; }
+    ready = true;
+    ahci_select(0);
+    for (int i = 0; i < npt; i++) { ahci_select(i); ident(&pt[i].sectors); }
+    ahci_select(0);
     ready = true;
     serial_puts("ahci: disk ready\n");
     return true;
 }
 
-static bool rw(uint64_t lba, uint32_t count, bool write) {
+static bool rw_cmd(uint64_t lba, uint32_t count, bool write, uint8_t ata) {
     if (!ready || count == 0 || count > DMA_SECTORS) return false;
     port->is = ~0u;
 
@@ -113,7 +118,7 @@ static bool rw(uint64_t lba, uint32_t count, bool write) {
 
     uint8_t *c = ct->cfis;
     c[0] = 0x27; c[1] = 0x80;
-    c[2] = write ? 0x35 : 0x25;                  /* WRITE/READ DMA EXT */
+    c[2] = ata;
     c[4] = lba & 0xFF; c[5] = (lba >> 8) & 0xFF; c[6] = (lba >> 16) & 0xFF;
     c[7] = 0x40;                                 /* LBA mode */
     c[8] = (lba >> 24) & 0xFF; c[9] = (lba >> 32) & 0xFF; c[10] = (lba >> 40) & 0xFF;
@@ -129,6 +134,19 @@ static bool rw(uint64_t lba, uint32_t count, bool write) {
     }
     return false;
 }
+
+static bool rw(uint64_t lba, uint32_t count, bool write) { return rw_cmd(lba, count, write, write ? 0x35 : 0x25); }   /* WRITE/READ DMA EXT */
+static bool ident(uint64_t *sectors) {                  /* IDENTIFY DEVICE -> LBA48 sector count */
+    *sectors = 0;
+    uint64_t fl = irq_save();
+    bool ok = rw_cmd(0, 1, false, 0xEC);
+    if (ok) { const uint16_t *w = (const uint16_t *)dma; *sectors = (uint64_t)w[100] | ((uint64_t)w[101] << 16) | ((uint64_t)w[102] << 32) | ((uint64_t)w[103] << 48); }
+    irq_restore(fl);
+    return ok;
+}
+int ahci_count(void) { return ready ? npt : 0; }
+uint64_t ahci_sectors(int i) { return i >= 0 && i < npt ? pt[i].sectors : 0; }
+void ahci_select(int i) { if (i >= 0 && i < npt) { selp = i; port = pt[i].p; cl = pt[i].cl; } }
 
 bool ahci_read(uint64_t lba, uint32_t count, void *buf) {
     uint64_t fl = irq_save();

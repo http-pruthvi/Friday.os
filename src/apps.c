@@ -224,6 +224,21 @@ static void t_exec(term_t *t) {
             }
             if (k) { ln[k++] = '\n'; ln[k] = 0; t_puts(t, ln); }
         }
+    } else if (!kstrcmp(c, "disks")) {
+        disk_scan();
+        for (int i = 0; i < disk_count(); i++) {
+            ksnprintf(out, sizeof out, "  %d  %s  %u MB%s\n", i, disk_name(i), (unsigned)(disk_sectors(i) >> 11), i == disk_boot_index() ? "   (running from this one)" : "");
+            t_puts(t, out);
+        }
+    } else if (!kstrncmp(c, "install ", 8)) {                       /* test command: install <disk> [user]; the Installer app is the normal way */
+        int d = c[8] - '0'; inst_opts_t o; memset(&o, 0, sizeof o);
+        kstrcpy_n(o.user, c[9] == ' ' ? c + 10 : "friday", sizeof o.user); o.tz_min = 330;
+        if (!inst_begin(d, &o)) { t_puts(t, inst_message()); t_putc(t, '\n'); }
+        else {
+            int last = -1;
+            while (inst_step()) if (inst_percent() / 10 != last) { last = inst_percent() / 10; ksnprintf(out, sizeof out, "install %d%%\n", inst_percent()); serial_puts(out); }
+            t_puts(t, inst_message()); t_putc(t, '\n');
+        }
     } else if (!kstrcmp(c, "usb")) {
         t_puts(t, xhci_info());
     } else if (!kstrncmp(c, "sysprot", 7)) {
