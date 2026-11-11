@@ -260,7 +260,7 @@ static void wr_draw(window_t *win, int cx, int cy) {
         const tb_t *t = &tbs[i];
         bool act = tb_active(w, t->id), hot = ui_hit(t->x, TB_Y + 5, t->w, 26, mx, my);
         gfx_rrect(cx + t->x, cy + TB_Y + 5, t->w, 26, 6, act ? COL_PILL : hot ? 0x00E6E8EC : COL_WIN, 255);
-        if (act) gfx_rrect_border(cx + t->x, cy + TB_Y + 5, t->w, 26, 6, COL_BLUE, 255);
+        if (act) gfx_rrect_border(cx + t->x, cy + TB_Y + 5, t->w, 26, 6, COL_ACC, 255);
         int bx = cx + t->x + t->w / 2, by = cy + TB_Y + 11;
         switch (t->id) {
         case M_BOLD: gfx_text_c(&font_ub, bx, by, "B", COL_INK); break;

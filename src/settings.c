@@ -23,7 +23,7 @@ static void btn_row(int cx, int y, const char *title, const char *sub, const cha
     gfx_text(&font_ub, cx + 30, y + 7, title, COL_INK);
     gfx_text(&font_ui, cx + 30, y + 26, sub, COL_INK2);
     int bw = gfx_text_w(&font_ub, label) + 28;
-    gfx_rrect(cx + SW_W - 30 - bw, y + 10, bw, 28, 14, COL_BLUE, 255);
+    gfx_rrect(cx + SW_W - 30 - bw, y + 10, bw, 28, 14, COL_ACC, 255);
     gfx_text(&font_ub, cx + SW_W - 30 - bw + 14, y + 15, label, 0x00FFFFFF);
 }
 
@@ -31,6 +31,7 @@ static void st_draw(window_t *w, int cx, int cy) {
     (void)w;
     gfx_fill_rect(cx, cy, SW_W, SW_H, COL_SIDEBAR);
     gfx_text(&font_med, cx + 18, cy + 14, "Appearance", COL_INK);
+    { int bw = gfx_text_w(&font_ub, "Personalise") + 28; gfx_rrect(cx + SW_W - 14 - bw, cy + 10, bw, 26, 13, COL_ACC, 255); gfx_text(&font_ub, cx + SW_W - 14 - bw + 14, cy + 14, "Personalise", 0x00FFFFFF); }
     row(cx, cy + 40,  "Depth wallpaper", "Clock sits behind the mountains", set_depth);
     row(cx, cy + 94, "Dock magnification", "Icons grow under the pointer", set_magnify);
 
@@ -50,7 +51,8 @@ static void st_draw(window_t *w, int cx, int cy) {
 static void st_mouse(window_t *w, int lx, int ly, int buttons, int ev) {
     (void)w; (void)buttons;
     if (ev != 1) return;
-    if (ly >= 40 && ly < 88)  { set_depth = !set_depth; desk_rebuild(); }
+    if (ly < 38 && lx > SW_W - 140) { window_t *p = app_personalise(300, 200); if (p) wm_open(p); }
+    else if (ly >= 40 && ly < 88)  { set_depth = !set_depth; desk_rebuild(); }
     else if (ly >= 94 && ly < 142) set_magnify = !set_magnify;
     else if (ly >= 184 && ly < 232) lock_set_password();
     else if (ly >= 238 && ly < 286) lock_now();

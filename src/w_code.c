@@ -363,7 +363,7 @@ static void cd_draw(window_t *w, int cx, int cy) {
     }
     if (e->caret >= e->len) caret_dc = dcol;
     if (!n->find.focus && (ticks / 50) % 2 == 0 && crow >= n->top && crow < n->top + rows && caret_dc >= n->left && caret_dc < n->left + cols)
-        gfx_fill_rect(cx + gw + TX + (caret_dc - n->left) * 8 - 1, cy + ty + (crow - n->top) * 16 + 1, 2, 15, COL_BLUE);
+        gfx_fill_rect(cx + gw + TX + (caret_dc - n->left) * 8 - 1, cy + ty + (crow - n->top) * 16 + 1, 2, 15, COL_ACC);
     gfx_clip_reset();
 
     n->sb.x = n->cw - SBW; n->sb.y = UI_MENU_H + (n->find_open ? FINDH : 0); n->sb.h = n->ch - n->sb.y - STATH;

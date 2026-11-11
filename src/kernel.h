@@ -116,21 +116,32 @@ int      gfx_screen_w(void);                              /* real screen size, e
 int      gfx_screen_h(void);
 uint32_t gfx_px(int x, int y);                              /* read back-buffer pixel */
 
-/* theme (colours follow the NextKDE "macOS / liquid glass" look) */
+/* runtime theme (theme.c): accent + light/dark; the COL_* below follow it */
+typedef struct { int accent, dark; uint32_t blue, blue_d, win, sidebar, ink, ink2, pill, line; } theme_t;
+extern theme_t theme;
+#define THEME_NACCENT 8
+extern const uint32_t theme_accents[THEME_NACCENT];
+extern const char *const theme_accent_names[THEME_NACCENT];
+void theme_init(void);                 /* defaults, then read /SYSTEM.CFG */
+void theme_apply(void);                /* recompute colours from accent/dark, repaint desktop */
+void theme_save(void);                 /* write accent/dark back to /SYSTEM.CFG (other keys kept) */
+#define COL_ACC     (theme.blue)       /* follows the accent; COL_BLUE below stays fixed (usable in static tables) */
+#define COL_ACC_D   (theme.blue_d)
 #define COL_BLUE    0x000A84FF
 #define COL_BLUE_D  0x000066CC
+#define COL_WIN     (theme.win)
+#define COL_SIDEBAR (theme.sidebar)
+#define COL_INK     (theme.ink)
+#define COL_INK2    (theme.ink2)
+#define COL_PILL    (theme.pill)
+#define COL_LINE    (theme.line)
+/* theme (colours follow the NextKDE "macOS / liquid glass" look) */
 #define COL_RED     0x00FF453A
 #define COL_GREEN   0x0034C759
 #define COL_ORANGE  0x00FF9F0A
 #define COL_INDIGO  0x005E5CE6
 #define COL_CYAN    0x0064D2FF
 #define COL_PURPLE  0x00A855F7
-#define COL_WIN     0x00F5F6F8
-#define COL_SIDEBAR 0x00ECEEF2
-#define COL_INK     0x001D1D1F
-#define COL_INK2    0x006E6E73
-#define COL_PILL    0x00D9E9FF
-#define COL_LINE    0x00DCDEE3
 #define COL_WP_TOP  0x002D3E61
 #define COL_WP_BOT  0x004BA0BC
 
@@ -513,6 +524,7 @@ window_t *app_about(int x, int y);
 window_t *app_tasks(int x, int y);
 window_t *app_breakout(int x, int y);
 window_t *app_settings(int x, int y);
+window_t *app_personalise(int x, int y);
 window_t *app_browser(int x, int y, const char *url);                  /* url NULL = home page */
 window_t *app_player(int x, int y, uint32_t dir, const char *name);   /* name NULL = just open */
 window_t *app_photos(int x, int y, uint32_t dir, const char *name);   /* name NULL = first picture in /PICS */

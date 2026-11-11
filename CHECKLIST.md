@@ -169,6 +169,13 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### Personalise M1: theme core + accent colour (2026-11-11)
+- DONE: `src/theme.c`: runtime theme (accent index 0-7, dark flag), `/SYSTEM.CFG` load/save (installer keys user/tz/kbd/wallpaper are kept), `theme_apply()` repaints the desktop. COL_WIN/SIDEBAR/INK/INK2/LINE/PILL are now runtime; new `COL_ACC`/`COL_ACC_D` follow the accent. `COL_BLUE`/`COL_BLUE_D` stay FIXED (usable in static tables). In your `u_*.c` replace COL_BLUE by COL_ACC where you want the accent to apply.
+- DONE: "Personalise" window (Settings > Personalise button): 8 accent swatches + live preview.
+- VERIFIED (QEMU): window opens, pink applied to buttons/calendar, SYSTEM.CFG = accent=2, survives reboot.
+- NOT verified: VirtualBox. Dark mode is in the struct but has NO UI yet (apps have hard-coded light colours; audit is M3).
+
+
 ### Installer engine (2026-11-11)
 - DONE `src/install.c` + multi-disk layer (`disk.c`): SATA (up to 4 ports, IDENTIFY capacity), NVMe and USB sticks are listed; Terminal `disks` shows them. Installer writes GPT + FAT32 ESP (32 GB cap) on another disk, copies every file (long names kept, so limine.conf works), writes /SYSTEM.CFG (user, wallpaper, accent, tz, kbd, dark) and optional LOCK.CFG. It refuses the disk Friday OS runs from and disks under 200 MB. Test command: Terminal `install <disk> [username]` (blocking). The windowed Installer app and first-boot wizard are NOT built yet.
 - AHCI driver now handles several SATA disks; boot probes every SATA port for the Friday volume (also helps real PCs with 2 disks).

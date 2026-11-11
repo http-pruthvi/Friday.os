@@ -172,7 +172,7 @@ static void files_draw(window_t *w, int cx, int cy) {
     gfx_fill_rect(cx, cy + 35, f->cw, 1, COL_LINE);
     for (int i = 0; i < NBTN; i++) {
         bool primary = (i == 1);
-        gfx_rrect(cx + btns[i].x, cy + 6, btns[i].w, 24, 7, primary ? COL_BLUE : 0x00FFFFFF, 255);
+        gfx_rrect(cx + btns[i].x, cy + 6, btns[i].w, 24, 7, primary ? COL_ACC : 0x00FFFFFF, 255);
         if (!primary) gfx_rrect_border(cx + btns[i].x, cy + 6, btns[i].w, 24, 7, 0x00000000, 36);
         uint32_t tc = primary ? 0x00FFFFFF : (i == 2 ? COL_RED : COL_INK);
         gfx_text_c(&font_ui, cx + btns[i].x + btns[i].w / 2, cy + 10, btns[i].label, tc);
@@ -184,13 +184,13 @@ static void files_draw(window_t *w, int cx, int cy) {
         ksnprintf(line, sizeof line, "%s name: %s", f->input_kind ? "Folder" : "File", f->input);
         gfx_rrect(cx + 6, cy + 40, f->cw - 12, 24, 7, COL_PILL, 255);
         int ex = gfx_text(&font_ui, cx + 14, cy + 44, line, COL_INK);
-        gfx_fill_rect(ex + 1, cy + 44, 2, 15, COL_BLUE);
+        gfx_fill_rect(ex + 1, cy + 44, 2, 15, COL_ACC);
         gfx_text(&font_sm, cx + f->cw - 14 - gfx_text_w(&font_sm, "Enter = ok   Esc = cancel"), cy + 46, "Enter = ok   Esc = cancel", COL_INK2);
     } else {
         if (f->qlen) {
             char sl[40]; ksnprintf(sl, sizeof sl, "Search: %s", f->query);
-            int ex = gfx_text(&font_ub, cx + 12, cy + 44, sl, COL_BLUE_D);
-            gfx_fill_rect(ex + 1, cy + 44, 2, 15, COL_BLUE);
+            int ex = gfx_text(&font_ub, cx + 12, cy + 44, sl, COL_ACC_D);
+            gfx_fill_rect(ex + 1, cy + 44, 2, 15, COL_ACC);
         } else gfx_text(&font_ub, cx + 12, cy + 44, f->path, COL_INK);
         if (f->msg[0])
             gfx_text(&font_ui, cx + f->cw - 12 - gfx_text_w(&font_ui, f->msg), cy + 44, f->msg, COL_ORANGE);

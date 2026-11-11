@@ -251,7 +251,7 @@ static void draw_calendar(void) {
     for (int d = 1; d <= n; d++) {
         int idx = first + d - 1, col = idx % 7, row = idx / 7;
         int px = x + col * cw + cw / 2, py = y + 46 + row * 22;
-        if (d == D) gfx_circle(px, py + 8, 10, COL_BLUE, 255);
+        if (d == D) gfx_circle(px, py + 8, 10, COL_ACC, 255);
         ksnprintf(t, sizeof t, "%d", d);
         gfx_text_c(&font_sm, px, py + 1, t, d == D ? 0x00FFFFFF : (col >= 5 ? 0x00FFB8B3 : 0x00FFFFFF));
     }
@@ -427,7 +427,7 @@ static void draw_app_icon(int kind, int x, int y, int s) {
             gfx_circle(x + P(14) + ((i * 11) % 17), y + P(10) + i * P(10) + 1, P(4), 0x00FFFFFF, 255);
         }
         break;
-    case APP_STORE: gfx_rrect_v(x, y, s, s, r, 0x0064D2FF, COL_BLUE_D, 255); gfx_rrect(x + P(12), y + P(17), P(20), P(15), 3, 0x00FFFFFF, 255); gfx_line(x + P(16), y + P(17), x + P(16), y + P(12), 0x00FFFFFF, 2); gfx_line(x + P(28), y + P(17), x + P(28), y + P(12), 0x00FFFFFF, 2); gfx_line(x + P(16), y + P(12), x + P(28), y + P(12), 0x00FFFFFF, 2); break;
+    case APP_STORE: gfx_rrect_v(x, y, s, s, r, 0x0064D2FF, COL_ACC_D, 255); gfx_rrect(x + P(12), y + P(17), P(20), P(15), 3, 0x00FFFFFF, 255); gfx_line(x + P(16), y + P(17), x + P(16), y + P(12), 0x00FFFFFF, 2); gfx_line(x + P(28), y + P(17), x + P(28), y + P(12), 0x00FFFFFF, 2); gfx_line(x + P(16), y + P(12), x + P(28), y + P(12), 0x00FFFFFF, 2); break;
     default: /* about */
         gfx_rrect_v(x, y, s, s, r, 0x00A8A8AF, 0x0048484D, 255);
         gfx_circle(x + s / 2, y + P(13), P(3) + 1, 0x00FFFFFF, 255);
@@ -588,7 +588,7 @@ static void draw_power_menu(void) {
     for (int i = 0; i < 2; i++) {
         int iy = y + 8 + i * 34;
         bool hot = in_rect(mouse.x, mouse.y, x + 6, iy, w - 12, 30);
-        if (hot) gfx_rrect(x + 6, iy, w - 12, 30, 8, COL_BLUE, 255);
+        if (hot) gfx_rrect(x + 6, iy, w - 12, 30, 8, COL_ACC, 255);
         gfx_text(&font_ui, x + 20, iy + 7, items[i], 0x00FFFFFF);
     }
 }

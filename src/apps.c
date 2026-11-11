@@ -538,7 +538,7 @@ static void paint_mouse(window_t *w, int lx, int ly, int buttons, int ev) {
 }
 
 static void pbtn(int x, int y, int w, const char *t, bool on) {
-    gfx_rrect(x, y, w, 24, 7, on ? COL_BLUE : 0x00FFFFFF, 255);
+    gfx_rrect(x, y, w, 24, 7, on ? COL_ACC : 0x00FFFFFF, 255);
     if (!on) gfx_rrect_border(x, y, w, 24, 7, 0x00000000, 36);
     gfx_text_c(&font_ub, x + w / 2, y + 5, t, on ? 0x00FFFFFF : COL_INK);
 }
@@ -550,7 +550,7 @@ static void paint_draw(window_t *w, int cx, int cy) {
     gfx_fill_rect(cx, cy + P_TOOL - 1, P_W, 1, COL_LINE);
     for (int i = 0; i < P_NCOL; i++) {
         int x = cx + SW_X(i) + 12, y = cy + 21;
-        if (i == p->color && !p->erase) gfx_circle(x, y, 14, COL_BLUE, 255);
+        if (i == p->color && !p->erase) gfx_circle(x, y, 14, COL_ACC, 255);
         gfx_circle(x, y, 11, 0x00FFFFFF, 255);
         gfx_circle(x, y, 10, palette[i], 255);
         if (i == 1) gfx_rrect_border(x - 10, y - 10, 20, 20, 10, 0x00000000, 50);
@@ -597,7 +597,7 @@ window_t *app_paint(int x, int y) {
 static void about_draw(window_t *w, int cx, int cy) {
     int cw = w->w - 2, ch = w->h - TITLE_H - 1;
     gfx_fill_rect(cx, cy, cw, ch, COL_WIN);
-    gfx_rrect_v(cx + 20, cy + 18, 56, 56, 14, 0x0064D2FF, COL_BLUE, 255);
+    gfx_rrect_v(cx + 20, cy + 18, 56, 56, 14, 0x0064D2FF, COL_ACC, 255);
     gfx_text_c(&font_big, cx + 48, cy + 29, "F", 0x00FFFFFF);
     gfx_text(&font_med, cx + 92, cy + 22, "Friday OS", COL_INK);
     gfx_text(&font_ui, cx + 92, cy + 48, "Version 0.5  -  mouse-first 64-bit OS", COL_INK2);

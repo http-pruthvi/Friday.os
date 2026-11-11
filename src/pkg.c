@@ -145,9 +145,9 @@ static void store_draw(window_t *w, int cx, int cy) {
         gfx_text(&font_sm, cx + 68, y + 28, c->desc, COL_INK2);
         bool have = reg_has(c->name), busy = job.state == 1 && !kstrcmp(job.name, c->name);
         int bx = cx + cw - 104, by = y + 11;
-        if (busy) { gfx_rrect(bx, by, 86, 28, 14, 0x00D9E9FF, 255); gfx_text_c(&font_sm, bx + 43, by + 6, "Working...", COL_BLUE_D); }
-        else if (have) { gfx_rrect(bx, by, 86, 28, 14, COL_BLUE, 255); gfx_text_c(&font_sm, bx + 43, by + 6, "Open", 0x00FFFFFF); }
-        else { gfx_rrect(bx, by, 86, 28, 14, 0x00E4E6EC, 255); gfx_text_c(&font_sm, bx + 43, by + 6, "Install", COL_BLUE_D); }
+        if (busy) { gfx_rrect(bx, by, 86, 28, 14, 0x00D9E9FF, 255); gfx_text_c(&font_sm, bx + 43, by + 6, "Working...", COL_ACC_D); }
+        else if (have) { gfx_rrect(bx, by, 86, 28, 14, COL_ACC, 255); gfx_text_c(&font_sm, bx + 43, by + 6, "Open", 0x00FFFFFF); }
+        else { gfx_rrect(bx, by, 86, 28, 14, 0x00E4E6EC, 255); gfx_text_c(&font_sm, bx + 43, by + 6, "Install", COL_ACC_D); }
         gfx_fill_rect(cx + 68, y + ROW_H - 1, cw - 86, 1, COL_LINE);
     }
     gfx_fill_rect(cx, cy + ch - 28, cw, 28, COL_SIDEBAR);
