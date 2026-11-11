@@ -210,6 +210,7 @@ void kmain(void) {
     else              serial_puts("PS/2 mouse init failed\n");
 
     wm_launch(0);                      /* start with a terminal open */
+    lock_boot();                       /* password set: start at the lock screen */
     wm_draw();
     gfx_flip();
     cursor_show(mouse.x, mouse.y);

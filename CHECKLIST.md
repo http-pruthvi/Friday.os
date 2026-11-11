@@ -80,7 +80,7 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | Resize/maximize: Browser, Notepad, Photos, Terminal, Files | [x] | Q | Paint, Music missing |
 | Settings app | [~] | Q | few real settings |
 | Clipboard, drag-and-drop | [ ] | - | |
-| Multi-user, login screen, lock screen | [ ] | - | |
+| Multi-user, login screen, lock screen | [~] Q | 2026-11-11 | lock screen + optional startup password done (QEMU only); multi-user NOT done |
 | Installer | [ ] | - | |
 | Accessibility, multi-monitor, HiDPI | [ ] | - | |
 | Original theme-matching icon set | [~] | Q | generated icons for installed apps; hand-drawn set missing |
@@ -168,6 +168,15 @@ Risk: ALL tiers will NOT fit in 8 weeks together with the Office suite. Order of
 USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNIX, real job control, demand paging + COW, multi-connection TCP, TLS leftovers (ChaCha20, AES-256, HRR), SDL2 backend, QuickJS, multi-user login, installer.
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
+
+### Lock screen + login, Sheets rules in .xlsx (2026-11-11)
+- DONE lock screen: `src/lock.c`. Settings > Security: "Lock screen password" (Set / Change; typed twice, empty = remove) and "Lock now". Ctrl+Shift+L locks from anywhere. With a password set, Friday OS starts at the lock screen (login). Password is stored salted + 2000x SHA-256 in /LOCK.CFG (48 bytes). All keys and mouse are swallowed while locked, wm_launch is ignored. 3 wrong tries start a wait (5 s, 10 s ... up to 30 s). Esc cancels the set-password dialog.
+- FORGOT THE PASSWORD: delete LOCK.CFG from the disk with another OS / mtools (`mdel -i friday.img@@1048576 ::/LOCK.CFG`). There is no other recovery.
+- Settings window made more compact (Security section added, still fits above the dock).
+- DONE Sheets: conditional-format rules are now written to .xlsx (cellIs greater/less/equal, containsText, containsBlanks, 3-colour scale, fills as dxf) and read back from .xlsx files made by Excel/openpyxl (cellIs, containsText, containsBlanks, colorScale; other rule types are skipped).
+- VERIFIED in QEMU: password set (mismatch is rejected), Ctrl+Shift+L, wrong password message, correct password unlocks, fresh boot starts locked and unlocks; LOCK.CFG is on the disk (48 bytes). Sheets: 3 rules saved as T.XLSX, openpyxl reads them with the right ranges/operators/colours, reopening T.XLSX in Sheets shows the same colours; an openpyxl file with lessThan + equal("ok") rules shows the right cells highlighted.
+- NOT verified: VirtualBox, real PC, the wait after 3 wrong tries (code only), real Excel/LibreOffice opening our .xlsx (openpyxl is the only reader tried), Excel "expression" rules (e.g. blank via LEN formula) are NOT imported, rules on several ranges per element use only the first range. Lock screen is not a security boundary against someone with the disk (files are not encrypted).
+- INSTALLER (scoped, NOT started): needs (1) write a GPT + FAT32 ESP to a second disk with disk_write (mkgpt/mkfs logic from the Makefile in C), (2) copy /EFI /boot /BIN /LIB /PY limine.conf from the running disk, (3) a "which disk" picker with a big confirm (it erases the disk), (4) test with a second QEMU disk. About 2 days of work; the USB-stick boot + NVMe/AHCI drivers already exist, so it is feasible.
 
 ### Real-PC debugging aids (2026-11-10)
 - DONE: kernel log is also kept in RAM (16 KB). Terminal `bootlog` shows it, `bootlog save` writes BOOTLOG.TXT to the disk (so a real PC without serial can report what happened). `BOOT_ON_REAL_PC.md` guide (Rufus/dd, BIOS settings, what works, what to report).

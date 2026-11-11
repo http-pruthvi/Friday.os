@@ -458,6 +458,14 @@ bool desk_hover(int mx, int my);     /* true if the pointer is over something th
 bool desk_modal(void);
 void desk_wheel(int dz);             /* launcher grid scroll */
 void desk_toggle_launcher(void);
+/* ---- lock screen (lock.c) ---- */
+bool lock_active(void);                 /* locked, or in the set-password dialog: all input is swallowed */
+bool lock_key(int ch);                  /* true = consumed */
+void lock_draw(void);
+void lock_now(void);
+void lock_boot(void);                   /* at startup: lock if a password is set */
+void lock_set_password(void);           /* modal dialog: new password twice (empty = remove) */
+bool lock_has_password(void);
 extern bool set_magnify, set_depth;     /* Settings app */
 void desk_rebuild(void);
 void wm_draw(void);
