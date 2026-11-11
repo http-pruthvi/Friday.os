@@ -169,6 +169,13 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### Installer engine (2026-11-11)
+- DONE `src/install.c` + multi-disk layer (`disk.c`): SATA (up to 4 ports, IDENTIFY capacity), NVMe and USB sticks are listed; Terminal `disks` shows them. Installer writes GPT + FAT32 ESP (32 GB cap) on another disk, copies every file (long names kept, so limine.conf works), writes /SYSTEM.CFG (user, wallpaper, accent, tz, kbd, dark) and optional LOCK.CFG. It refuses the disk Friday OS runs from and disks under 200 MB. Test command: Terminal `install <disk> [username]` (blocking). The windowed Installer app and first-boot wizard are NOT built yet.
+- AHCI driver now handles several SATA disks; boot probes every SATA port for the Friday volume (also helps real PCs with 2 disks).
+- VERIFIED in QEMU: 128 MB boot disk -> blank 512 MB SATA disk: fsck.fat clean, all 67 files byte-identical to the source (diff -r), SYSTEM.CFG written, the new disk boots ALONE under OVMF (Limine -> kernel) and the lock screen works there. Refusal of the boot disk verified.
+- NOT verified: VirtualBox, real PC, NVMe or USB targets (code path shared, untested), password written by the installer, disks larger than 32 GB (partition capped), 4K-sector disks, installing while booted from USB (disk_scan path for NVMe).
+- Personalisation (wallpaper picker, anime scenes, accent/style, dark mode, fonts/widgets) is the next milestone; the installer wizard will reuse it.
+
 ### Lock screen + login, Sheets rules in .xlsx (2026-11-11)
 - DONE lock screen: `src/lock.c`. Settings > Security: "Lock screen password" (Set / Change; typed twice, empty = remove) and "Lock now". Ctrl+Shift+L locks from anywhere. With a password set, Friday OS starts at the lock screen (login). Password is stored salted + 2000x SHA-256 in /LOCK.CFG (48 bytes). All keys and mouse are swallowed while locked, wm_launch is ignored. 3 wrong tries start a wait (5 s, 10 s ... up to 30 s). Esc cancels the set-password dialog.
 - FORGOT THE PASSWORD: delete LOCK.CFG from the disk with another OS / mtools (`mdel -i friday.img@@1048576 ::/LOCK.CFG`). There is no other recovery.

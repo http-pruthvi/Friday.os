@@ -16,7 +16,8 @@ static int a_tail, a_head, a_phase = 1, i_tail, i_head, i_phase = 1;
 static uint8_t *dma; static uint64_t *prpl;
 static bool ready;
 static uint16_t cid;
-static uint64_t hhdm_;
+static uint64_t hhdm_, nsectors;
+static bool tried;
 
 static uint64_t phys_of(const void *v) { return (uint64_t)v - hhdm_; }
 static uint32_t rd32(uint32_t o) { return *(volatile uint32_t *)(regs + o); }
@@ -57,6 +58,8 @@ static int submit(int q, const sqe_t *cmd) {
 }
 
 bool nvme_init(void) {
+    if (tried) return ready;
+    tried = true;
     uint8_t b, d, f;
     if (!pci_find_class(0x01, 0x08, 0x02, &b, &d, &f)) { slog("no controller"); return false; }
     hhdm_ = mem_hhdm();
@@ -100,7 +103,7 @@ bool nvme_init(void) {
     int fmt = idbuf[26] & 15;
     int lbads = (int)((*(uint32_t *)(idbuf + 128 + 4 * fmt) >> 16) & 255);
     if (lbads != 9) { char m[48]; ksnprintf(m, sizeof m, "sector size 2^%d not supported (need 512)", lbads); slog(m); return false; }
-    ready = true;
+    ready = true; nsectors = nsze;
     char m[64]; ksnprintf(m, sizeof m, "disk ready: %u MB", (unsigned)(nsze >> 11)); slog(m);
     return true;
 }
@@ -143,3 +146,5 @@ bool nvme_write(uint64_t lba, uint32_t count, const void *buf) {
     irq_restore(fl);
     return ok;
 }
+
+uint64_t nvme_sectors(void) { return ready ? nsectors : 0; }

@@ -380,6 +380,7 @@ static void msc_attach(udev_t *d) {
     int l = (int)kstrlen(info); ksnprintf(info + l, sizeof info - (size_t)l, "usb storage %d: %u MB on port %d\n", n_msc, (unsigned)(m->nblocks >> 11), d->port + 1);
 }
 int  usb_storage_count(void) { return n_msc; }
+uint64_t usb_storage_sectors(int i) { return i >= 0 && i < n_msc ? msc_dev[i].nblocks : 0; }
 void usb_storage_select(int i) { if (i >= 0 && i < n_msc) sel_msc = i; }
 static bool msc_rw(uint64_t lba, uint32_t count, void *buf, bool write) {
     if (!n_msc || !msc_dev[sel_msc].ok) return false;
