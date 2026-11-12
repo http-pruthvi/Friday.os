@@ -117,7 +117,11 @@ int      gfx_screen_h(void);
 uint32_t gfx_px(int x, int y);                              /* read back-buffer pixel */
 
 /* runtime theme (theme.c): accent + light/dark; the COL_* below follow it */
-typedef struct { int accent, dark; uint32_t blue, blue_d, win, sidebar, ink, ink2, pill, line; } theme_t;
+enum { WP_DEPTH = 0, WP_AURORA, WP_SAKURA, WP_CITY, WP_SUNSET, WP_STARS, WP_PICTURE, WP_COUNT };
+extern const char *const wp_names[WP_COUNT];
+bool wp_draw(int id, const char *file, int fit);      /* into fb.base; false = caller draws it */
+int  wp_list(char names[][16], int max);              /* pictures in /PICS */
+typedef struct { int accent, dark, wp, wpfit; char wpfile[20]; uint32_t blue, blue_d, win, sidebar, ink, ink2, pill, line; } theme_t;
 extern theme_t theme;
 #define THEME_NACCENT 8
 extern const uint32_t theme_accents[THEME_NACCENT];

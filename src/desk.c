@@ -133,7 +133,8 @@ void desk_rebuild(void) {
     bg_sec = ~0ULL;                                   /* invalidate the composed background */
     uint32_t *real = fb.base;
     fb.base = scene;
-    if (set_depth && sky && fgmask) bake_depth();
+    if (theme.wp == WP_DEPTH && set_depth && sky && fgmask) bake_depth();
+    else if (theme.wp >= WP_SAKURA && wp_draw(theme.wp, theme.wpfile, theme.wpfit)) { }
     else {
         for (int y = 0; y < SH; y++) {
             uint32_t c = gfx_lerp(COL_WP_TOP, COL_WP_BOT, y, SH);
@@ -304,7 +305,7 @@ void desk_draw_scene(void) {
     uint64_t sec = ticks / 100;
     if (bgcache && sec == bg_sec) { copy_px(fb.base, bgcache); return; }
     if (scene) copy_px(fb.base, scene);
-    if (set_depth && sky) draw_depth_clock();
+    if (theme.wp == WP_DEPTH && set_depth && sky) draw_depth_clock();
     draw_clock();
     draw_system();
     draw_calendar();

@@ -169,6 +169,13 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### Personalise M2: wallpaper picker + anime scenes (2026-11-12)
+- DONE: `src/wallpaper.c`: 4 original anime-style scenes drawn by code (Sakura, Night city, Sunset, Starry sky; no copyrighted characters) + "My picture" from `/PICS` (PNG/JPG/BMP) with Fill / Fit / Stretch / Center. Personalise window now has tabs Colour / Wallpaper (6 built-in tiles, picture pills with paging). Saved in /SYSTEM.CFG (`wallpaper=`, `wpfit=`, `wpfile=`; installer uses the same `wallpaper=` index 0-6).
+- VERIFIED (QEMU): all 6 built-ins, picture wallpaper (ADAM7.PNG), selection persists across reboot; the depth-clock leak when leaving the Depth wallpaper is fixed.
+- NOT verified: VirtualBox/real PC; big JPEGs (progressive JPEG is unsupported by the decoder); scene render time on a slow PC (Starry sky takes a few seconds in QEMU's slow emulation).
+- NOT done yet (still in M2 plan): slideshow, time-of-day wallpaper, separate lock-screen wallpaper, animated sakura/rain.
+
+
 ### Personalise M1: theme core + accent colour (2026-11-11)
 - DONE: `src/theme.c`: runtime theme (accent index 0-7, dark flag), `/SYSTEM.CFG` load/save (installer keys user/tz/kbd/wallpaper are kept), `theme_apply()` repaints the desktop. COL_WIN/SIDEBAR/INK/INK2/LINE/PILL are now runtime; new `COL_ACC`/`COL_ACC_D` follow the accent. `COL_BLUE`/`COL_BLUE_D` stay FIXED (usable in static tables). In your `u_*.c` replace COL_BLUE by COL_ACC where you want the accent to apply.
 - DONE: "Personalise" window (Settings > Personalise button): 8 accent swatches + live preview.
