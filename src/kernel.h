@@ -93,7 +93,8 @@ uint32_t gfx_lerp(uint32_t a, uint32_t b, int t, int max);
 /* ---- design system: fonts, alpha, rounded shapes, glass ---- */
 typedef struct { uint8_t w, h; int8_t xoff, yoff; uint8_t adv; uint32_t off; } glyph_t;
 typedef struct { uint8_t height, ascent; const glyph_t *glyphs; const uint8_t *bits; } font_t;
-extern const font_t font_sm, font_ui, font_ub, font_med, font_big, font_huge;   /* Inter, anti-aliased */
+extern const font_t font_sm, font_ui, font_ub, font_med, font_big, font_huge;
+extern const font_t font_alt[3][5];   /* Settings > font: Carlito, DejaVu Serif, DejaVu Sans Mono (sm ui ub med big) */   /* Inter, anti-aliased */
 
 int      gfx_text(const font_t *f, int x, int y, const char *s, uint32_t color);   /* returns end x */
 int      gfx_text_w(const font_t *f, const char *s);
@@ -121,7 +122,7 @@ enum { WP_DEPTH = 0, WP_AURORA, WP_SAKURA, WP_CITY, WP_SUNSET, WP_STARS, WP_PICT
 extern const char *const wp_names[WP_COUNT];
 bool wp_draw(int id, const char *file, int fit);      /* into fb.base; false = caller draws it */
 int  wp_list(char names[][16], int max);              /* pictures in /PICS */
-typedef struct { int accent, dark, dark_mode, wp, wpfit, radius, shadow, blur, topbar, docksz, dockhide; char wpfile[20], user[24]; uint32_t blue, blue_d, win, sidebar, ink, ink2, pill, line; } theme_t;
+typedef struct { int accent, dark, dark_mode, wp, wpfit, radius, shadow, blur, topbar, docksz, dockhide, font, textsize, wclock, wsys, wcal, bigclk, iconsz; char wpfile[20], user[24]; uint32_t blue, blue_d, win, sidebar, ink, ink2, pill, line; } theme_t;
 extern theme_t theme;
 #define THEME_NACCENT 8
 extern const uint32_t theme_accents[THEME_NACCENT];
