@@ -462,6 +462,12 @@ static void draw_app_icon(int kind, int x, int y, int s) {
             gfx_circle(x + P(14) + ((i * 11) % 17), y + P(10) + i * P(10) + 1, P(4), 0x00FFFFFF, 255);
         }
         break;
+    case APP_INSTALLER:
+        gfx_rrect_v(x, y, s, s, r, 0x0034C759, 0x00128A3A, 255);
+        gfx_line(x + s / 2, y + P(10), x + s / 2, y + P(27), 0x00FFFFFF, 3);
+        gfx_line(x + s / 2 - P(7), y + P(21), x + s / 2, y + P(29), 0x00FFFFFF, 3); gfx_line(x + s / 2 + P(7), y + P(21), x + s / 2, y + P(29), 0x00FFFFFF, 3);
+        gfx_rrect(x + P(10), y + P(33), P(24), 3, 1, 0x00FFFFFF, 255);
+        break;
     case APP_STORE: gfx_rrect_v(x, y, s, s, r, 0x0064D2FF, COL_ACC_D, 255); gfx_rrect(x + P(12), y + P(17), P(20), P(15), 3, 0x00FFFFFF, 255); gfx_line(x + P(16), y + P(17), x + P(16), y + P(12), 0x00FFFFFF, 2); gfx_line(x + P(28), y + P(17), x + P(28), y + P(12), 0x00FFFFFF, 2); gfx_line(x + P(16), y + P(12), x + P(28), y + P(12), 0x00FFFFFF, 2); break;
     default: /* about */
         gfx_rrect_v(x, y, s, s, r, 0x00A8A8AF, 0x0048484D, 255);
@@ -672,7 +678,7 @@ static void lc_pos(int i, int *x, int *y) {
     *y = LC_Y0 + (i / cols - lc_scroll) * 120;
 }
 void desk_wheel(int dz) { if (launcher_open) { lc_scroll += dz > 0 ? 1 : -1; lc_clamp(); } }
-static const int lc_order[NAPPS] = { APP_TERMINAL, APP_BROWSER, APP_FILES, APP_NOTEPAD, APP_WRITER, APP_SHEETS, APP_SLIDES, APP_CODE, APP_PHOTOS, APP_PLAYER, APP_PAINT, APP_BREAKOUT, APP_STORE, APP_TASKS, APP_SETTINGS, APP_ABOUT };
+static const int lc_order[NAPPS] = { APP_TERMINAL, APP_BROWSER, APP_FILES, APP_NOTEPAD, APP_WRITER, APP_SHEETS, APP_SLIDES, APP_CODE, APP_PHOTOS, APP_PLAYER, APP_PAINT, APP_BREAKOUT, APP_STORE, APP_TASKS, APP_SETTINGS, APP_INSTALLER, APP_ABOUT };
 
 static void draw_launcher(void) {
     gfx_blur_region(0, 0, SW, SH, 12);

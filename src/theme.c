@@ -76,7 +76,7 @@ static const struct { const char *key; int *p; int lo, hi, def; } nkeys[] = {
     { "cursor=",    &theme.cursor,    0, 2, 0 }, { "cursorsz=",  &theme.cursorsz,  0, 1, 0 },
     { "snd=",       &theme.snd,       0, 1, 1 }, { "sndclick=",  &theme.sndclick,  0, 1, 0 },
     { "sndnotify=", &theme.sndnotify, 0, 1, 0 }, { "sndstart=",  &theme.sndstart,  0, 1, 0 },
-    { "bootlogo=",  &theme.bootlogo,  0, 1, 1 }, { "lkclock=",   &theme.lkclock,   0, 1, 1 },
+    { "bootlogo=",  &theme.bootlogo,  0, 1, 1 }, { "setup=",     &theme.setup,     0, 1, 0 }, { "lkclock=",   &theme.lkclock,   0, 1, 1 },
     { "lkname=",    &theme.lkname,    0, 1, 1 }, { "lkdim=",     &theme.lkdim,     0, 1, 0 },
     { "lkidle=",    &theme.lkidle,    0, 3, 0 },
 };

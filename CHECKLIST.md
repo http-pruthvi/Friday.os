@@ -169,6 +169,11 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-12 - Personalisation M7: Installer app + first-boot Setup wizard
+- Done: src/setup.c. "Installer" app (launcher, and Settings > Storage > Open Installer): Welcome, disk picker (never the boot disk), account (name, optional password), appearance/accent/wallpaper, time zone + keyboard, erase confirmation (red), progress (inst_step in poll), done + Restart. First-boot "Setup" wizard (a centred window, not true full-screen) opens once while /SYSTEM.CFG has no setup=1; every choice is applied live; Skip setup supported. Installer now writes darkmode= and setup=1 to the target. Keyboard: Enter/Tab, Up/Down in the disk list.
+- Verified in QEMU: wizard appears on a fresh image; clicks and live preview (Dark, green accent, Sunset); keyboard-only run saves user=Pruthvi and setup=1, wizard gone on next boot; Installer installed onto a second 600 MB SATA disk (about 60 s), target SYSTEM.CFG has user/wallpaper/accent/tz/kbd/darkmode/setup, and the target disk boots alone without the wizard.
+- NOT verified: password step end to end, UK/Dvorak or time-zone changes in the wizard, installing onto NVMe/USB disks, a failed install path, VirtualBox/real PC. Existing disks without setup=1 will show the wizard once.
+
 ### 2026-11-12 - Personalisation M6: pointer, sounds, lock screen, startup screen
 - Done: Accessibility: Pointer style (Classic/Inverted/Accent) and size (Normal/Large, 2x). Sound: System sounds master (gates every beep()), Click, Notification, Startup sound. Lock Screen: Show clock, Show user name (initial avatar + name), Background Dim/Dark, Lock when idle (Never/1/5/15 min, only with a password). Power: Startup screen Text/Logo (splash with progress bar). New integer settings are table-driven (`nkeys[]` in theme.c) and saved in /SYSTEM.CFG.
 - Verified in QEMU: pointer Accent+Large drawn and saved (cursor=2, cursorsz=1); Sound pane rows; lock screen shows clock/avatar/name (lock clock hidden when desktop big clock is already visible and background is Dim); build warning-free; boots with splash code.

@@ -240,6 +240,7 @@ void kmain(void) {
     splash_step(80);
     wm_launch(0);                      /* start with a terminal open */
     lock_boot();                       /* password set: start at the lock screen */
+    setup_first_boot();                /* first start of a fresh system: Setup wizard */
     wm_draw();
     gfx_flip();
     cursor_show(mouse.x, mouse.y);

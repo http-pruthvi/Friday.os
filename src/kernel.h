@@ -123,7 +123,7 @@ extern const char *const wp_names[WP_COUNT];
 bool wp_draw(int id, const char *file, int fit);      /* into fb.base; false = caller draws it */
 int  wp_list(char names[][16], int max);              /* pictures in /PICS */
 typedef struct { int accent, dark, dark_mode, wp, wpfit, radius, shadow, blur, topbar, docksz, dockhide, font, textsize, wclock, wsys, wcal, bigclk, iconsz,
-    cursor, cursorsz, snd, sndclick, sndnotify, sndstart, bootlogo, lkclock, lkname, lkdim, lkidle; char wpfile[20], user[24]; uint32_t blue, blue_d, win, sidebar, ink, ink2, pill, line; } theme_t;
+    cursor, cursorsz, snd, sndclick, sndnotify, sndstart, bootlogo, setup, lkclock, lkname, lkdim, lkidle; char wpfile[20], user[24]; uint32_t blue, blue_d, win, sidebar, ink, ink2, pill, line; } theme_t;
 extern theme_t theme;
 #define THEME_NACCENT 8
 extern const uint32_t theme_accents[THEME_NACCENT];
@@ -405,7 +405,7 @@ extern const uapp_t u_apps[];
 extern const int u_napps;
 void wm_launch_user(int i);
 
-enum { APP_TERMINAL = 0, APP_PAINT, APP_ABOUT, APP_TASKS, APP_FILES, APP_NOTEPAD, APP_BREAKOUT, APP_SETTINGS, APP_PHOTOS, APP_PLAYER, APP_BROWSER, APP_STORE, APP_WRITER, APP_SHEETS, APP_SLIDES, APP_CODE, NAPPS };
+enum { APP_TERMINAL = 0, APP_PAINT, APP_ABOUT, APP_TASKS, APP_FILES, APP_NOTEPAD, APP_BREAKOUT, APP_SETTINGS, APP_PHOTOS, APP_PLAYER, APP_BROWSER, APP_STORE, APP_WRITER, APP_SHEETS, APP_SLIDES, APP_CODE, APP_INSTALLER, NAPPS };
 extern const char *app_names[NAPPS];
 
 /* ---- audio: Intel AC97 + chiptune sequencer + WAV (audio.c) ---- */
@@ -547,6 +547,8 @@ window_t *app_about(int x, int y);
 window_t *app_tasks(int x, int y);
 window_t *app_breakout(int x, int y);
 window_t *app_settings(int x, int y);
+window_t *app_installer(int x, int y);
+void setup_first_boot(void);           /* opens the Setup wizard once (until setup=1 is saved) */
 window_t *app_browser(int x, int y, const char *url);                  /* url NULL = home page */
 window_t *app_player(int x, int y, uint32_t dir, const char *name);   /* name NULL = just open */
 window_t *app_photos(int x, int y, uint32_t dir, const char *name);   /* name NULL = first picture in /PICS */

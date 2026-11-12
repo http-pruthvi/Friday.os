@@ -233,7 +233,7 @@ static bool step_copy(void) {
 static bool write_config(void) {
     if (!mount(st.target)) return fail("target volume lost");
     char cfg[256];
-    int n = ksnprintf(cfg, sizeof cfg, "user=%s\nwallpaper=%d\naccent=%d\ntz=%d\nkbd=%d\ndark=%d\n", st.opt.user, st.opt.wallpaper, st.opt.accent, st.opt.tz_min, st.opt.kbd, st.opt.dark);
+    int n = ksnprintf(cfg, sizeof cfg, "user=%s\nwallpaper=%d\naccent=%d\ntz=%d\nkbd=%d\ndarkmode=%d\nsetup=1\n", st.opt.user, st.opt.wallpaper, st.opt.accent, st.opt.tz_min, st.opt.kbd, st.opt.dark);
     if (!fs_write_file(fs_root(), "SYSTEM.CFG", cfg, (uint32_t)n)) return fail("cannot write SYSTEM.CFG");
     if (st.opt.password[0]) lock_write_config(st.opt.password);
     mount(st.boot);
