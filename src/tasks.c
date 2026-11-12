@@ -25,7 +25,7 @@ static void tasks_draw(window_t *w, int cx, int cy) {
         char label[24];
         ksnprintf(label, sizeof label, "Run %s", proc_name(i));
         gfx_rrect(bx, cy + 8, BTN_W, BTN_H, 7, COL_ACC, 255);
-        gfx_text_c(&font_ui, bx + BTN_W / 2, cy + 12, label, 0x00FFFFFF);
+        gfx_text_c(&font_ui, bx + BTN_W / 2, cy + 12, label, 0x00FFFFFE);
     }
 
     /* process list */
@@ -50,7 +50,7 @@ static void tasks_draw(window_t *w, int cx, int cy) {
         gfx_text(&font_ui, cx + 260, y - 2, line, COL_INK2);
         if (info[i].user) {                                  /* kill button */
             gfx_rrect(cx + TK_W - 32, y, 22, 14, 7, COL_RED, 255);
-            gfx_text_c(&font_sm, cx + TK_W - 21, y - 1, "x", 0x00FFFFFF);
+            gfx_text_c(&font_sm, cx + TK_W - 21, y - 1, "x", 0x00FFFFFE);
         }
     }
 

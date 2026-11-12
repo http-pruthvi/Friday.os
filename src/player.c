@@ -61,7 +61,7 @@ static void pl_draw(window_t *w, int cx, int cy) {
     }
     if (!audio_ready()) {
         gfx_rrect(cx + 14, cy + 14, PW - 28, 84, 14, 0x00000000, 150);
-        gfx_text_c(&font_ub, cx + PW / 2, cy + 34, "No audio device found", 0x00FFFFFF);
+        gfx_text_c(&font_ub, cx + PW / 2, cy + 34, "No audio device found", 0x00FFFFFE);
         gfx_text_c(&font_ui, cx + PW / 2, cy + 58, "VirtualBox: Settings > Audio > Intel HD Audio or ICH AC97", 0x00D4DCEE);
     }
 

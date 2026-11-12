@@ -190,7 +190,7 @@ static void draw_depth_clock(void) {
     if (M >= 1 && M <= 12) {
         static const char *dn[7] = { "Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday" };
         ksnprintf(t, sizeof t, "%s, %d %s", dn[dow_of(Y, M, D)], D, month_names[M - 1]);
-        gfx_text_c(&font_med, ck_x + CK_W / 2, ck_y + CK_H - 22, t, 0x00FFFFFF);
+        gfx_text_c(&font_med, ck_x + CK_W / 2, ck_y + CK_H - 22, t, 0x00FFFFFE);
     }
     for (int y = ck_y; y < ck_y + CK_H; y++)                       /* put the foreground ridge back on top */
         for (int x = ck_x; x < ck_x + CK_W; x++) {
@@ -222,7 +222,7 @@ static void draw_clock(void) {
 static void draw_system(void) {
     char t[48];
     int x = WX + 16, y = SYS_Y + 12;
-    gfx_text(&font_ub, x, y, "Friday OS 0.5", 0x00FFFFFF);
+    gfx_text(&font_ub, x, y, "Friday OS 0.5", 0x00FFFFFE);
     uint64_t tot = mem_total_kb(), fr = mem_free_kb(), used = tot - fr;
     ksnprintf(t, sizeof t, "Memory  %lu / %lu MB", (unsigned long)(used / 1024), (unsigned long)(tot / 1024));
     gfx_text(&font_ui, x, y + 22, t, 0x00E6ECF8);
@@ -243,7 +243,7 @@ static void draw_calendar(void) {
     char t[32];
     int x = WX + 14, y = CAL_Y + 12;
     ksnprintf(t, sizeof t, "%s %d", month_names[M - 1], Y);
-    gfx_text(&font_ub, x + 2, y, t, 0x00FFFFFF);
+    gfx_text(&font_ub, x + 2, y, t, 0x00FFFFFE);
     static const char *hd[7] = { "M","T","W","T","F","S","S" };
     int cw = (CLK_S - 28) / 7;
     for (int i = 0; i < 7; i++) gfx_text_c(&font_sm, x + i * cw + cw / 2, y + 26, hd[i], i >= 5 ? 0x00FF9A94 : 0x00C8D4EC);
@@ -254,7 +254,7 @@ static void draw_calendar(void) {
         int px = x + col * cw + cw / 2, py = y + 46 + row * 22;
         if (d == D) gfx_circle(px, py + 8, 10, COL_ACC, 255);
         ksnprintf(t, sizeof t, "%d", d);
-        gfx_text_c(&font_sm, px, py + 1, t, d == D ? 0x00FFFFFF : (col >= 5 ? 0x00FFB8B3 : 0x00FFFFFF));
+        gfx_text_c(&font_sm, px, py + 1, t, d == D ? 0x00FFFFFF : (col >= 5 ? 0x00FFB8B3 : 0x00FFFFFE));
     }
 }
 
@@ -277,7 +277,7 @@ static void draw_desktop_icons(void) {
             gfx_rrect_v(ix + 6, y, 36, 48, 5, 0x00FFFFFF, 0x00E4E7EE, 255);
             for (int k = 0; k < 4; k++) gfx_rrect(ix + 12, y + 12 + k * 7, 24 - (k == 3 ? 8 : 0), 3, 1, 0x00B4BAC6, 255);
         }
-        gfx_text_shadow(&font_ui, x + 36 - gfx_text_w(&font_ui, di_name[i]) / 2, y + 54, di_name[i], 0x00FFFFFF);
+        gfx_text_shadow(&font_ui, x + 36 - gfx_text_w(&font_ui, di_name[i]) / 2, y + 54, di_name[i], 0x00FFFFFE);
     }
 }
 
@@ -489,7 +489,7 @@ static void draw_dock(void) {
         int tw = gfx_text_w(&font_ui, name) + 22;
         int tx = dk_x[hov] + dk_s[hov] / 2 - tw / 2, ty = dk_y0 - dk_s[hov] - 38;
         gfx_glass(tx, ty, tw, 26, 13, 0x00181C28, 120, 5);
-        gfx_text(&font_ui, tx + 11, ty + 4, name, 0x00FFFFFF);
+        gfx_text(&font_ui, tx + 11, ty + 4, name, 0x00FFFFFE);
     }
 }
 
@@ -506,7 +506,7 @@ static void draw_topbar(void) {
     gfx_glass(0, 0, SW, BAR_H, 0, 0x00161C2E, 110, 7);
     gfx_fill_rect_a(0, BAR_H - 1, SW, 1, 0x00FFFFFF, 36);
     gfx_rrect_v(10, 6, 16, 16, 5, 0x0064D2FF, 0x000A84FF, 255);
-    gfx_text(&font_ub, 34, 5, "Friday OS", 0x00FFFFFF);
+    gfx_text(&font_ub, 34, 5, "Friday OS", 0x00FFFFFE);
     static char t[40]; static uint64_t t_sec = ~0ULL;
     if (ticks / 100 != t_sec) {              /* CMOS port reads are slow: refresh once a second */
         t_sec = ticks / 100;
@@ -550,7 +550,7 @@ static void draw_notifications(void) {
         gfx_shadow(x, y, w, h, 14, 8, 50);
         gfx_glass(x, y, w, h, 14, 0x00181C28, 140, 8);
         gfx_rrect_v(x + 12, y + 13, 28, 28, 8, 0x0064D2FF, COL_INDIGO, 255);
-        gfx_text(&font_ub, x + 52, y + 9, nt[i].title, 0x00FFFFFF);
+        gfx_text(&font_ub, x + 52, y + 9, nt[i].title, 0x00FFFFFE);
         gfx_text(&font_ui, x + 52, y + 28, nt[i].body, 0x00D4DCEE);
         row++;
     }
@@ -576,7 +576,7 @@ static void draw_friday(void) {
     gfx_rrect(x, 3, tw, BAR_H - 6, 11, COL_INDIGO, 200);
     gfx_circle(x + 14, BAR_H / 2, r + 3, 0x0064D2FF, 70);
     gfx_circle(x + 14, BAR_H / 2, r, 0x00FFFFFF, 255);
-    gfx_text(&font_ui, x + 30, 5, t, 0x00FFFFFF);
+    gfx_text(&font_ui, x + 30, 5, t, 0x00FFFFFE);
 }
 
 /* ---------------------------------------------------------------- power menu */
@@ -590,7 +590,7 @@ static void draw_power_menu(void) {
         int iy = y + 8 + i * 34;
         bool hot = in_rect(mouse.x, mouse.y, x + 6, iy, w - 12, 30);
         if (hot) gfx_rrect(x + 6, iy, w - 12, 30, 8, COL_ACC, 255);
-        gfx_text(&font_ui, x + 20, iy + 7, items[i], 0x00FFFFFF);
+        gfx_text(&font_ui, x + 20, iy + 7, items[i], 0x00FFFFFE);
     }
 }
 
@@ -640,7 +640,7 @@ static void draw_launcher(void) {
     gfx_circle(bx + 24, by + 18, 4, 0x00606C86, 255);
     gfx_line(bx + 28, by + 22, bx + 33, by + 27, 0x00D8E0F0, 2);
     if (qlen) {
-        int ex = gfx_text(&font_med, bx + 46, by + 9, query, 0x00FFFFFF);
+        int ex = gfx_text(&font_med, bx + 46, by + 9, query, 0x00FFFFFE);
         if ((ticks / 50) % 2 == 0) gfx_fill_rect(ex + 2, by + 9, 2, 20, 0x0064D2FF);
     } else {
         gfx_text(&font_med, bx + 46, by + 9, "Search", 0x00A8B4CC);
@@ -657,7 +657,7 @@ static void draw_launcher(void) {
         if (hot || (i == 0 && qlen)) gfx_rrect(x - 20, y - 10, 104, 104, 18, 0x00FFFFFF, 40);
         if (lc_list[i] >= 2000) pkg_icon(x, y, 64, u_apps[lc_list[i] - 2000].name);
         else if (lc_list[i] >= 1000) pkg_icon(x, y, 64, pkg_title(lc_list[i] - 1000)); else draw_app_icon(lc_list[i], x, y, 64);
-        gfx_text_shadow(&font_ui, x + 32 - gfx_text_w(&font_ui, lc_name(lc_list[i])) / 2, y + 74, lc_name(lc_list[i]), 0x00FFFFFF);
+        gfx_text_shadow(&font_ui, x + 32 - gfx_text_w(&font_ui, lc_name(lc_list[i])) / 2, y + 74, lc_name(lc_list[i]), 0x00FFFFFE);
     }
     if (lc_max_scroll() > 0) {                                  /* scroll bar + count */
         int th = SH - LC_Y0 - 30, bh = th * lc_vis_rows() / ((lc_n + 5) / 6);

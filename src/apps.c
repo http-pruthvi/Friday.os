@@ -566,7 +566,7 @@ static void paint_draw(window_t *w, int cx, int cy) {
     if (p->msg[0] && ticks < p->msg_until) {
         int mw = gfx_text_w(&font_ui, p->msg) + 24;
         gfx_rrect(cx + P_W / 2 - mw / 2, cy + P_TOOL + P_H - 40, mw, 28, 14, 0x00000000, 190);
-        gfx_text_c(&font_ui, cx + P_W / 2, cy + P_TOOL + P_H - 33, p->msg, 0x00FFFFFF);
+        gfx_text_c(&font_ui, cx + P_W / 2, cy + P_TOOL + P_H - 33, p->msg, 0x00FFFFFE);
     }
 }
 
@@ -598,7 +598,7 @@ static void about_draw(window_t *w, int cx, int cy) {
     int cw = w->w - 2, ch = w->h - TITLE_H - 1;
     gfx_fill_rect(cx, cy, cw, ch, COL_WIN);
     gfx_rrect_v(cx + 20, cy + 18, 56, 56, 14, 0x0064D2FF, COL_ACC, 255);
-    gfx_text_c(&font_big, cx + 48, cy + 29, "F", 0x00FFFFFF);
+    gfx_text_c(&font_big, cx + 48, cy + 29, "F", 0x00FFFFFE);
     gfx_text(&font_med, cx + 92, cy + 22, "Friday OS", COL_INK);
     gfx_text(&font_ui, cx + 92, cy + 48, "Version 0.5  -  mouse-first 64-bit OS", COL_INK2);
     gfx_fill_rect(cx + 20, cy + 90, cw - 40, 1, COL_LINE);
