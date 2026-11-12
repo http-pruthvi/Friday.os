@@ -340,6 +340,7 @@ void gfx_blur_region(int x, int y, int w, int h, int r) {
 
 void gfx_glass(int x, int y, int w, int h, int r, uint32_t tint, int ta, int blur) {
     if (r > 24) r = 24;
+    if (set_reduce_t) { if (ta < 235) ta = 235; blur = 0; }
     static uint32_t sv[4][24 * 24];
     for (int j = 0; j < r; j++)
         for (int i = 0; i < r; i++) {

@@ -121,7 +121,7 @@ enum { WP_DEPTH = 0, WP_AURORA, WP_SAKURA, WP_CITY, WP_SUNSET, WP_STARS, WP_PICT
 extern const char *const wp_names[WP_COUNT];
 bool wp_draw(int id, const char *file, int fit);      /* into fb.base; false = caller draws it */
 int  wp_list(char names[][16], int max);              /* pictures in /PICS */
-typedef struct { int accent, dark, dark_mode, wp, wpfit; char wpfile[20]; uint32_t blue, blue_d, win, sidebar, ink, ink2, pill, line; } theme_t;
+typedef struct { int accent, dark, dark_mode, wp, wpfit; char wpfile[20], user[24]; uint32_t blue, blue_d, win, sidebar, ink, ink2, pill, line; } theme_t;
 extern theme_t theme;
 #define THEME_NACCENT 8
 extern const uint32_t theme_accents[THEME_NACCENT];
@@ -509,6 +509,13 @@ void inst_abort(void);
 bool inst_done(void); bool inst_failed(void); bool inst_running(void);
 const char *inst_message(void); int inst_percent(void);
 extern bool set_magnify, set_depth;     /* Settings app */
+extern bool set_notify, set_reduce_t;   /* notifications on; solid instead of glass */
+extern int  tz_min;                     /* minutes east of UTC; rtc_get/rtc_date return local time */
+int  kbd_layout_count(void);
+const char *kbd_layout_name(int i);
+int  kbd_layout(void);
+void kbd_set_layout(int l);
+void theme_set_wallpaper(int id, const char *file);
 void desk_rebuild(void);
 void wm_draw(void);
 void wm_damage_all(void);                              /* next frame: redraw everything */
@@ -535,7 +542,6 @@ window_t *app_about(int x, int y);
 window_t *app_tasks(int x, int y);
 window_t *app_breakout(int x, int y);
 window_t *app_settings(int x, int y);
-window_t *app_personalise(int x, int y);
 window_t *app_browser(int x, int y, const char *url);                  /* url NULL = home page */
 window_t *app_player(int x, int y, uint32_t dir, const char *name);   /* name NULL = just open */
 window_t *app_photos(int x, int y, uint32_t dir, const char *name);   /* name NULL = first picture in /PICS */

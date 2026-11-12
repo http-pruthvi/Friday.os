@@ -21,7 +21,7 @@ static int SW, SH;
 #define CAL_Y   (SYS_Y + SYS_H + 14)
 #define CAL_H   196
 
-bool set_magnify = true, set_depth = true;
+bool set_magnify = true, set_depth = true, set_notify = true, set_reduce_t = false;
 static bool launcher_open, power_open;
 static char query[24];
 static int  qlen;
@@ -534,6 +534,7 @@ static void draw_topbar(void) {
 static struct { char title[24], body[48]; uint64_t until; } nt[NN];
 
 void notify(const char *title, const char *body) {
+    if (!set_notify) return;
     for (int i = NN - 1; i > 0; i--) nt[i] = nt[i - 1];
     kstrcpy_n(nt[0].title, title, sizeof nt[0].title);
     kstrcpy_n(nt[0].body, body, sizeof nt[0].body);
