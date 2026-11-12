@@ -18,7 +18,7 @@ static const bool cat_gap_before[C_COUNT] = { 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1
 
 enum { H_NONE, H_CAT, H_SEARCH, H_DEPTH, H_MAGNIFY, H_NOTIF, H_DARK, H_ACCENT, H_WPB, H_WPP, H_WPFIT, H_PGL, H_PGR,
        H_LOCKSET, H_LOCKNOW, H_SYSPROT, H_VOL, H_TEST, H_SHUT, H_REBOOT, H_NAME, H_TZM, H_TZP, H_TZ0, H_KBD,
-       H_REDUCE_T, H_REDUCE_M };
+       H_REDUCE_T, H_REDUCE_M, H_RADIUS, H_SHADOW, H_BLUR, H_TOPBAR, H_DOCKSZ, H_DOCKHIDE };
 
 typedef struct { int x, y, w, h, id, v; } hit_t;
 typedef struct {
@@ -182,6 +182,25 @@ static void pane_appear(st_t *s, int x, int y, int w) {
         reg(s, cx - 12, cy - 12, 24, 24, H_ACCENT, i);
     }
     note(x, y + 2 * RH + 10, "Auto uses dark from 19:00 to 07:00. The accent colour is used for switches and selections.");
+    static const char *const rad_lab[4] = { "Square", "Small", "Medium", "Large" };
+    static const char *const shd_lab[3] = { "Off", "Soft", "Strong" };
+    static const char *const blr_lab[3] = { "Off", "Normal", "Strong" };
+    static const char *const bar_lab[3] = { "Glass", "Solid", "Clear" };
+    static const int rad_val[4] = { 0, 6, 12, 18 };
+    int rsel = 2; for (int i = 0; i < 4; i++) if (rad_val[i] == theme.radius) rsel = i;
+    y += 2 * RH + 34;
+    card(x, y, w, 2);
+    gfx_text(&font_ui, x + 16, y + 14, "Window corners", COL_INK);
+    segmented(s, x + w - 16 - 280, y + 8, 280, rad_lab, 4, rsel, H_RADIUS);
+    gfx_text(&font_ui, x + 16, y + RH + 14, "Window shadow", COL_INK);
+    segmented(s, x + w - 16 - 280, y + RH + 8, 280, shd_lab, 3, theme.shadow, H_SHADOW);
+    y += 2 * RH + 20;
+    card(x, y, w, 2);
+    gfx_text(&font_ui, x + 16, y + 14, "Glass blur", COL_INK);
+    segmented(s, x + w - 16 - 280, y + 8, 280, blr_lab, 3, theme.blur, H_BLUR);
+    gfx_text(&font_ui, x + 16, y + RH + 14, "Top bar", COL_INK);
+    segmented(s, x + w - 16 - 280, y + RH + 8, 280, bar_lab, 3, theme.topbar, H_TOPBAR);
+    note(x, y + 2 * RH + 10, "Glass blur Off makes the desktop faster on slow computers.");
 }
 
 static void pane_wall(st_t *s, int x, int y, int w) {
@@ -220,10 +239,14 @@ static void pane_wall(st_t *s, int x, int y, int w) {
 }
 
 static void pane_dock(st_t *s, int x, int y, int w) {
-    card(x, y, w, 2);
-    rowtxt(x, y, w, "Depth wallpaper (clock behind the mountains)", NULL); toggle(s, x, y, w, H_DEPTH, set_depth);
+    static const char *const dsz_lab[3] = { "Small", "Medium", "Large" };
+    card(x, y, w, 4);
+    gfx_text(&font_ui, x + 16, y + 14, "Dock icon size", COL_INK);
+    segmented(s, x + w - 16 - 240, y + 8, 240, dsz_lab, 3, theme.docksz, H_DOCKSZ);
     rowtxt(x, y + RH, w, "Magnify dock icons", NULL); toggle(s, x, y + RH, w, H_MAGNIFY, set_magnify);
-    note(x, y + 2 * RH + 10, "Depth only applies to the Depth wallpaper.");
+    rowtxt(x, y + 2 * RH, w, "Hide dock automatically", NULL); toggle(s, x, y + 2 * RH, w, H_DOCKHIDE, theme.dockhide);
+    rowtxt(x, y + 3 * RH, w, "Depth wallpaper (clock behind the mountains)", NULL); toggle(s, x, y + 3 * RH, w, H_DEPTH, set_depth);
+    note(x, y + 4 * RH + 10, "A hidden dock appears when the mouse touches the bottom edge. Depth only applies to the Depth wallpaper.");
 }
 
 static void pane_lock(st_t *s, int x, int y, int w) {
@@ -452,6 +475,12 @@ static void st_mouse(window_t *w, int lx, int ly, int buttons, int ev) {
         case H_TZP: tz_min += 30; if (tz_min > 840) tz_min = 840; theme_save(); break;
         case H_TZ0: tz_min = 0; theme_save(); break;
         case H_KBD: kbd_set_layout(h->v); theme_save(); break;
+        case H_RADIUS: { static const int rv[4] = { 0, 6, 12, 18 }; theme.radius = rv[h->v]; theme_save(); wm_damage_all(); break; }
+        case H_SHADOW: theme.shadow = h->v; theme_save(); wm_damage_all(); break;
+        case H_BLUR: theme.blur = h->v; theme_save(); wm_damage_all(); desk_rebuild(); break;
+        case H_TOPBAR: theme.topbar = h->v; theme_save(); wm_damage_all(); break;
+        case H_DOCKSZ: theme.docksz = h->v; theme_save(); wm_damage_all(); break;
+        case H_DOCKHIDE: theme.dockhide = !theme.dockhide; theme_save(); wm_damage_all(); break;
         case H_REDUCE_T: set_reduce_t = !set_reduce_t; theme_save(); wm_damage_all(); desk_rebuild(); break;
         }
         return;

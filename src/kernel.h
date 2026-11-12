@@ -121,7 +121,7 @@ enum { WP_DEPTH = 0, WP_AURORA, WP_SAKURA, WP_CITY, WP_SUNSET, WP_STARS, WP_PICT
 extern const char *const wp_names[WP_COUNT];
 bool wp_draw(int id, const char *file, int fit);      /* into fb.base; false = caller draws it */
 int  wp_list(char names[][16], int max);              /* pictures in /PICS */
-typedef struct { int accent, dark, dark_mode, wp, wpfit; char wpfile[20], user[24]; uint32_t blue, blue_d, win, sidebar, ink, ink2, pill, line; } theme_t;
+typedef struct { int accent, dark, dark_mode, wp, wpfit, radius, shadow, blur, topbar, docksz, dockhide; char wpfile[20], user[24]; uint32_t blue, blue_d, win, sidebar, ink, ink2, pill, line; } theme_t;
 extern theme_t theme;
 #define THEME_NACCENT 8
 extern const uint32_t theme_accents[THEME_NACCENT];

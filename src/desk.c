@@ -30,7 +30,8 @@ static int  hover_sig;
 /* dock items: 0 = launcher, 1.. = apps */
 #define NDOCK 15
 static const int dock_app[NDOCK] = { -1, APP_TERMINAL, APP_BROWSER, APP_FILES, APP_NOTEPAD, APP_WRITER, APP_SHEETS, APP_SLIDES, APP_PHOTOS, APP_PLAYER, APP_PAINT, APP_BREAKOUT, APP_TASKS, APP_SETTINGS, APP_ABOUT };
-#define ICON   44
+static const int dock_icon_px[3] = { 36, 44, 56 };
+#define ICON   (dock_icon_px[theme.docksz < 0 || theme.docksz > 2 ? 1 : theme.docksz])
 #define GAP    10
 #define DOCK_PAD 12
 
@@ -442,6 +443,7 @@ static void draw_app_icon(int kind, int x, int y, int s) {
 
 /* --------------------------------------------------------------------- dock */
 static int dk_x[NDOCK], dk_s[NDOCK], dk_y0, dk_bx, dk_bw, dk_by, dk_bh;
+static bool dk_visible = true;
 
 static void dock_layout(int mx, int my) {
     int total = 0;
@@ -464,9 +466,12 @@ static void dock_layout(int mx, int my) {
     int x = dk_bx + DOCK_PAD;
     for (int i = 0; i < NDOCK; i++) { dk_x[i] = x; x += dk_s[i] + GAP; }
     dk_y0 = dk_by + dk_bh - 11;                    /* icon bottoms sit here */
+    if (!theme.dockhide || my >= SH - 6) dk_visible = true;
+    else if (my < dk_by - 20) dk_visible = false;
 }
 
 static int dock_hit(int mx, int my) {
+    if (!dk_visible) return -1;
     if (!in_rect(mx, my, dk_bx - 6, SH - 150, dk_bw + 12, 150)) return -1;
     for (int i = 0; i < NDOCK; i++)
         if (mx >= dk_x[i] - GAP / 2 && mx < dk_x[i] + dk_s[i] + GAP / 2 && my >= dk_y0 - dk_s[i] - 6) return i;
@@ -475,6 +480,7 @@ static int dock_hit(int mx, int my) {
 
 static void draw_dock(void) {
     dock_layout(mouse.x, mouse.y);
+    if (!dk_visible) return;
     gfx_shadow(dk_bx, dk_by, dk_bw, dk_bh, 22, 10, 50);
     gfx_glass(dk_bx, dk_by, dk_bw, dk_bh, 22, 0x00FFFFFF, 46, 8);
     int hov = dock_hit(mouse.x, mouse.y);
@@ -503,21 +509,23 @@ static void draw_power_icon(int cx, int cy, uint32_t c) {
 }
 
 static void draw_topbar(void) {
-    gfx_glass(0, 0, SW, BAR_H, 0, 0x00161C2E, 110, 7);
+    if (theme.topbar == 1) gfx_fill_rect(0, 0, SW, BAR_H, 0x00161C2E);
+    else if (theme.topbar == 2) gfx_fill_rect_a(0, 0, SW, BAR_H, 0x00161C2E, 40);
+    else gfx_glass(0, 0, SW, BAR_H, 0, 0x00161C2E, 110, 7);
     gfx_fill_rect_a(0, BAR_H - 1, SW, 1, 0x00FFFFFF, 36);
     gfx_rrect_v(10, 6, 16, 16, 5, 0x0064D2FF, 0x000A84FF, 255);
     gfx_text(&font_ub, 34, 5, "Friday OS", 0x00FFFFFE);
-    static char t[40]; static uint64_t t_sec = ~0ULL;
+    static char dt[40], t[40]; static uint64_t t_sec = ~0ULL;
     if (ticks / 100 != t_sec) {              /* CMOS port reads are slow: refresh once a second */
         t_sec = ticks / 100;
         int h, m, s, Y, M, D;
         rtc_get(&h, &m, &s);
         rtc_date(&Y, &M, &D);
-        t[0] = 0;
+        dt[0] = 0;
         if (M >= 1 && M <= 12)
-            ksnprintf(t, sizeof t, "%s %d %s   %02d:%02d", dow_names[dow_of(Y, M, D)], D, month_names[M - 1], h, m);
+            ksnprintf(dt, sizeof dt, "%s %d %s   %02d:%02d", dow_names[dow_of(Y, M, D)], D, month_names[M - 1], h, m);
     }
-    if (t[0]) gfx_text(&font_ui, 112, 5, t, 0x00E8EEFA);
+    if (dt[0]) gfx_text(&font_ui, 112, 5, dt, 0x00E8EEFA);
     int px = SW - 24;
     bool hot = in_rect(mouse.x, mouse.y, px - 14, 0, 28, BAR_H) || power_open;
     if (hot) gfx_rrect(px - 14, 3, 28, BAR_H - 6, 8, 0x00FFFFFF, 60);
