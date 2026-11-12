@@ -71,6 +71,17 @@ static int num(const char *s) {
     return neg ? -v : v;
 }
 
+/* plain integer settings: key, field, min, max, default (add a row here + a Settings row; it is saved/loaded automatically) */
+static const struct { const char *key; int *p; int lo, hi, def; } nkeys[] = {
+    { "cursor=",    &theme.cursor,    0, 2, 0 }, { "cursorsz=",  &theme.cursorsz,  0, 1, 0 },
+    { "snd=",       &theme.snd,       0, 1, 1 }, { "sndclick=",  &theme.sndclick,  0, 1, 0 },
+    { "sndnotify=", &theme.sndnotify, 0, 1, 0 }, { "sndstart=",  &theme.sndstart,  0, 1, 0 },
+    { "bootlogo=",  &theme.bootlogo,  0, 1, 1 }, { "lkclock=",   &theme.lkclock,   0, 1, 1 },
+    { "lkname=",    &theme.lkname,    0, 1, 1 }, { "lkdim=",     &theme.lkdim,     0, 1, 0 },
+    { "lkidle=",    &theme.lkidle,    0, 3, 0 },
+};
+#define NNK ((int)(sizeof nkeys / sizeof nkeys[0]))
+
 static const char *const our_keys[] = { "accent=", "dark=", "darkmode=", "wallpaper=", "wpfit=", "wpfile=", "user=", "tz=", "kbd=",
     "depth=", "magnify=", "notify=", "reducet=", "radius=", "shadow=", "blur=", "topbar=", "docksz=", "dockhide=", "font=", "textsize=", "wclock=", "wsys=", "wcal=", "bigclk=", "iconsz=", 0 };
 
@@ -78,7 +89,8 @@ void theme_init(void) {
     theme.accent = 0; theme.dark = 0; theme.dark_mode = 0; theme.wp = 0; theme.wpfit = 0; theme.wpfile[0] = 0; theme.user[0] = 0;
     theme.radius = 12; theme.shadow = 1; theme.blur = 1; theme.topbar = 0; theme.docksz = 1; theme.dockhide = 0;
     theme.font = 0; theme.textsize = 0; theme.wclock = 1; theme.wsys = 1; theme.wcal = 1; theme.bigclk = 1; theme.iconsz = 2;
-    char buf[640];
+    for (int i = 0; i < NNK; i++) *nkeys[i].p = nkeys[i].def;
+    char buf[800];
     if (cfg_load(buf, sizeof buf)) {
         for (char *p = buf; *p; ) {
             char *nl = p; while (*nl && *nl != '\n') nl++;
@@ -108,6 +120,7 @@ void theme_init(void) {
             else if (!kstrncmp(p, "wcal=", 5)) theme.wcal = num(p + 5);
             else if (!kstrncmp(p, "bigclk=", 7)) theme.bigclk = num(p + 7);
             else if (!kstrncmp(p, "iconsz=", 7)) theme.iconsz = num(p + 7);
+            else for (int i = 0; i < NNK; i++) if (!kstrncmp(p, nkeys[i].key, kstrlen(nkeys[i].key))) { int v = num(p + kstrlen(nkeys[i].key)); *nkeys[i].p = v < nkeys[i].lo || v > nkeys[i].hi ? nkeys[i].def : v; }
             p = *nl ? nl + 1 : nl;
         }
     }
@@ -116,7 +129,7 @@ void theme_init(void) {
 
 /* rewrite SYSTEM.CFG: replace our keys, keep every other line */
 void theme_save(void) {
-    char old[640], out[800];
+    char old[800], out[1100];
     int n = 0;
     out[0] = 0;
     if (cfg_load(old, sizeof old)) {
@@ -125,6 +138,7 @@ void theme_save(void) {
             int len = (int)(nl - p);
             bool ours = false;
             for (int i = 0; our_keys[i]; i++) if (!kstrncmp(p, our_keys[i], kstrlen(our_keys[i]))) ours = true;
+            for (int i = 0; i < NNK; i++) if (!kstrncmp(p, nkeys[i].key, kstrlen(nkeys[i].key))) ours = true;
             if (!ours && len > 0 && n + len + 1 < 300) { memcpy(out + n, p, (size_t)len); n += len; out[n++] = '\n'; }
             p = *nl ? nl + 1 : nl;
         }
@@ -135,6 +149,7 @@ void theme_save(void) {
         set_depth ? 1 : 0, set_magnify ? 1 : 0, set_notify ? 1 : 0, set_reduce_t ? 1 : 0,
         theme.radius, theme.shadow, theme.blur, theme.topbar, theme.docksz, theme.dockhide ? 1 : 0,
         theme.font, theme.textsize, theme.wclock, theme.wsys, theme.wcal, theme.bigclk, theme.iconsz);
+    for (int i = 0; i < NNK; i++) n += ksnprintf(out + n, sizeof out - (size_t)n, "%s%d\n", nkeys[i].key, *nkeys[i].p);
     sysprot_unlock(+1);
     fs_write_file(fs_root(), "SYSTEM.CFG", out, (uint32_t)n);
     sysprot_unlock(-1);

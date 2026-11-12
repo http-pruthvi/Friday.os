@@ -169,6 +169,11 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-12 - Personalisation M6: pointer, sounds, lock screen, startup screen
+- Done: Accessibility: Pointer style (Classic/Inverted/Accent) and size (Normal/Large, 2x). Sound: System sounds master (gates every beep()), Click, Notification, Startup sound. Lock Screen: Show clock, Show user name (initial avatar + name), Background Dim/Dark, Lock when idle (Never/1/5/15 min, only with a password). Power: Startup screen Text/Logo (splash with progress bar). New integer settings are table-driven (`nkeys[]` in theme.c) and saved in /SYSTEM.CFG.
+- Verified in QEMU: pointer Accent+Large drawn and saved (cursor=2, cursorsz=1); Sound pane rows; lock screen shows clock/avatar/name (lock clock hidden when desktop big clock is already visible and background is Dim); build warning-free; boots with splash code.
+- NOT verified: any sound (QEMU has no audio), idle auto-lock timing, Dark lock background, Inverted pointer, splash appearance (too short to capture), VirtualBox/real PC.
+
 ### Settings: drop-downs instead of switches (2026-11-12)
 - DONE: every On/Off switch in Settings is now a drop-down select (Off / On): notifications, system file protection, dock magnify, hide dock, depth wallpaper, widgets, big clock, reduce transparency. Click opens a list under the box (Esc or a click outside closes it). The widget is generic (`dropdown()` in settings.c) and can be used for the multi-choice rows too.
 - VERIFIED (QEMU): list opens, picks apply and are saved (dock magnify Off -> magnify=0 in SYSTEM.CFG).

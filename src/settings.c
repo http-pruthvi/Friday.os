@@ -18,7 +18,8 @@ static const bool cat_gap_before[C_COUNT] = { 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1
 
 enum { H_NONE, H_CAT, H_SEARCH, H_DEPTH, H_MAGNIFY, H_NOTIF, H_DARK, H_ACCENT, H_WPB, H_WPP, H_WPFIT, H_PGL, H_PGR,
        H_LOCKSET, H_LOCKNOW, H_SYSPROT, H_VOL, H_TEST, H_SHUT, H_REBOOT, H_NAME, H_TZM, H_TZP, H_TZ0, H_KBD,
-       H_REDUCE_T, H_REDUCE_M, H_RADIUS, H_SHADOW, H_BLUR, H_TOPBAR, H_DOCKSZ, H_DOCKHIDE, H_DDOPEN, H_DDPICK, H_FONT, H_TEXTSZ, H_WCLOCK, H_WSYS, H_WCAL, H_BIGCLK, H_ICONSZ };
+       H_REDUCE_T, H_REDUCE_M, H_RADIUS, H_SHADOW, H_BLUR, H_TOPBAR, H_DOCKSZ, H_DOCKHIDE, H_DDOPEN, H_DDPICK, H_FONT, H_TEXTSZ, H_WCLOCK, H_WSYS, H_WCAL, H_BIGCLK, H_ICONSZ,
+       H_CURSOR, H_CURSORSZ, H_SND, H_SNDCLICK, H_SNDNOTIFY, H_SNDSTART, H_BOOTLOGO, H_LKCLOCK, H_LKNAME, H_LKDIM, H_LKIDLE };
 
 typedef struct { int x, y, w, h, id, v; } hit_t;
 typedef struct {
@@ -48,6 +49,9 @@ static void rowtxt(int x, int y, int w, const char *label, const char *val) {
 }
 
 static const char *const onoff[2] = { "Off", "On" };
+static const char *const cur_lab[3] = { "Classic", "Inverted", "Accent" }, *const cursz_lab[2] = { "Normal", "Large" };
+static const char *const lkbg_lab[2] = { "Dim", "Dark" }, *const lkidle_lab[4] = { "Never", "1 minute", "5 minutes", "15 minutes" };
+static const char *const boot_lab[2] = { "Text", "Logo" };
 
 static void dropdown(st_t *s, int rx, int y, int bw, int id, const char *const *opts, int n, int sel) {
     int bx = rx - bw, by = y + (RH - 26) / 2;
@@ -157,7 +161,7 @@ static void pane_display(st_t *s, int x, int y, int w) {
 
 static void pane_sound(st_t *s, int x, int y, int w) {
     char t[24];
-    card(x, y, w, 3);
+    card(x, y, w, 7);
     rowtxt(x, y, w, "Output device", audio_ready() ? audio_name() : "None");
     gfx_text(&font_ui, x + 16, y + RH + 14, "Volume", COL_INK);
     int sx = x + 120, sw = w - 120 - 70, sy = y + RH + 21, v = audio_volume();
@@ -170,7 +174,11 @@ static void pane_sound(st_t *s, int x, int y, int w) {
     gfx_text(&font_ui, x + w - 16 - gfx_text_w(&font_ui, t), y + RH + 14, t, COL_INK2);
     gfx_text(&font_ui, x + 16, y + 2 * RH + 14, "Test sound", COL_INK);
     button(s, x + w - 16, y + 2 * RH, "Play", H_TEST, 0);
-    if (!audio_ready()) note(x, y + 3 * RH + 10, "No supported sound card found (AC97 or Intel HD Audio).");
+    rowtxt(x, y + 3 * RH, w, "System sounds (beeps)", NULL); toggle(s, x, y + 3 * RH, w, H_SND, theme.snd);
+    rowtxt(x, y + 4 * RH, w, "Click sound", NULL);          toggle(s, x, y + 4 * RH, w, H_SNDCLICK, theme.sndclick);
+    rowtxt(x, y + 5 * RH, w, "Notification sound", NULL);   toggle(s, x, y + 5 * RH, w, H_SNDNOTIFY, theme.sndnotify);
+    rowtxt(x, y + 6 * RH, w, "Startup sound", NULL);        toggle(s, x, y + 6 * RH, w, H_SNDSTART, theme.sndstart);
+    if (!audio_ready()) note(x, y + 7 * RH + 10, "No supported sound card found (AC97 or Intel HD Audio).");
 }
 
 static void pane_notif(st_t *s, int x, int y, int w) {
@@ -281,14 +289,18 @@ static void pane_dock(st_t *s, int x, int y, int w) {
 }
 
 static void pane_lock(st_t *s, int x, int y, int w) {
-    card(x, y, w, 3);
+    card(x, y, w, 7);
     gfx_text(&font_ui, x + 16, y + (RH - 16) / 2, "Password", COL_INK);
     { const char *v = lock_has_password() ? "Set" : "Not set";
       int bx = button(s, x + w - 16, y, lock_has_password() ? "Change" : "Set", H_LOCKSET, 0);
       gfx_text(&font_ui, bx - 12 - gfx_text_w(&font_ui, v), y + (RH - 16) / 2, v, COL_INK2); }
     rowtxt(x, y + RH, w, "Lock now (Ctrl+Shift+L)", NULL); button(s, x + w - 16, y + RH, "Lock", H_LOCKNOW, 0);
     rowtxt(x, y + 2 * RH, w, "Lock at start", lock_has_password() ? "On" : "Off, needs a password");
-    note(x, y + 3 * RH + 10, "If you forget the password, delete LOCK.CFG from the disk (see CHECKLIST.md).");
+    rowtxt(x, y + 3 * RH, w, "Show clock", NULL);      toggle(s, x, y + 3 * RH, w, H_LKCLOCK, theme.lkclock);
+    rowtxt(x, y + 4 * RH, w, "Show user name", NULL);  toggle(s, x, y + 4 * RH, w, H_LKNAME, theme.lkname);
+    rowtxt(x, y + 5 * RH, w, "Background", NULL);      dropdown(s, x + w - 16, y + 5 * RH, 110, H_LKDIM, lkbg_lab, 2, theme.lkdim);
+    rowtxt(x, y + 6 * RH, w, "Lock when idle", NULL);  dropdown(s, x + w - 16, y + 6 * RH, 130, H_LKIDLE, lkidle_lab, 4, theme.lkidle);
+    note(x, y + 7 * RH + 10, "Clock shows when the background is Dark or the desktop clock is off. Idle lock needs a password.");
 }
 
 static void pane_privacy(st_t *s, int x, int y, int w) {
@@ -348,9 +360,11 @@ static void pane_lang(st_t *s, int x, int y, int w) {
 }
 
 static void pane_access(st_t *s, int x, int y, int w) {
-    card(x, y, w, 1);
+    card(x, y, w, 3);
     rowtxt(x, y, w, "Reduce transparency", NULL); toggle(s, x, y, w, H_REDUCE_T, set_reduce_t);
-    note(x, y + RH + 10, "Makes glass panels (widgets, dock, notifications) solid.");
+    rowtxt(x, y + RH, w, "Pointer style", NULL);     dropdown(s, x + w - 16, y + RH, 110, H_CURSOR, cur_lab, 3, theme.cursor);
+    rowtxt(x, y + 2 * RH, w, "Pointer size", NULL);  dropdown(s, x + w - 16, y + 2 * RH, 110, H_CURSORSZ, cursz_lab, 2, theme.cursorsz);
+    note(x, y + 3 * RH + 10, "Reduce transparency makes glass panels (widgets, dock, notifications) solid.");
 }
 
 static void pane_storage(st_t *s, int x, int y, int w) {
@@ -373,10 +387,11 @@ static void pane_storage(st_t *s, int x, int y, int w) {
 }
 
 static void pane_power(st_t *s, int x, int y, int w) {
-    card(x, y, w, 2);
+    card(x, y, w, 3);
+    rowtxt(x, y + 2 * RH, w, "Startup screen", NULL); dropdown(s, x + w - 16, y + 2 * RH, 110, H_BOOTLOGO, boot_lab, 2, theme.bootlogo);
     rowtxt(x, y, w, "Restart", NULL);   button(s, x + w - 16, y, "Restart", H_REBOOT, 0);
     rowtxt(x, y + RH, w, "Shut down", NULL); button(s, x + w - 16, y + RH, "Shut down", H_SHUT, 0);
-    note(x, y + 2 * RH + 10, "Close your files first. Unsaved work is lost.");
+    note(x, y + 3 * RH + 10, "Close your files first. Unsaved work is lost.");
 }
 
 static void pane_dev(st_t *s, int x, int y, int w) {
@@ -532,6 +547,17 @@ static void act(st_t *s, int id, int v, int lx) {
         case H_WSYS: theme.wsys = v; theme_save(); desk_rebuild(); break;
         case H_WCAL: theme.wcal = v; theme_save(); desk_rebuild(); break;
         case H_BIGCLK: theme.bigclk = v; theme_save(); desk_rebuild(); break;
+        case H_CURSOR: theme.cursor = v; theme_save(); break;
+        case H_CURSORSZ: theme.cursorsz = v; theme_save(); break;
+        case H_SND: theme.snd = v; theme_save(); break;
+        case H_SNDCLICK: theme.sndclick = v; theme_save(); break;
+        case H_SNDNOTIFY: theme.sndnotify = v; theme_save(); break;
+        case H_SNDSTART: theme.sndstart = v; theme_save(); break;
+        case H_BOOTLOGO: theme.bootlogo = v; theme_save(); break;
+        case H_LKCLOCK: theme.lkclock = v; theme_save(); wm_damage_all(); break;
+        case H_LKNAME: theme.lkname = v; theme_save(); wm_damage_all(); break;
+        case H_LKDIM: theme.lkdim = v; theme_save(); wm_damage_all(); break;
+        case H_LKIDLE: theme.lkidle = v; theme_save(); break;
         case H_ICONSZ: theme.iconsz = v; theme_save(); desk_rebuild(); break;
         case H_DOCKHIDE: theme.dockhide = v != 0; theme_save(); wm_damage_all(); break;
         case H_REDUCE_T: set_reduce_t = v != 0; theme_save(); wm_damage_all(); desk_rebuild(); break;

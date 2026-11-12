@@ -59,6 +59,12 @@ void lock_now(void) {
     mode = LK_LOCKED; reset_input(); msg = ""; fails = 0; wait_until = 0;
     wm_damage_all();
 }
+void lock_idle_check(void) {
+    static const int mins[4] = { 0, 1, 5, 15 };
+    if (!theme.lkidle || mode != LK_OFF) return;
+    load();
+    if (have_pw && ticks - last_input_tick > (uint64_t)mins[theme.lkidle] * 6000u) lock_now();
+}
 void lock_boot(void) { load(); if (have_pw) lock_now(); }
 void lock_set_password(void) { load(); mode = LK_SET1; reset_input(); msg = ""; wm_damage_all(); }
 
@@ -94,8 +100,22 @@ bool lock_key(int ch) {
 
 void lock_draw(void) {
     int W = (int)fb.width, H = (int)fb.height;
-    gfx_fill_rect_a(0, 0, W, H, 0x00101018, 120);
+    gfx_fill_rect_a(0, 0, W, H, 0x00101018, theme.lkdim ? 235 : 120);
     int tw;
+    if (theme.lkclock && (theme.lkdim || !theme.bigclk)) {      /* the desktop clock already shows through when it is on and the background is Dim */
+        int h, m, sec; rtc_get(&h, &m, &sec);
+        char tb[8]; ksnprintf(tb, sizeof tb, "%02d:%02d", h, m);
+        tw = gfx_text_w(&font_huge, tb);
+        gfx_text(&font_huge, (W - tw) / 2, H / 2 - 262, tb, 0x00FFFFFE);
+    }
+    if (theme.lkname) {
+        const char *nm = theme.user[0] ? theme.user : "Friday";
+        int ax = W / 2, ay = H / 2 - 125;
+        gfx_circle(ax, ay, 22, 0x00FFFFFF, 70);
+        char ini[2] = { nm[0] >= 'a' && nm[0] <= 'z' ? (char)(nm[0] - 32) : nm[0], 0 };
+        gfx_text(&font_med, ax - gfx_text_w(&font_med, ini) / 2, ay - 9, ini, 0x00FFFFFE);
+        gfx_text(&font_ub, ax - gfx_text_w(&font_ub, nm) / 2, H / 2 - 98, nm, 0x00FFFFFE);
+    }
     const char *title = mode == LK_LOCKED ? "Friday OS is locked" : mode == LK_SET1 ? "Choose a new password" : "Type it again to confirm";
     tw = gfx_text_w(&font_med, title);
     gfx_text(&font_med, (W - tw) / 2, H / 2 - 70, title, 0x00FFFFFE);

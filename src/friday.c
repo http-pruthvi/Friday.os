@@ -52,6 +52,7 @@ static void ack(void) {
 }
 
 void beep(int hz, int ms) {
+    if (!theme.snd || hz <= 0) return;
     uint32_t d = 1193180u / (uint32_t)hz;
     outb(0x43, 0xB6); outb(0x42, d & 255); outb(0x42, (d >> 8) & 255);
     outb(0x61, inb(0x61) | 3);
