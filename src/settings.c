@@ -19,7 +19,7 @@ static const bool cat_gap_before[C_COUNT] = { 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1
 enum { H_NONE, H_CAT, H_SEARCH, H_DEPTH, H_MAGNIFY, H_NOTIF, H_DARK, H_ACCENT, H_WPB, H_WPP, H_WPFIT, H_PGL, H_PGR,
        H_LOCKSET, H_LOCKNOW, H_SYSPROT, H_VOL, H_TEST, H_SHUT, H_REBOOT, H_NAME, H_TZM, H_TZP, H_TZ0, H_KBD,
        H_REDUCE_T, H_REDUCE_M, H_RADIUS, H_SHADOW, H_BLUR, H_TOPBAR, H_DOCKSZ, H_DOCKHIDE, H_DDOPEN, H_DDPICK, H_FONT, H_TEXTSZ, H_WCLOCK, H_WSYS, H_WCAL, H_BIGCLK, H_ICONSZ,
-       H_CURSOR, H_CURSORSZ, H_SND, H_SNDCLICK, H_SNDNOTIFY, H_SNDSTART, H_BOOTLOGO, H_LKCLOCK, H_LKNAME, H_LKDIM, H_LKIDLE };
+       H_CURSOR, H_CURSORSZ, H_SND, H_SNDCLICK, H_SNDNOTIFY, H_SNDSTART, H_BOOTLOGO, H_LKCLOCK, H_LKNAME, H_LKDIM, H_LKIDLE, H_INSTALLER };
 
 typedef struct { int x, y, w, h, id, v; } hit_t;
 typedef struct {
@@ -382,8 +382,9 @@ static void pane_storage(st_t *s, int x, int y, int w) {
     card(x, y, w, 2);
     ksnprintf(t, sizeof t, "%u MB", (unsigned)(mem_total_kb() / 1024)); rowtxt(x, y, w, "Memory (RAM)", t);
     ksnprintf(t, sizeof t, "%u MB", (unsigned)(mem_free_kb() / 1024));  rowtxt(x, y + RH, w, "Free memory", t);
-    note(x, y + 2 * RH + 10, "Use the Terminal command  install  to put Friday OS on another disk.");
-    (void)s;
+    y += 2 * RH + 24;
+    card(x, y, w, 1);
+    rowtxt(x, y, w, "Install Friday OS on another disk", NULL); button(s, x + w - 16, y, "Open Installer", H_INSTALLER, 0);
 }
 
 static void pane_power(st_t *s, int x, int y, int w) {
@@ -547,6 +548,7 @@ static void act(st_t *s, int id, int v, int lx) {
         case H_WSYS: theme.wsys = v; theme_save(); desk_rebuild(); break;
         case H_WCAL: theme.wcal = v; theme_save(); desk_rebuild(); break;
         case H_BIGCLK: theme.bigclk = v; theme_save(); desk_rebuild(); break;
+        case H_INSTALLER: wm_launch(APP_INSTALLER); break;
         case H_CURSOR: theme.cursor = v; theme_save(); break;
         case H_CURSORSZ: theme.cursorsz = v; theme_save(); break;
         case H_SND: theme.snd = v; theme_save(); break;
