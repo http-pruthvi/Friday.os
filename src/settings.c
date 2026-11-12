@@ -18,7 +18,7 @@ static const bool cat_gap_before[C_COUNT] = { 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1
 
 enum { H_NONE, H_CAT, H_SEARCH, H_DEPTH, H_MAGNIFY, H_NOTIF, H_DARK, H_ACCENT, H_WPB, H_WPP, H_WPFIT, H_PGL, H_PGR,
        H_LOCKSET, H_LOCKNOW, H_SYSPROT, H_VOL, H_TEST, H_SHUT, H_REBOOT, H_NAME, H_TZM, H_TZP, H_TZ0, H_KBD,
-       H_REDUCE_T, H_REDUCE_M, H_RADIUS, H_SHADOW, H_BLUR, H_TOPBAR, H_DOCKSZ, H_DOCKHIDE, H_FONT, H_TEXTSZ, H_WCLOCK, H_WSYS, H_WCAL, H_BIGCLK, H_ICONSZ };
+       H_REDUCE_T, H_REDUCE_M, H_RADIUS, H_SHADOW, H_BLUR, H_TOPBAR, H_DOCKSZ, H_DOCKHIDE, H_DDOPEN, H_DDPICK, H_FONT, H_TEXTSZ, H_WCLOCK, H_WSYS, H_WCAL, H_BIGCLK, H_ICONSZ };
 
 typedef struct { int x, y, w, h, id, v; } hit_t;
 typedef struct {
@@ -27,6 +27,8 @@ typedef struct {
     char names[NPIC * 4][16];
     char search[16]; int slen;
     bool edit_name; char ebuf[24]; int elen;
+    int open;                                   /* id of the drop-down whose list is open (0 = none) */
+    int ov_x, ov_y, ov_w, ov_n, ov_sel; const char *const *ov_opts;
 } st_t;
 
 /* ---- drawing helpers ---- */
@@ -45,11 +47,21 @@ static void rowtxt(int x, int y, int w, const char *label, const char *val) {
     if (val) { int tw = gfx_text_w(&font_ui, val); gfx_text(&font_ui, x + w - 16 - tw, y + (RH - 16) / 2, val, COL_INK2); }
 }
 
-static void toggle(st_t *s, int x, int y, int w, int id, bool on) {            /* right-aligned in a row */
-    int tx = x + w - 16 - 40, ty = y + (RH - 22) / 2;
-    gfx_rrect(tx, ty, 40, 22, 11, on ? COL_ACC : 0x00D0D3D9, 255);
-    gfx_circle(tx + (on ? 29 : 11), ty + 11, 9, 0x00FFFFFE, 255);
-    reg(s, tx, ty, 40, 22, id, 0);
+static const char *const onoff[2] = { "Off", "On" };
+
+static void dropdown(st_t *s, int rx, int y, int bw, int id, const char *const *opts, int n, int sel) {
+    int bx = rx - bw, by = y + (RH - 26) / 2;
+    gfx_rrect(bx, by, bw, 26, 7, 0x00F3F4F6, 255);
+    gfx_rrect_border(bx, by, bw, 26, 7, 0x00000000, s->open == id ? 90 : 45);
+    gfx_text(&font_ui, bx + 12, by + 5, opts[sel], COL_INK);
+    int cx = bx + bw - 16, cy = by + 13;                                         /* chevron */
+    gfx_line(cx - 4, cy - 2, cx, cy + 2, COL_INK2, 2); gfx_line(cx, cy + 2, cx + 4, cy - 2, COL_INK2, 2);
+    reg(s, bx, by, bw, 26, H_DDOPEN, id);
+    if (s->open == id) { s->ov_x = bx; s->ov_y = by + 30; s->ov_w = bw; s->ov_opts = opts; s->ov_n = n; s->ov_sel = sel; }
+}
+
+static void toggle(st_t *s, int x, int y, int w, int id, bool on) {            /* On / Off drop-down, right-aligned in a row */
+    dropdown(s, x + w - 16, y, 84, id, onoff, 2, on ? 1 : 0);
 }
 
 static int button(st_t *s, int rx, int y, const char *label, int id, int v) {   /* right edge at rx; returns left edge */
@@ -415,7 +427,7 @@ static void st_draw(window_t *w, int cx, int cy) {
 
 static void st_draw2(window_t *w, int cx, int cy) {
     st_t *s = w->priv;
-    s->nh = 0;
+    s->nh = 0; s->ov_n = 0;
     gfx_fill_rect(cx, cy, SB_W, SW_H, COL_SIDEBAR);
     gfx_fill_rect(cx + SB_W, cy, SW_W - SB_W, SW_H, COL_WIN);
     gfx_fill_rect(cx + SB_W, cy, 1, SW_H, COL_LINE);
@@ -457,6 +469,20 @@ static void st_draw2(window_t *w, int cx, int cy) {
     case C_DEV:       pane_dev(s, px, py, pw); break;
     default:          pane_about(s, px, py, pw); break;
     }
+    if (s->open && s->ov_n) {                                  /* drop-down list on top of everything */
+        int lh = 28, mh = s->ov_n * lh + 8, my = s->ov_y;
+        if (my + mh > cy + SW_H - 6) my = s->ov_y - 34 - mh;
+        gfx_shadow(s->ov_x, my, s->ov_w, mh, 8, 10, 60);
+        gfx_rrect(s->ov_x, my, s->ov_w, mh, 8, 0x00FFFFFF, 255);
+        gfx_rrect_border(s->ov_x, my, s->ov_w, mh, 8, 0x00000000, 50);
+        for (int i = 0; i < s->ov_n; i++) {
+            int ry = my + 4 + i * lh;
+            if (i == s->ov_sel) gfx_rrect(s->ov_x + 4, ry, s->ov_w - 8, lh - 2, 6, 0x00E9ECF1, 255);
+            gfx_text(&font_ui, s->ov_x + 12, ry + 6, s->ov_opts[i], COL_INK);
+            if (i == s->ov_sel) { int kx = s->ov_x + s->ov_w - 22, ky = ry + 13; gfx_line(kx, ky, kx + 3, ky + 4, COL_ACC, 2); gfx_line(kx + 3, ky + 4, kx + 9, ky - 4, COL_ACC, 2); }
+            reg(s, s->ov_x + 4, ry, s->ov_w - 8, lh - 2, H_DDPICK, i);
+        }
+    } else s->open = 0;
     /* hit rects are stored in window-content coordinates */
     for (int i = 0; i < s->nh; i++) { s->hit[i].x -= cx; s->hit[i].y -= cy; }
 }
@@ -469,29 +495,23 @@ static void set_volume_from(st_t *s, int lx) {
         }
 }
 
-static void st_mouse(window_t *w, int lx, int ly, int buttons, int ev) {
-    st_t *s = w->priv;
-    if (ev == 2 || !(buttons & 1)) { if (ev == 2) s->drag = 0; if (!s->drag) return; }
-    if (s->drag == H_VOL) { set_volume_from(s, lx); return; }
-    if (ev != 1) return;
-    for (int i = 0; i < s->nh; i++) {
-        hit_t *h = &s->hit[i];
-        if (lx < h->x || lx >= h->x + h->w || ly < h->y || ly >= h->y + h->h) continue;
-        switch (h->id) {
-        case H_CAT: s->cat = h->v; s->edit_name = false; if (s->cat == C_WALL) { s->npics = wp_list(s->names, NPIC * 4); s->page = 0; } break;
-        case H_DEPTH: set_depth = !set_depth; theme_save(); desk_rebuild(); break;
-        case H_MAGNIFY: set_magnify = !set_magnify; theme_save(); break;
-        case H_NOTIF: set_notify = !set_notify; theme_save(); break;
-        case H_DARK: theme.dark_mode = h->v; theme_apply(); theme_save(); wm_damage_all(); break;
-        case H_ACCENT: theme.accent = h->v; theme_apply(); theme_save(); break;
-        case H_WPB: theme_set_wallpaper(h->v, NULL); break;
-        case H_WPP: theme_set_wallpaper(WP_PICTURE, s->names[h->v]); break;
-        case H_WPFIT: theme.wpfit = h->v; theme_apply(); theme_save(); break;
+static void act(st_t *s, int id, int v, int lx) {
+    switch (id) {
+        case H_DDOPEN: s->open = s->open == v ? 0 : v; break;
+        case H_CAT: s->cat = v; s->edit_name = false; if (s->cat == C_WALL) { s->npics = wp_list(s->names, NPIC * 4); s->page = 0; } break;
+        case H_DEPTH: set_depth = v != 0; theme_save(); desk_rebuild(); break;
+        case H_MAGNIFY: set_magnify = v != 0; theme_save(); break;
+        case H_NOTIF: set_notify = v != 0; theme_save(); break;
+        case H_DARK: theme.dark_mode = v; theme_apply(); theme_save(); wm_damage_all(); break;
+        case H_ACCENT: theme.accent = v; theme_apply(); theme_save(); break;
+        case H_WPB: theme_set_wallpaper(v, NULL); break;
+        case H_WPP: theme_set_wallpaper(WP_PICTURE, s->names[v]); break;
+        case H_WPFIT: theme.wpfit = v; theme_apply(); theme_save(); break;
         case H_PGL: if (s->page > 0) s->page--; break;
         case H_PGR: if ((s->page + 1) * NPIC < s->npics) s->page++; break;
         case H_LOCKSET: lock_set_password(); break;
         case H_LOCKNOW: lock_now(); break;
-        case H_SYSPROT: sysprot_set(!sysprot_enabled()); break;
+        case H_SYSPROT: sysprot_set(v != 0); break;
         case H_VOL: s->drag = H_VOL; set_volume_from(s, lx); break;
         case H_TEST: audio_play_tune(0); break;
         case H_SHUT: power_shutdown(); break;
@@ -500,22 +520,42 @@ static void st_mouse(window_t *w, int lx, int ly, int buttons, int ev) {
         case H_TZM: tz_min -= 30; if (tz_min < -720) tz_min = -720; theme_save(); break;
         case H_TZP: tz_min += 30; if (tz_min > 840) tz_min = 840; theme_save(); break;
         case H_TZ0: tz_min = 0; theme_save(); break;
-        case H_KBD: kbd_set_layout(h->v); theme_save(); break;
-        case H_RADIUS: { static const int rv[4] = { 0, 6, 12, 18 }; theme.radius = rv[h->v]; theme_save(); wm_damage_all(); break; }
-        case H_SHADOW: theme.shadow = h->v; theme_save(); wm_damage_all(); break;
-        case H_BLUR: theme.blur = h->v; theme_save(); wm_damage_all(); desk_rebuild(); break;
-        case H_TOPBAR: theme.topbar = h->v; theme_save(); wm_damage_all(); break;
-        case H_DOCKSZ: theme.docksz = h->v; theme_save(); wm_damage_all(); break;
-        case H_FONT: theme.font = h->v; theme_save(); wm_damage_all(); desk_rebuild(); break;
-        case H_TEXTSZ: theme.textsize = h->v; theme_save(); wm_damage_all(); desk_rebuild(); break;
-        case H_WCLOCK: theme.wclock = h->v; theme_save(); desk_rebuild(); break;
-        case H_WSYS: theme.wsys = !theme.wsys; theme_save(); desk_rebuild(); break;
-        case H_WCAL: theme.wcal = !theme.wcal; theme_save(); desk_rebuild(); break;
-        case H_BIGCLK: theme.bigclk = !theme.bigclk; theme_save(); desk_rebuild(); break;
-        case H_ICONSZ: theme.iconsz = h->v; theme_save(); desk_rebuild(); break;
-        case H_DOCKHIDE: theme.dockhide = !theme.dockhide; theme_save(); wm_damage_all(); break;
-        case H_REDUCE_T: set_reduce_t = !set_reduce_t; theme_save(); wm_damage_all(); desk_rebuild(); break;
+        case H_KBD: kbd_set_layout(v); theme_save(); break;
+        case H_RADIUS: { static const int rv[4] = { 0, 6, 12, 18 }; theme.radius = rv[v]; theme_save(); wm_damage_all(); break; }
+        case H_SHADOW: theme.shadow = v; theme_save(); wm_damage_all(); break;
+        case H_BLUR: theme.blur = v; theme_save(); wm_damage_all(); desk_rebuild(); break;
+        case H_TOPBAR: theme.topbar = v; theme_save(); wm_damage_all(); break;
+        case H_DOCKSZ: theme.docksz = v; theme_save(); wm_damage_all(); break;
+        case H_FONT: theme.font = v; theme_save(); wm_damage_all(); desk_rebuild(); break;
+        case H_TEXTSZ: theme.textsize = v; theme_save(); wm_damage_all(); desk_rebuild(); break;
+        case H_WCLOCK: theme.wclock = v; theme_save(); desk_rebuild(); break;
+        case H_WSYS: theme.wsys = v; theme_save(); desk_rebuild(); break;
+        case H_WCAL: theme.wcal = v; theme_save(); desk_rebuild(); break;
+        case H_BIGCLK: theme.bigclk = v; theme_save(); desk_rebuild(); break;
+        case H_ICONSZ: theme.iconsz = v; theme_save(); desk_rebuild(); break;
+        case H_DOCKHIDE: theme.dockhide = v != 0; theme_save(); wm_damage_all(); break;
+        case H_REDUCE_T: set_reduce_t = v != 0; theme_save(); wm_damage_all(); desk_rebuild(); break;
         }
+}
+
+static void st_mouse(window_t *w, int lx, int ly, int buttons, int ev) {
+    st_t *s = w->priv;
+    if (ev == 2 || !(buttons & 1)) { if (ev == 2) s->drag = 0; if (!s->drag) return; }
+    if (s->drag == H_VOL) { set_volume_from(s, lx); return; }
+    if (ev != 1) return;
+    if (s->open) {                                              /* an open list takes the click first */
+        int ctl = s->open;
+        s->open = 0;
+        for (int i = 0; i < s->nh; i++) {
+            hit_t *h = &s->hit[i];
+            if (h->id == H_DDPICK && lx >= h->x && lx < h->x + h->w && ly >= h->y && ly < h->y + h->h) { act(s, ctl, h->v, lx); break; }
+        }
+        return;
+    }
+    for (int i = 0; i < s->nh; i++) {
+        hit_t *h = &s->hit[i];
+        if (lx < h->x || lx >= h->x + h->w || ly < h->y || ly >= h->y + h->h) continue;
+        act(s, h->id, h->v, lx);
         return;
     }
 }
@@ -529,6 +569,7 @@ static void st_key(window_t *w, int ch) {
         else if (ch >= 32 && ch < 127 && s->elen < 20) { s->ebuf[s->elen++] = (char)ch; s->ebuf[s->elen] = 0; }
         return;
     }
+    if (s->open) { if (ch == 27) s->open = 0; return; }
     if (ch == 8) { if (s->slen > 0) s->search[--s->slen] = 0; }
     else if (ch == 27) { s->slen = 0; s->search[0] = 0; }
     else if (ch >= 32 && ch < 127 && s->slen < 14) { s->search[s->slen++] = (char)ch; s->search[s->slen] = 0; }
