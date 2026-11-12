@@ -122,7 +122,8 @@ enum { WP_DEPTH = 0, WP_AURORA, WP_SAKURA, WP_CITY, WP_SUNSET, WP_STARS, WP_PICT
 extern const char *const wp_names[WP_COUNT];
 bool wp_draw(int id, const char *file, int fit);      /* into fb.base; false = caller draws it */
 int  wp_list(char names[][16], int max);              /* pictures in /PICS */
-typedef struct { int accent, dark, dark_mode, wp, wpfit, radius, shadow, blur, topbar, docksz, dockhide, font, textsize, wclock, wsys, wcal, bigclk, iconsz; char wpfile[20], user[24]; uint32_t blue, blue_d, win, sidebar, ink, ink2, pill, line; } theme_t;
+typedef struct { int accent, dark, dark_mode, wp, wpfit, radius, shadow, blur, topbar, docksz, dockhide, font, textsize, wclock, wsys, wcal, bigclk, iconsz,
+    cursor, cursorsz, snd, sndclick, sndnotify, sndstart, bootlogo, lkclock, lkname, lkdim, lkidle; char wpfile[20], user[24]; uint32_t blue, blue_d, win, sidebar, ink, ink2, pill, line; } theme_t;
 extern theme_t theme;
 #define THEME_NACCENT 8
 extern const uint32_t theme_accents[THEME_NACCENT];
@@ -517,6 +518,9 @@ const char *kbd_layout_name(int i);
 int  kbd_layout(void);
 void kbd_set_layout(int l);
 void theme_set_wallpaper(int id, const char *file);
+void splash_step(int pct);             /* boot logo: progress 0..100 (no-op when the logo is off) */
+extern uint64_t last_input_tick;       /* any key / mouse event (idle lock) */
+void lock_idle_check(void);
 void desk_rebuild(void);
 void wm_draw(void);
 void wm_damage_all(void);                              /* next frame: redraw everything */

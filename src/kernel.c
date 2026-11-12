@@ -116,29 +116,54 @@ static const char *cursor_art[CUR_H] = {
     "            ",
 };
 
-static uint32_t under[CUR_W * CUR_H];
-static int cur_x = -1, cur_y = -1;     /* where the cursor is currently drawn */
+static uint32_t under[CUR_W * CUR_H * 4];
+static int cur_x = -1, cur_y = -1, cur_s = 1;   /* where the cursor is drawn, and its scale when drawn */
 
 static void cursor_hide(void) {
     if (cur_x < 0) return;
-    for (int y = 0; y < CUR_H; y++)
-        for (int x = 0; x < CUR_W; x++)
-            if (cursor_art[y][x] != ' ')
-                gfx_hw_put(cur_x + x, cur_y + y, under[y * CUR_W + x]);
+    int S = cur_s, W = CUR_W * S;
+    for (int y = 0; y < CUR_H * S; y++)
+        for (int x = 0; x < W; x++)
+            if (cursor_art[y / S][x / S] != ' ')
+                gfx_hw_put(cur_x + x, cur_y + y, under[y * W + x]);
     cur_x = -1;
 }
 
 static void cursor_show(int px, int py) {
-    for (int y = 0; y < CUR_H; y++)
-        for (int x = 0; x < CUR_W; x++)
-            under[y * CUR_W + x] = gfx_hw_get(px + x, py + y);
-    for (int y = 0; y < CUR_H; y++)
-        for (int x = 0; x < CUR_W; x++) {
-            char c = cursor_art[y][x];
-            if (c == '#') gfx_hw_put(px + x, py + y, 0x00000000);
-            else if (c == '.') gfx_hw_put(px + x, py + y, 0x00FFFFFF);
+    int S = theme.cursorsz ? 2 : 1, W = CUR_W * S;
+    uint32_t edge = 0x00000000, fill = 0x00FFFFFF;                 /* Classic */
+    if (theme.cursor == 1) { edge = 0x00FFFFFF; fill = 0x00000000; }   /* Inverted */
+    else if (theme.cursor == 2) fill = theme.blue;                     /* Accent */
+    for (int y = 0; y < CUR_H * S; y++)
+        for (int x = 0; x < W; x++)
+            under[y * W + x] = gfx_hw_get(px + x, py + y);
+    for (int y = 0; y < CUR_H * S; y++)
+        for (int x = 0; x < W; x++) {
+            char c = cursor_art[y / S][x / S];
+            if (c == '#') gfx_hw_put(px + x, py + y, edge);
+            else if (c == '.') gfx_hw_put(px + x, py + y, fill);
         }
-    cur_x = px; cur_y = py;
+    cur_x = px; cur_y = py; cur_s = S;
+}
+
+/* ---------------- boot splash ---------------- */
+uint64_t last_input_tick;
+
+void splash_step(int pct) {
+    int W = (int)fb.width, H = (int)fb.height;
+    gfx_fill_rect(0, 0, W, H, 0x00101018);
+    const char *name = "Friday OS";
+    if (theme.bootlogo) {
+        gfx_circle(W / 2, H / 2 - 40, 34, theme.blue, 255);
+        gfx_circle(W / 2, H / 2 - 40, 20, 0x00101018, 255);
+        gfx_circle(W / 2, H / 2 - 40, 8, 0x00FFFFFF, 255);
+        gfx_text(&font_med, (W - gfx_text_w(&font_med, name)) / 2, H / 2 + 20, name, 0x00FFFFFE);
+        gfx_rrect(W / 2 - 80, H / 2 + 64, 160, 4, 2, 0x00FFFFFF, 50);
+        gfx_rrect(W / 2 - 80, H / 2 + 64, pct * 160 / 100 > 4 ? pct * 160 / 100 : 4, 4, 2, 0x00FFFFFF, 220);
+    } else {
+        gfx_text(&font_ui, (W - gfx_text_w(&font_ui, name)) / 2, H / 2 - 8, name, 0x00C8C8D0);
+    }
+    gfx_flip();
 }
 
 /* ---------------- entry ---------------- */
@@ -199,7 +224,9 @@ void kmain(void) {
     struct limine_framebuffer *f = fb_request.response->framebuffers[0];
     gfx_init((volatile uint32_t *)f->address, (uint32_t)f->width, (uint32_t)f->height,
              (uint32_t)(f->pitch / 4));
+    splash_step(15);
     wm_init();
+    splash_step(40);
 
     pic_init();
     pit_init(100);
@@ -210,12 +237,15 @@ void kmain(void) {
     if (mouse_init()) serial_puts("mouse ready\n");
     else              serial_puts("PS/2 mouse init failed\n");
 
+    splash_step(80);
     wm_launch(0);                      /* start with a terminal open */
     lock_boot();                       /* password set: start at the lock screen */
     wm_draw();
     gfx_flip();
     cursor_show(mouse.x, mouse.y);
     __asm__ volatile ("sti");
+    last_input_tick = ticks;
+    if (theme.sndstart) beep(660, 150);
     xhci_init();                       /* USB keyboard/mouse (needs the timer running) */
 
     uint64_t last_blink = ticks / 50;
@@ -228,18 +258,23 @@ void kmain(void) {
         while (mouse_pop(&ev)) {          /* process every queued event in order */
             moved = true;
             mx = ev.x; my = ev.y;
+            last_input_tick = ticks;
+            { static int pb; if ((ev.buttons & 1) && !(pb & 1) && theme.sndclick) beep(1800, 8); pb = ev.buttons; }
             if (wm_mouse(ev.x, ev.y, ev.buttons, ev.dz)) dirty = true;
         }
 
         int k;
-        while ((k = kbd_get()) >= 0)
+        while ((k = kbd_get()) >= 0) {
+            last_input_tick = ticks;
             if (wm_key(k)) { dirty = true; wm_damage_all(); }
+        }
 
         if (friday_poll()) { dirty = true; wm_damage_all(); }
         if (gui_pump()) { dirty = true; wm_damage_all(); }
         audio_poll();
         net_poll_bg();
         xhci_poll();
+        lock_idle_check();
         if (theme_tick()) { dirty = true; wm_damage_all(); }
         static uint64_t anim_t;
         if ((wm_animating() || friday_status()) && ticks >= anim_t + 3) { anim_t = ticks; dirty = true; wm_damage_all(); }

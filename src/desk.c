@@ -578,6 +578,7 @@ static struct { char title[24], body[48]; uint64_t until; } nt[NN];
 
 void notify(const char *title, const char *body) {
     if (!set_notify) return;
+    if (theme.sndnotify) beep(1320, 70);
     for (int i = NN - 1; i > 0; i--) nt[i] = nt[i - 1];
     kstrcpy_n(nt[0].title, title, sizeof nt[0].title);
     kstrcpy_n(nt[0].body, body, sizeof nt[0].body);
