@@ -36,6 +36,11 @@ void theme_apply(void) {
     if (theme.accent < 0 || theme.accent >= THEME_NACCENT) theme.accent = 0;
     if (theme.wp < 0 || theme.wp >= WP_COUNT) theme.wp = 0;
     if (theme.wpfit < 0 || theme.wpfit > 3) theme.wpfit = 0;
+    if (theme.radius < 0 || theme.radius > 24) theme.radius = 12;
+    if (theme.shadow < 0 || theme.shadow > 2) theme.shadow = 1;
+    if (theme.blur < 0 || theme.blur > 2) theme.blur = 1;
+    if (theme.topbar < 0 || theme.topbar > 2) theme.topbar = 0;
+    if (theme.docksz < 0 || theme.docksz > 2) theme.docksz = 1;
     uint32_t a = theme_accents[theme.accent];
     theme.blue = a;
     theme.blue_d = mix(0x00000000, a, 20);
@@ -63,10 +68,11 @@ static int num(const char *s) {
 }
 
 static const char *const our_keys[] = { "accent=", "dark=", "darkmode=", "wallpaper=", "wpfit=", "wpfile=", "user=", "tz=", "kbd=",
-    "depth=", "magnify=", "notify=", "reducet=", 0 };
+    "depth=", "magnify=", "notify=", "reducet=", "radius=", "shadow=", "blur=", "topbar=", "docksz=", "dockhide=", 0 };
 
 void theme_init(void) {
     theme.accent = 0; theme.dark = 0; theme.dark_mode = 0; theme.wp = 0; theme.wpfit = 0; theme.wpfile[0] = 0; theme.user[0] = 0;
+    theme.radius = 12; theme.shadow = 1; theme.blur = 1; theme.topbar = 0; theme.docksz = 1; theme.dockhide = 0;
     char buf[640];
     if (cfg_load(buf, sizeof buf)) {
         for (char *p = buf; *p; ) {
@@ -84,6 +90,12 @@ void theme_init(void) {
             else if (!kstrncmp(p, "magnify=", 8)) set_magnify = num(p + 8) != 0;
             else if (!kstrncmp(p, "notify=", 7)) set_notify = num(p + 7) != 0;
             else if (!kstrncmp(p, "reducet=", 8)) set_reduce_t = num(p + 8) != 0;
+            else if (!kstrncmp(p, "radius=", 7)) theme.radius = num(p + 7);
+            else if (!kstrncmp(p, "shadow=", 7)) theme.shadow = num(p + 7);
+            else if (!kstrncmp(p, "blur=", 5)) theme.blur = num(p + 5);
+            else if (!kstrncmp(p, "topbar=", 7)) theme.topbar = num(p + 7);
+            else if (!kstrncmp(p, "docksz=", 7)) theme.docksz = num(p + 7);
+            else if (!kstrncmp(p, "dockhide=", 9)) theme.dockhide = num(p + 9) != 0;
             p = *nl ? nl + 1 : nl;
         }
     }
@@ -106,9 +118,10 @@ void theme_save(void) {
         }
     }
     n += ksnprintf(out + n, sizeof out - (size_t)n,
-        "accent=%d\ndarkmode=%d\nwallpaper=%d\nwpfit=%d\nwpfile=%s\nuser=%s\ntz=%d\nkbd=%d\ndepth=%d\nmagnify=%d\nnotify=%d\nreducet=%d\n",
+        "accent=%d\ndarkmode=%d\nwallpaper=%d\nwpfit=%d\nwpfile=%s\nuser=%s\ntz=%d\nkbd=%d\ndepth=%d\nmagnify=%d\nnotify=%d\nreducet=%d\nradius=%d\nshadow=%d\nblur=%d\ntopbar=%d\ndocksz=%d\ndockhide=%d\n",
         theme.accent, theme.dark_mode, theme.wp, theme.wpfit, theme.wpfile, theme.user, tz_min, kbd_layout(),
-        set_depth ? 1 : 0, set_magnify ? 1 : 0, set_notify ? 1 : 0, set_reduce_t ? 1 : 0);
+        set_depth ? 1 : 0, set_magnify ? 1 : 0, set_notify ? 1 : 0, set_reduce_t ? 1 : 0,
+        theme.radius, theme.shadow, theme.blur, theme.topbar, theme.docksz, theme.dockhide ? 1 : 0);
     sysprot_unlock(+1);
     fs_write_file(fs_root(), "SYSTEM.CFG", out, (uint32_t)n);
     sysprot_unlock(-1);

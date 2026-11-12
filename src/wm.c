@@ -141,7 +141,8 @@ static void draw_window(window_t *w, bool focused) {
         if (w->draw) w->draw(w, w->x + 1, w->y + TITLE_H);
         return;
     }
-    gfx_shadow(w->x, w->y, w->w, w->h, 12, focused ? 16 : 10, focused ? 70 : 40);
+    if (theme.shadow == 1) gfx_shadow(w->x, w->y, w->w, w->h, theme.radius, focused ? 16 : 10, focused ? 70 : 40);
+    else if (theme.shadow == 2) gfx_shadow(w->x, w->y, w->w, w->h, theme.radius, focused ? 28 : 18, focused ? 120 : 80);
 
     bool dk = theme.dark && !theme_dark_skip(w->title);
     if (dk) theme_dark_begin();
@@ -165,7 +166,7 @@ static void draw_window(window_t *w, bool focused) {
     if (dk) { theme_dark_end(); theme_dark_filter(surf, w->w, w->w, w->h); }
     gfx_surface_pop();
 
-    gfx_blit_round(w->x, w->y, w->w, w->h, surf, 12);
+    gfx_blit_round(w->x, w->y, w->w, w->h, surf, theme.radius);
     gfx_rrect_border(w->x, w->y, w->w, w->h, 12, 0x00000000, focused ? 60 : 36);
 }
 

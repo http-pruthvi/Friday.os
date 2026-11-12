@@ -169,6 +169,15 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### Personalise M4: windows, glass, top bar, dock (2026-11-12)
+- DONE (all in Settings > Appearance and Desktop & Dock, saved in /SYSTEM.CFG): window corner radius (Square/Small/Medium/Large), window shadow (Off/Soft/Strong), glass blur (Off/Normal/Strong; Off is faster on slow PCs), top bar (Glass/Solid/Clear), dock icon size (Small/Medium/Large), hide dock automatically (shows when the mouse touches the bottom edge).
+- FIXED: top bar date showed "RAM xx MB" after the first frame (shared text buffer).
+- VERIFIED (QEMU): corners Large, shadow Strong, blur Off, top bar Solid, dock Large, auto-hide hides and re-shows; settings persist across reboot.
+- NOT verified: VirtualBox; Strong blur on slow machines; dock Large with many windows.
+- NOT done: dock position (left/right), button style, window animations.
+- RULE: every new feature with options gets a row in the matching Settings pane (see PERSONALISE_PLAN.md).
+
+
 ### New Settings app, Apple/Windows style (2026-11-12)
 - DONE: `src/settings.c` rewritten: left sidebar (search box + 18 categories with small mono icons) and a detail pane of neutral white cards. Accent colour only on switches/selections. Replaces the old Personalise window.
 - Panes: Network (status, MAC, IP, mask, router, DNS), Bluetooth (honestly "not available"), Display (resolution), Sound (volume slider, test), Notifications (on/off), Appearance (Light/Dark/Auto + 8 accent dots), Wallpaper (6 built-in + /PICS + fit), Desktop & Dock (depth wallpaper, dock magnify), Lock Screen (password, lock now), Privacy & Security (system file protection), Users (name, editable), Date & Time (time zone in 30 min steps, applied to every clock/date), Language & Region (keyboard layouts US / UK / Dvorak), Accessibility (reduce transparency), Storage (disks + RAM), Power (restart / shut down), Developer (voice bridge), About.
