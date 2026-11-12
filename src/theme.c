@@ -21,6 +21,8 @@ static uint32_t mix(uint32_t a, uint32_t b, int pa) {           /* pa% of a over
 static bool no_rebuild;
 void theme_apply(void) {
     if (theme.accent < 0 || theme.accent >= THEME_NACCENT) theme.accent = 0;
+    if (theme.wp < 0 || theme.wp >= WP_COUNT) theme.wp = 0;
+    if (theme.wpfit < 0 || theme.wpfit > 3) theme.wpfit = 0;
     uint32_t a = theme_accents[theme.accent];
     theme.blue = a;
     theme.blue_d = mix(0x00000000, a, 20);
@@ -52,13 +54,16 @@ static int num(const char *s) {
 }
 
 void theme_init(void) {
-    theme.accent = 0; theme.dark = 0;
+    theme.accent = 0; theme.dark = 0; theme.wp = 0; theme.wpfit = 0; theme.wpfile[0] = 0;
     char buf[512];
     if (cfg_load(buf, sizeof buf)) {
         for (char *p = buf; *p; ) {
             char *nl = p; while (*nl && *nl != '\n') nl++;
             if (!kstrncmp(p, "accent=", 7)) theme.accent = num(p + 7);
             else if (!kstrncmp(p, "dark=", 5)) theme.dark = num(p + 5) ? 1 : 0;
+            else if (!kstrncmp(p, "wallpaper=", 10)) theme.wp = num(p + 10);
+            else if (!kstrncmp(p, "wpfit=", 6)) theme.wpfit = num(p + 6);
+            else if (!kstrncmp(p, "wpfile=", 7)) { int k = 0; for (p += 7; p < nl && k < 19; p++) theme.wpfile[k++] = *p; theme.wpfile[k] = 0; }
             p = *nl ? nl + 1 : nl;
         }
     }
@@ -74,60 +79,132 @@ void theme_save(void) {
         for (char *p = old; *p; ) {
             char *nl = p; while (*nl && *nl != '\n') nl++;
             int len = (int)(nl - p);
-            bool ours = !kstrncmp(p, "accent=", 7) || !kstrncmp(p, "dark=", 5);
+            bool ours = !kstrncmp(p, "accent=", 7) || !kstrncmp(p, "dark=", 5) || !kstrncmp(p, "wallpaper=", 10) || !kstrncmp(p, "wpfit=", 6) || !kstrncmp(p, "wpfile=", 7);
             if (!ours && len > 0 && n + len + 1 < 400) { memcpy(out + n, p, (size_t)len); n += len; out[n++] = '\n'; }
             p = *nl ? nl + 1 : nl;
         }
     }
-    n += ksnprintf(out + n, sizeof out - (size_t)n, "accent=%d\ndark=%d\n", theme.accent, theme.dark);
+    n += ksnprintf(out + n, sizeof out - (size_t)n, "accent=%d\ndark=%d\nwallpaper=%d\nwpfit=%d\nwpfile=%s\n", theme.accent, theme.dark, theme.wp, theme.wpfit, theme.wpfile);
     sysprot_unlock(+1);
     fs_write_file(fs_root(), "SYSTEM.CFG", out, (uint32_t)n);
     sysprot_unlock(-1);
 }
 
-/* ---- Personalise window ---- */
+/* ---- Personalise window: tabs Colour / Wallpaper ---- */
 #define PW_W 460
-#define PW_H 330
+#define PW_H 350
+#define NPIC 8
+typedef struct { int tab; char names[NPIC * 4][16]; int n, page; } pers_t;
 
-static void pw_draw(window_t *w, int cx, int cy) {
-    (void)w;
-    gfx_fill_rect(cx, cy, PW_W, PW_H, COL_SIDEBAR);
-    gfx_text(&font_med, cx + 18, cy + 14, "Accent colour", COL_INK);
+static const uint32_t wp_top[WP_COUNT - 1] = { 0x001B2552, 0x002D3E61, 0x007A6FC4, 0x000B0B2E, 0x003A1C71, 0x00050818 };
+static const uint32_t wp_bot[WP_COUNT - 1] = { 0x00F2A38C, 0x004BA0BC, 0x00FFE3E8, 0x00E0509A, 0x00FFAF7B, 0x004B3B8F };
+
+static void pill_btn(int x, int y, int w, int h, const char *t, bool on) {
+    gfx_rrect(x, y, w, h, h / 2, on ? COL_ACC : 0x00FFFFFF, 255);
+    if (!on) gfx_rrect_border(x, y, w, h, h / 2, 0x00000000, 30);
+    gfx_text(&font_ub, x + w / 2 - gfx_text_w(&font_ub, t) / 2, y + h / 2 - 8, t, on ? 0x00FFFFFF : 0x001D1D1F);
+}
+
+static void tab_colour(int cx, int cy) {
+    gfx_text(&font_med, cx + 18, cy + 46, "Accent colour", COL_INK);
     for (int i = 0; i < THEME_NACCENT; i++) {
-        int x = cx + 22 + i * 52, y = cy + 52;
+        int x = cx + 22 + i * 52, y = cy + 82;
         if (i == theme.accent) gfx_circle(x + 20, y + 20, 23, COL_INK, 255);
         gfx_circle(x + 20, y + 20, 20, theme_accents[i], 255);
         int tw = gfx_text_w(&font_sm, theme_accent_names[i]);
         gfx_text(&font_sm, x + 20 - tw / 2, y + 48, theme_accent_names[i], COL_INK2);
     }
-    gfx_rrect(cx + 14, cy + 124, PW_W - 28, 110, 12, 0x00FFFFFF, 255);
-    gfx_rrect_border(cx + 14, cy + 124, PW_W - 28, 110, 12, 0x00000000, 30);
-    gfx_text(&font_ub, cx + 30, cy + 134, "Preview", 0x001D1D1F);
-    gfx_rrect(cx + 30, cy + 164, 110, 30, 15, COL_ACC, 255);
-    gfx_text(&font_ub, cx + 30 + 55 - gfx_text_w(&font_ub, "Button") / 2, cy + 171, "Button", 0x00FFFFFF);
-    gfx_rrect(cx + 156, cy + 164, 130, 30, 15, COL_PILL, 255);
-    gfx_text(&font_ub, cx + 156 + 65 - gfx_text_w(&font_ub, "Selected") / 2, cy + 171, "Selected", COL_ACC);
-    gfx_fill_rect(cx + 30, cy + 210, 240, 6, COL_LINE);
-    gfx_fill_rect(cx + 30, cy + 210, 150, 6, COL_ACC);
-    gfx_text(&font_ui, cx + 18, cy + 252, "Wallpaper, dark mode, window style and fonts follow.", COL_INK2);
-    gfx_text(&font_ui, cx + 18, cy + 272, "Saved in /SYSTEM.CFG and applied at every boot.", COL_INK2);
+    gfx_rrect(cx + 14, cy + 154, PW_W - 28, 110, 12, 0x00FFFFFF, 255);
+    gfx_rrect_border(cx + 14, cy + 154, PW_W - 28, 110, 12, 0x00000000, 30);
+    gfx_text(&font_ub, cx + 30, cy + 164, "Preview", 0x001D1D1F);
+    gfx_rrect(cx + 30, cy + 194, 110, 30, 15, COL_ACC, 255);
+    gfx_text(&font_ub, cx + 30 + 55 - gfx_text_w(&font_ub, "Button") / 2, cy + 201, "Button", 0x00FFFFFF);
+    gfx_rrect(cx + 156, cy + 194, 130, 30, 15, COL_PILL, 255);
+    gfx_text(&font_ub, cx + 156 + 65 - gfx_text_w(&font_ub, "Selected") / 2, cy + 201, "Selected", COL_ACC);
+    gfx_fill_rect(cx + 30, cy + 240, 240, 6, COL_LINE);
+    gfx_fill_rect(cx + 30, cy + 240, 150, 6, COL_ACC);
+    gfx_text(&font_ui, cx + 18, cy + 282, "Dark mode, window style and fonts follow.", COL_INK2);
+    gfx_text(&font_ui, cx + 18, cy + 302, "Saved in /SYSTEM.CFG and applied at every boot.", COL_INK2);
 }
 
-static void pw_mouse(window_t *w, int lx, int ly, int buttons, int ev) {
-    (void)w; (void)buttons;
-    if (ev != 1 || ly < 52 || ly > 100) return;
-    int i = (lx - 22) / 52;
-    if (i < 0 || i >= THEME_NACCENT || ((lx - 22) % 52) > 42) return;
-    theme.accent = i;
+static void tab_wall(pers_t *p, int cx, int cy) {
+    gfx_text(&font_med, cx + 18, cy + 42, "Built-in", COL_INK);
+    for (int i = 0; i < WP_COUNT - 1; i++) {
+        int x = cx + 14 + (i % 3) * 146, y = cy + 68 + (i / 3) * 62;
+        gfx_rrect(x, y, 136, 54, 10, wp_top[i], 255);
+        for (int r = 8; r < 46; r++) gfx_fill_rect(x + 2, y + r, 132, 1, gfx_lerp(wp_top[i], wp_bot[i], r - 8, 38));
+        gfx_rrect_border(x, y, 136, 54, 10, i == theme.wp ? COL_ACC : 0x00000000, i == theme.wp ? 255 : 40);
+        if (i == theme.wp) gfx_rrect_border(x + 1, y + 1, 134, 52, 9, COL_ACC, 255);
+        gfx_text(&font_sm, x + 8, y + 36, wp_names[i], 0x00FFFFFF);
+    }
+    gfx_text(&font_med, cx + 18, cy + 196, "My pictures  (/PICS)", COL_INK);
+    if (p->n > NPIC) {
+        gfx_text(&font_ub, cx + PW_W - 62, cy + 198, "<", COL_INK);
+        gfx_text(&font_ub, cx + PW_W - 30, cy + 198, ">", COL_INK);
+    }
+    if (!p->n) gfx_text(&font_ui, cx + 18, cy + 226, "No pictures. Put .PNG / .JPG / .BMP files in /PICS", COL_INK2);
+    for (int k = 0; k < NPIC; k++) {
+        int i = p->page * NPIC + k;
+        if (i >= p->n) break;
+        int x = cx + 14 + (k % 4) * 108, y = cy + 222 + (k / 4) * 30;
+        pill_btn(x, y, 100, 24, p->names[i], theme.wp == WP_PICTURE && !kstrcmp(theme.wpfile, p->names[i]));
+    }
+    static const char *fits[4] = { "Fill", "Fit", "Stretch", "Center" };
+    for (int i = 0; i < 4; i++) pill_btn(cx + 14 + i * 108, cy + 292, 100, 26, fits[i], theme.wpfit == i);
+}
+
+static void pw_draw(window_t *w, int cx, int cy) {
+    pers_t *p = w->priv;
+    gfx_fill_rect(cx, cy, PW_W, PW_H, COL_SIDEBAR);
+    pill_btn(cx + 14, cy + 8, 100, 26, "Colour", p->tab == 0);
+    pill_btn(cx + 122, cy + 8, 100, 26, "Wallpaper", p->tab == 1);
+    if (p->tab == 0) tab_colour(cx, cy); else tab_wall(p, cx, cy);
+}
+
+static void set_wp(int id, const char *file) {
+    theme.wp = id;
+    if (file) kstrcpy_n(theme.wpfile, file, sizeof theme.wpfile);
+    if (id == WP_DEPTH) set_depth = true;
     theme_apply();
     theme_save();
 }
 
+static void pw_mouse(window_t *w, int lx, int ly, int buttons, int ev) {
+    pers_t *p = w->priv; (void)buttons;
+    if (ev != 1) return;
+    if (ly >= 8 && ly < 34) {
+        if (lx >= 14 && lx < 114) p->tab = 0;
+        else if (lx >= 122 && lx < 222) { p->tab = 1; p->n = wp_list(p->names, NPIC * 4); p->page = 0; }
+        return;
+    }
+    if (p->tab == 0) {
+        if (ly < 82 || ly > 130) return;
+        int i = (lx - 22) / 52;
+        if (i < 0 || i >= THEME_NACCENT || ((lx - 22) % 52) > 42) return;
+        theme.accent = i; theme_apply(); theme_save();
+        return;
+    }
+    if (ly >= 68 && ly < 68 + 2 * 62) {
+        int col = (lx - 14) / 146, row = (ly - 68) / 62;
+        if (lx >= 14 && col < 3 && (lx - 14) % 146 < 136 && (ly - 68) % 62 < 54 && col + row * 3 < WP_COUNT - 1) set_wp(col + row * 3, NULL);
+    } else if (ly >= 194 && ly < 218 && p->n > NPIC) {
+        if (lx >= PW_W - 70 && lx < PW_W - 44 && p->page > 0) p->page--;
+        else if (lx >= PW_W - 38 && (p->page + 1) * NPIC < p->n) p->page++;
+    } else if (ly >= 222 && ly < 222 + 60) {
+        int col = (lx - 14) / 108, row = (ly - 222) / 30, i = p->page * NPIC + row * 4 + col;
+        if (lx >= 14 && col < 4 && (lx - 14) % 108 < 100 && (ly - 222) % 30 < 24 && i < p->n) set_wp(WP_PICTURE, p->names[i]);
+    } else if (ly >= 292 && ly < 318) {
+        int col = (lx - 14) / 108;
+        if (lx >= 14 && col < 4 && (lx - 14) % 108 < 100) { theme.wpfit = col; if (theme.wp == WP_PICTURE) theme_apply(); theme_save(); }
+    }
+}
+
 window_t *app_personalise(int x, int y) {
     window_t *w = kzalloc(sizeof *w);
-    if (!w) return NULL;
+    pers_t *p = kzalloc(sizeof *p);
+    if (!w || !p) { kfree(w); kfree(p); return NULL; }
     w->x = x; w->y = y; w->w = PW_W + 2; w->h = PW_H + TITLE_H + 1;
     kstrcpy_n(w->title, "Personalise", sizeof w->title);
-    w->draw = pw_draw; w->mouse = pw_mouse;
+    w->draw = pw_draw; w->mouse = pw_mouse; w->priv = p;
     return w;
 }
