@@ -12,10 +12,36 @@ void kbd_set_mods(bool s, bool c) { ushift = s; uctrl = c; }
 static bool ext;                       /* saw 0xE0 prefix */
 
 /* scancode set 1 (the PS/2 controller translates set 2 to this by default) */
-static const char normal_map[0x3A] =
+static const char us_n[0x3A] =
     "\0\033" "1234567890-=\b\t" "qwertyuiop[]\n\0" "asdfghjkl;'`\0\\" "zxcvbnm,./\0*\0 ";
-static const char shift_map[0x3A] =
+static const char us_s[0x3A] =
     "\0\033" "!@#$%^&*()_+\b\t" "QWERTYUIOP{}\n\0" "ASDFGHJKL:\"~\0|" "ZXCVBNM<>?\0*\0 ";
+
+static char normal_map[0x3A], shift_map[0x3A];
+static int layout; static bool lay_ok;
+static const char *const lay_name[] = { "US English (QWERTY)", "UK English", "Dvorak" };
+int kbd_layout_count(void) { return 3; }
+const char *kbd_layout_name(int i) { return i >= 0 && i < 3 ? lay_name[i] : "?"; }
+int kbd_layout(void) { return layout; }
+static void put(int sc0, const char *n, const char *sh) {
+    for (int i = 0; n[i]; i++) { normal_map[sc0 + i] = n[i]; shift_map[sc0 + i] = sh[i]; }
+}
+void kbd_set_layout(int l) {
+    if (l < 0 || l > 2) l = 0;
+    uint64_t fl = irq_save();
+    for (int i = 0; i < 0x3A; i++) { normal_map[i] = us_n[i]; shift_map[i] = us_s[i]; }
+    if (l == 1) {                                  /* UK: " on 2, @ on ', # key (no pound sign: font is ASCII) */
+        shift_map[0x03] = '"'; shift_map[0x28] = '@'; shift_map[0x04] = '#';
+        normal_map[0x2B] = '#'; shift_map[0x2B] = '~';
+    } else if (l == 2) {                           /* Dvorak */
+        put(0x10, "',.pyfgcrl/=", "\"<>PYFGCRL?+");
+        put(0x1E, "aoeuidhtns-", "AOEUIDHTNS_");
+        put(0x2C, ";qjkxbmwvz", ":QJKXBMWVZ");
+        put(0x0C, "[]", "{}");
+    }
+    layout = l; lay_ok = true;
+    irq_restore(fl);
+}
 
 static void push(uint16_t c) {
     uint32_t next = (q_head + 1) % QSIZE;
@@ -38,6 +64,7 @@ void kbd_init(void) {
 }
 
 void kbd_irq_c(void) {
+    if (!lay_ok) kbd_set_layout(layout);
     uint8_t status = inb(0x64);
     if ((status & 0x01) && !(status & 0x20)) {
         uint8_t sc = inb(0x60);

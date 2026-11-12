@@ -169,6 +169,14 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### New Settings app, Apple/Windows style (2026-11-12)
+- DONE: `src/settings.c` rewritten: left sidebar (search box + 18 categories with small mono icons) and a detail pane of neutral white cards. Accent colour only on switches/selections. Replaces the old Personalise window.
+- Panes: Network (status, MAC, IP, mask, router, DNS), Bluetooth (honestly "not available"), Display (resolution), Sound (volume slider, test), Notifications (on/off), Appearance (Light/Dark/Auto + 8 accent dots), Wallpaper (6 built-in + /PICS + fit), Desktop & Dock (depth wallpaper, dock magnify), Lock Screen (password, lock now), Privacy & Security (system file protection), Users (name, editable), Date & Time (time zone in 30 min steps, applied to every clock/date), Language & Region (keyboard layouts US / UK / Dvorak), Accessibility (reduce transparency), Storage (disks + RAM), Power (restart / shut down), Developer (voice bridge), About.
+- New in the kernel: time zone (`tz_min`, rtc_get/rtc_date return local time), keyboard layouts (kbd.c), reduce-transparency flag (gfx_glass), notification switch, user name. All saved in /SYSTEM.CFG (accent, darkmode, wallpaper, wpfit, wpfile, user, tz, kbd, depth, magnify, notify, reducet; unknown lines are kept).
+- VERIFIED (QEMU): all 18 panes render; time zone +6:00 shifts the clock and survives a reboot; name edit; Dvorak typing (qwerty keys give ',.pyf); wallpaper/dark/accent still work.
+- NOT verified: VirtualBox/real PC; sound slider and Test sound (QEMU has no audio device); Restart/Shut down buttons (not clicked); reduce transparency visually; UK layout; no 12/24 hour switch yet (clock is 24 h); Wi-Fi and Bluetooth do not exist in the OS (the panes say so).
+
+
 ### Personalise M3: dark mode (2026-11-12)
 - DONE: Appearance Light / Dark / Auto (dark 19:00-07:00 by RTC) in Personalise > Colour; saved as `darkmode=` in /SYSTEM.CFG (installer's `dark=` is still read).
 - HOW: every window is drawn with the LIGHT palette, then `theme_dark_filter()` ("smart invert") maps the window surface: neutral greys inverted, light pastels darkened keeping hue, saturated colours kept, white text on buttons kept (marker `COL_TXT_W` 0x00FFFFFE, plus a short-run heuristic), tinted near-black kept. So ALL apps (also your u_*.c) get dark mode with no code change. Apps skipped (already dark or picture-based): Terminal, Photos, Pixel Art, Browser, Music, Piano, Sound Lab, Breakout, Snake, Tetris, 2048, Minesweeper, Chess, Code (list `no_dark[]` in theme.c).

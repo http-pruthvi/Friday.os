@@ -69,7 +69,8 @@ int ksnprintf(char *buf, size_t n, const char *fmt, ...) {
 /* ---------------- RTC ---------------- */
 static uint8_t cmos(uint8_t r) { outb(0x70, r); io_wait(); return inb(0x71); }
 
-void rtc_get(int *h, int *m, int *s) {
+int tz_min;
+static void rtc_raw(int *h, int *m, int *s) {
     for (int i = 0; i < 10000 && (cmos(0x0A) & 0x80); i++) {}
     uint8_t sec = cmos(0x00), min = cmos(0x02), hr = cmos(0x04), b = cmos(0x0B);
     if (!(b & 0x04)) {                     /* BCD -> binary */
@@ -81,7 +82,7 @@ void rtc_get(int *h, int *m, int *s) {
     *h = hr; *m = min; *s = sec;
 }
 
-void rtc_date(int *y, int *mo, int *d) {
+static void rtc_raw_date(int *y, int *mo, int *d) {
     uint8_t day = cmos(0x07), mon = cmos(0x08), yr = cmos(0x09), b = cmos(0x0B);
     if (!(b & 0x04)) {
         day = (day & 0x0F) + (day >> 4) * 10;
@@ -89,6 +90,25 @@ void rtc_date(int *y, int *mo, int *d) {
         yr  = (yr  & 0x0F) + (yr  >> 4) * 10;
     }
     *y = 2000 + yr; *mo = mon; *d = day;
+}
+
+void rtc_date(int *y, int *mo, int *d) {
+    rtc_raw_date(y, mo, d);
+    int rh, rm, rs; rtc_raw(&rh, &rm, &rs);
+    int t = rh * 60 + rm + tz_min, shift = t >= 1440 ? 1 : t < 0 ? -1 : 0;
+    if (!shift) return;
+    static const int dim[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    int yy = *y, mm = *mo, dd = *d + shift;
+    int leap = (yy % 4 == 0 && yy % 100 != 0) || yy % 400 == 0;
+    if (dd < 1) { if (--mm < 1) { mm = 12; yy--; } leap = (yy % 4 == 0 && yy % 100 != 0) || yy % 400 == 0; dd = dim[mm - 1] + (mm == 2 && leap); }
+    else if (dd > dim[mm - 1] + (mm == 2 && leap)) { dd = 1; if (++mm > 12) { mm = 1; yy++; } }
+    *y = yy; *mo = mm; *d = dd;
+}
+
+void rtc_get(int *h, int *m, int *s) {
+    int rh, rm, rs; rtc_raw(&rh, &rm, &rs);
+    int t = ((rh * 60 + rm + tz_min) % 1440 + 1440) % 1440;
+    *h = t / 60; *m = t % 60; *s = rs;
 }
 
 /* ---------------- power ---------------- */

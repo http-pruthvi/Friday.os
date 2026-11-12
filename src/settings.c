@@ -1,69 +1,488 @@
 #include "kernel.h"
 
-/* Settings: a few switches and the Friday voice-bridge info. */
-#define SW_W 460
-#define SW_H 420
+/* Settings: sidebar of categories + detail pane (macOS / Windows style, neutral colours).
+   Immediate-mode: draw() lays the pane out and records every clickable rect in hits[]; mouse() reads them. */
+#define SW_W 800
+#define SW_H 540
+#define SB_W 208
+#define RH 44                                   /* row height */
+#define NHIT 128
+#define NPIC 8
 
-static void toggle(int cx, int cy, bool on) {
-    gfx_rrect(cx, cy, 42, 24, 12, on ? COL_GREEN : 0x00C8CBD2, 255);
-    gfx_circle(cx + (on ? 30 : 12), cy + 12, 10, 0x00FFFFFF, 255);
+enum { C_NETWORK, C_BLUETOOTH, C_DISPLAY, C_SOUND, C_NOTIF, C_APPEAR, C_WALL, C_DOCK, C_LOCK, C_PRIVACY, C_USERS,
+       C_TIME, C_LANG, C_ACCESS, C_STORAGE, C_POWER, C_DEV, C_ABOUT, C_COUNT };
+static const char *const cat_name[C_COUNT] = { "Network", "Bluetooth", "Display", "Sound", "Notifications", "Appearance",
+    "Wallpaper", "Desktop & Dock", "Lock Screen", "Privacy & Security", "Users", "Date & Time", "Language & Region",
+    "Accessibility", "Storage", "Power", "Developer", "About" };
+static const bool cat_gap_before[C_COUNT] = { 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
+
+enum { H_NONE, H_CAT, H_SEARCH, H_DEPTH, H_MAGNIFY, H_NOTIF, H_DARK, H_ACCENT, H_WPB, H_WPP, H_WPFIT, H_PGL, H_PGR,
+       H_LOCKSET, H_LOCKNOW, H_SYSPROT, H_VOL, H_TEST, H_SHUT, H_REBOOT, H_NAME, H_TZM, H_TZP, H_TZ0, H_KBD,
+       H_REDUCE_T, H_REDUCE_M };
+
+typedef struct { int x, y, w, h, id, v; } hit_t;
+typedef struct {
+    int cat, nh, drag, page, npics, ncur;
+    hit_t hit[NHIT];
+    char names[NPIC * 4][16];
+    char search[16]; int slen;
+    bool edit_name; char ebuf[24]; int elen;
+} st_t;
+
+/* ---- drawing helpers ---- */
+static void reg(st_t *s, int x, int y, int w, int h, int id, int v) {
+    if (s->nh < NHIT) s->hit[s->nh++] = (hit_t){ x, y, w, h, id, v };
 }
 
-static void row(int cx, int y, const char *title, const char *sub, bool on) {
-    gfx_rrect(cx + 14, y, SW_W - 28, 48, 12, 0x00FFFFFF, 255);
-    gfx_rrect_border(cx + 14, y, SW_W - 28, 48, 12, 0x00000000, 30);
-    gfx_text(&font_ub, cx + 30, y + 7, title, COL_INK);
-    gfx_text(&font_ui, cx + 30, y + 26, sub, COL_INK2);
-    toggle(cx + SW_W - 14 - 16 - 42, y + 12, on);
+static void card(int x, int y, int w, int rows) {
+    gfx_rrect(x, y, w, rows * RH, 10, 0x00FFFFFF, 255);
+    gfx_rrect_border(x, y, w, rows * RH, 10, 0x00000000, 22);
+    for (int i = 1; i < rows; i++) gfx_fill_rect(x + 16, y + i * RH, w - 16, 1, COL_LINE);
 }
 
-static void btn_row(int cx, int y, const char *title, const char *sub, const char *label) {
-    gfx_rrect(cx + 14, y, SW_W - 28, 48, 12, 0x00FFFFFF, 255);
-    gfx_rrect_border(cx + 14, y, SW_W - 28, 48, 12, 0x00000000, 30);
-    gfx_text(&font_ub, cx + 30, y + 7, title, COL_INK);
-    gfx_text(&font_ui, cx + 30, y + 26, sub, COL_INK2);
-    int bw = gfx_text_w(&font_ub, label) + 28;
-    gfx_rrect(cx + SW_W - 30 - bw, y + 10, bw, 28, 14, COL_ACC, 255);
-    gfx_text(&font_ub, cx + SW_W - 30 - bw + 14, y + 15, label, 0x00FFFFFE);
+static void rowtxt(int x, int y, int w, const char *label, const char *val) {
+    gfx_text(&font_ui, x + 16, y + (RH - 16) / 2, label, COL_INK);
+    if (val) { int tw = gfx_text_w(&font_ui, val); gfx_text(&font_ui, x + w - 16 - tw, y + (RH - 16) / 2, val, COL_INK2); }
+}
+
+static void toggle(st_t *s, int x, int y, int w, int id, bool on) {            /* right-aligned in a row */
+    int tx = x + w - 16 - 40, ty = y + (RH - 22) / 2;
+    gfx_rrect(tx, ty, 40, 22, 11, on ? COL_ACC : 0x00D0D3D9, 255);
+    gfx_circle(tx + (on ? 29 : 11), ty + 11, 9, 0x00FFFFFE, 255);
+    reg(s, tx, ty, 40, 22, id, 0);
+}
+
+static int button(st_t *s, int rx, int y, const char *label, int id, int v) {   /* right edge at rx; returns left edge */
+    int bw = gfx_text_w(&font_ui, label) + 24, bh = 26, bx = rx - bw, by = y + (RH - bh) / 2;
+    gfx_rrect(bx, by, bw, bh, 7, 0x00F3F4F6, 255);
+    gfx_rrect_border(bx, by, bw, bh, 7, 0x00000000, 45);
+    gfx_text(&font_ui, bx + 12, by + 5, label, COL_INK);
+    reg(s, bx, by, bw, bh, id, v);
+    return bx;
+}
+
+static void segmented(st_t *s, int x, int y, int w, const char *const *lab, int n, int sel, int id) {
+    gfx_rrect(x, y, w, 28, 8, 0x00E4E6EA, 255);
+    int sw = (w - 4) / n;
+    for (int i = 0; i < n; i++) {
+        int sx = x + 2 + i * sw;
+        if (i == sel) { gfx_rrect(sx, y + 2, sw, 24, 6, 0x00FFFFFF, 255); gfx_rrect_border(sx, y + 2, sw, 24, 6, 0x00000000, 40); }
+        gfx_text(&font_ui, sx + sw / 2 - gfx_text_w(&font_ui, lab[i]) / 2, y + 6, lab[i], i == sel ? COL_INK : COL_INK2);
+        reg(s, sx, y, sw, 28, id, i);
+    }
+}
+
+static void note(int x, int y, const char *t) { gfx_text(&font_sm, x + 4, y, t, COL_INK2); }
+
+/* small monochrome category glyphs, 16x16 */
+static void glyph(int c, int x, int y, uint32_t k) {
+    switch (c) {
+    case C_NETWORK:   gfx_circle(x + 8, y + 8, 7, k, 255); gfx_circle(x + 8, y + 8, 5, 0x00E9EBEF, 255); gfx_line(x + 1, y + 8, x + 15, y + 8, k, 1); gfx_line(x + 8, y + 1, x + 8, y + 15, k, 1); break;
+    case C_BLUETOOTH: gfx_line(x + 4, y + 4, x + 12, y + 11, k, 2); gfx_line(x + 4, y + 12, x + 12, y + 5, k, 2); gfx_line(x + 8, y + 1, x + 8, y + 15, k, 2); break;
+    case C_DISPLAY:   gfx_rrect(x, y + 1, 16, 10, 2, k, 255); gfx_fill_rect(x + 6, y + 11, 4, 3, k); gfx_fill_rect(x + 3, y + 14, 10, 2, k); break;
+    case C_SOUND:     gfx_fill_rect(x + 1, y + 5, 4, 6, k); gfx_line(x + 5, y + 5, x + 10, y + 1, k, 2); gfx_line(x + 5, y + 11, x + 10, y + 15, k, 2); gfx_line(x + 12, y + 5, x + 14, y + 11, k, 1); break;
+    case C_NOTIF:     gfx_rrect(x + 2, y + 2, 12, 10, 5, k, 255); gfx_fill_rect(x, y + 11, 16, 2, k); gfx_circle(x + 8, y + 14, 2, k, 255); break;
+    case C_APPEAR:    gfx_circle(x + 8, y + 8, 7, k, 255); gfx_fill_rect(x + 8, y + 1, 8, 15, 0x00E9EBEF); gfx_circle(x + 8, y + 8, 7, k, 90); break;
+    case C_WALL:      gfx_rrect(x, y + 1, 16, 13, 2, k, 255); gfx_circle(x + 11, y + 5, 2, 0x00E9EBEF, 255); gfx_line(x + 1, y + 13, x + 6, y + 8, 0x00E9EBEF, 2); gfx_line(x + 6, y + 8, x + 14, y + 13, 0x00E9EBEF, 2); break;
+    case C_DOCK:      gfx_rrect(x, y + 10, 16, 5, 2, k, 255); gfx_rrect(x + 1, y + 1, 14, 7, 2, k, 120); break;
+    case C_LOCK:      gfx_rrect(x + 1, y + 7, 14, 9, 2, k, 255); gfx_circle(x + 8, y + 6, 4, k, 255); gfx_circle(x + 8, y + 6, 2, 0x00E9EBEF, 255); gfx_fill_rect(x + 7, y + 10, 2, 3, 0x00E9EBEF); break;
+    case C_PRIVACY:   gfx_rrect(x + 2, y, 12, 15, 5, k, 255); gfx_fill_rect(x + 7, y + 4, 2, 6, 0x00E9EBEF); break;
+    case C_USERS:     gfx_circle(x + 8, y + 5, 4, k, 255); gfx_rrect(x + 1, y + 10, 14, 6, 3, k, 255); break;
+    case C_TIME:      gfx_circle(x + 8, y + 8, 7, k, 255); gfx_circle(x + 8, y + 8, 5, 0x00E9EBEF, 255); gfx_line(x + 8, y + 8, x + 8, y + 4, k, 1); gfx_line(x + 8, y + 8, x + 11, y + 9, k, 1); break;
+    case C_LANG:      gfx_rrect(x, y + 3, 16, 10, 2, k, 255); for (int i = 0; i < 4; i++) gfx_fill_rect(x + 2 + i * 3, y + 5, 2, 2, 0x00E9EBEF); gfx_fill_rect(x + 4, y + 9, 8, 2, 0x00E9EBEF); break;
+    case C_ACCESS:    gfx_circle(x + 8, y + 3, 2, k, 255); gfx_line(x + 1, y + 6, x + 15, y + 6, k, 2); gfx_line(x + 8, y + 6, x + 8, y + 11, k, 2); gfx_line(x + 8, y + 11, x + 4, y + 15, k, 2); gfx_line(x + 8, y + 11, x + 12, y + 15, k, 2); break;
+    case C_STORAGE:   gfx_rrect(x, y + 3, 16, 11, 3, k, 255); gfx_circle(x + 12, y + 10, 1, 0x00E9EBEF, 255); gfx_fill_rect(x + 3, y + 10, 6, 1, 0x00E9EBEF); break;
+    case C_POWER:     gfx_circle(x + 8, y + 9, 6, k, 255); gfx_circle(x + 8, y + 9, 4, 0x00E9EBEF, 255); gfx_fill_rect(x + 7, y, 2, 8, k); break;
+    case C_DEV:       gfx_line(x + 5, y + 3, x, y + 8, k, 2); gfx_line(x, y + 8, x + 5, y + 13, k, 2); gfx_line(x + 11, y + 3, x + 16, y + 8, k, 2); gfx_line(x + 16, y + 8, x + 11, y + 13, k, 2); break;
+    default:          gfx_circle(x + 8, y + 8, 7, k, 255); gfx_fill_rect(x + 7, y + 7, 2, 6, 0x00E9EBEF); gfx_fill_rect(x + 7, y + 4, 2, 2, 0x00E9EBEF); break;
+    }
+}
+
+/* ---- panes ---- */
+static void ip_str(char *b, size_t n, uint32_t ip) {
+    ksnprintf(b, n, "%u.%u.%u.%u", (ip >> 24) & 255, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
+}
+static void mb_str(char *b, size_t n, uint64_t sectors) {
+    uint64_t mb = sectors / 2048;
+    if (mb >= 1024) ksnprintf(b, n, "%u.%u GB", (unsigned)(mb / 1024), (unsigned)(mb % 1024 * 10 / 1024));
+    else ksnprintf(b, n, "%u MB", (unsigned)mb);
+}
+
+static void pane_network(st_t *s, int x, int y, int w) {
+    char t[40];
+    card(x, y, w, 3);
+    rowtxt(x, y, w, "Status", !net.present ? "No network adapter" : net.bound ? "Connected" : net.link ? "Getting an address..." : "Cable unplugged");
+    rowtxt(x, y + RH, w, "Adapter", net.present ? "Intel e1000" : "none");
+    ksnprintf(t, sizeof t, "%02x:%02x:%02x:%02x:%02x:%02x", net.mac[0], net.mac[1], net.mac[2], net.mac[3], net.mac[4], net.mac[5]);
+    rowtxt(x, y + 2 * RH, w, "MAC address", net.present ? t : "-");
+    y += 3 * RH + 24;
+    card(x, y, w, 4);
+    ip_str(t, sizeof t, net.ip);   rowtxt(x, y, w, "IP address", net.bound ? t : "-");
+    ip_str(t, sizeof t, net.mask); rowtxt(x, y + RH, w, "Subnet mask", net.bound ? t : "-");
+    ip_str(t, sizeof t, net.gw);   rowtxt(x, y + 2 * RH, w, "Router", net.bound ? t : "-");
+    ip_str(t, sizeof t, net.dns);  rowtxt(x, y + 3 * RH, w, "DNS server", net.bound ? t : "-");
+    note(x, y + 4 * RH + 10, "Address is assigned automatically (DHCP). Wi-Fi is not supported yet, only wired Ethernet.");
+    (void)s;
+}
+
+static void pane_bluetooth(st_t *s, int x, int y, int w) {
+    card(x, y, w, 1);
+    rowtxt(x, y, w, "Bluetooth", "Not available");
+    note(x, y + RH + 10, "Friday OS has no Bluetooth driver yet.");
+    (void)s;
+}
+
+static void pane_display(st_t *s, int x, int y, int w) {
+    char t[40];
+    card(x, y, w, 3);
+    ksnprintf(t, sizeof t, "%d x %d", gfx_screen_w(), gfx_screen_h());
+    rowtxt(x, y, w, "Resolution", t);
+    rowtxt(x, y + RH, w, "Colour depth", "32-bit");
+    rowtxt(x, y + 2 * RH, w, "Graphics", "UEFI framebuffer");
+    note(x, y + 3 * RH + 10, "The resolution is set by the firmware at boot (VirtualBox: change the guest window / VBoxVGA settings).");
+    (void)s;
+}
+
+static void pane_sound(st_t *s, int x, int y, int w) {
+    char t[24];
+    card(x, y, w, 3);
+    rowtxt(x, y, w, "Output device", audio_ready() ? audio_name() : "None");
+    gfx_text(&font_ui, x + 16, y + RH + 14, "Volume", COL_INK);
+    int sx = x + 120, sw = w - 120 - 70, sy = y + RH + 21, v = audio_volume();
+    gfx_rrect(sx, sy - 2, sw, 5, 2, 0x00D0D3D9, 255);
+    gfx_rrect(sx, sy - 2, sw * v / 100 > 4 ? sw * v / 100 : 4, 5, 2, COL_ACC, 255);
+    gfx_circle(sx + sw * v / 100, sy, 8, 0x00FFFFFE, 255);
+    gfx_rrect_border(sx + sw * v / 100 - 8, sy - 8, 16, 16, 8, 0x00000000, 60);
+    reg(s, sx - 8, sy - 12, sw + 16, 24, H_VOL, 0);
+    ksnprintf(t, sizeof t, "%d%%", v);
+    gfx_text(&font_ui, x + w - 16 - gfx_text_w(&font_ui, t), y + RH + 14, t, COL_INK2);
+    gfx_text(&font_ui, x + 16, y + 2 * RH + 14, "Test sound", COL_INK);
+    button(s, x + w - 16, y + 2 * RH, "Play", H_TEST, 0);
+    if (!audio_ready()) note(x, y + 3 * RH + 10, "No supported sound card found (AC97 or Intel HD Audio).");
+}
+
+static void pane_notif(st_t *s, int x, int y, int w) {
+    card(x, y, w, 1);
+    rowtxt(x, y, w, "Allow notifications", NULL);
+    toggle(s, x, y, w, H_NOTIF, set_notify);
+    note(x, y + RH + 10, "Banners that appear at the top right, for example when an app opens.");
+}
+
+static const char *const dark_lab[3] = { "Light", "Dark", "Auto" };
+static void pane_appear(st_t *s, int x, int y, int w) {
+    card(x, y, w, 2);
+    gfx_text(&font_ui, x + 16, y + 14, "Appearance", COL_INK);
+    segmented(s, x + w - 16 - 210, y + 8, 210, dark_lab, 3, theme.dark_mode, H_DARK);
+    gfx_text(&font_ui, x + 16, y + RH + 14, "Accent colour", COL_INK);
+    for (int i = 0; i < THEME_NACCENT; i++) {
+        int cx = x + w - 16 - (THEME_NACCENT - i) * 26 + 10, cy = y + RH + RH / 2;
+        if (i == theme.accent) gfx_circle(cx, cy, 10, COL_INK2, 255);
+        if (i == theme.accent) gfx_circle(cx, cy, 8, 0x00FFFFFF, 255);
+        gfx_circle(cx, cy, i == theme.accent ? 6 : 8, theme_accents[i], 255);
+        reg(s, cx - 12, cy - 12, 24, 24, H_ACCENT, i);
+    }
+    note(x, y + 2 * RH + 10, "Auto uses dark from 19:00 to 07:00. The accent colour is used for switches and selections.");
+}
+
+static void pane_wall(st_t *s, int x, int y, int w) {
+    static const uint32_t top[6] = { 0x001B2552, 0x002D3E61, 0x007A6FC4, 0x000B0B2E, 0x003A1C71, 0x00050818 };
+    static const uint32_t bot[6] = { 0x00F2A38C, 0x004BA0BC, 0x00FFE3E8, 0x00E0509A, 0x00FFAF7B, 0x004B3B8F };
+    int tw = (w - 2 * 12) / 3, th = 62;
+    for (int i = 0; i < 6; i++) {
+        int tx = x + (i % 3) * (tw + 12), ty = y + (i / 3) * (th + 26);
+        gfx_rrect(tx, ty, tw, th, 8, top[i], 255);
+        for (int r = 6; r < th - 2; r++) gfx_fill_rect(tx + 2, ty + r, tw - 4, 1, gfx_lerp(top[i], bot[i], r - 6, th - 8));
+        bool sel = theme.wp == i;
+        gfx_rrect_border(tx, ty, tw, th, 8, sel ? COL_INK : 0x00000000, sel ? 220 : 40);
+        if (sel) gfx_rrect_border(tx + 1, ty + 1, tw - 2, th - 2, 7, COL_INK, 220);
+        gfx_text(&font_sm, tx + tw / 2 - gfx_text_w(&font_sm, wp_names[i]) / 2, ty + th + 4, wp_names[i], sel ? COL_INK : COL_INK2);
+        reg(s, tx, ty, tw, th + 20, H_WPB, i);
+    }
+    y += 2 * (th + 26) + 4;
+    gfx_text(&font_ub, x + 4, y, "My pictures  (/PICS)", COL_INK);
+    if (s->npics > NPIC) { button(s, x + w - 36, y - 10, "<", H_PGL, 0); button(s, x + w, y - 10, ">", H_PGR, 0); }
+    y += 24;
+    if (!s->npics) note(x, y + 4, "No pictures. Put .PNG / .JPG / .BMP files into the /PICS folder.");
+    int pw = (w - 3 * 8) / 4;
+    for (int k = 0; k < NPIC; k++) {
+        int i = s->page * NPIC + k;
+        if (i >= s->npics) break;
+        int px = x + (k % 4) * (pw + 8), py = y + (k / 4) * 32;
+        bool sel = theme.wp == WP_PICTURE && !kstrcmp(theme.wpfile, s->names[i]);
+        gfx_rrect(px, py, pw, 26, 7, sel ? 0x00E4E6EA : 0x00FFFFFF, 255);
+        gfx_rrect_border(px, py, pw, 26, 7, sel ? COL_INK : 0x00000000, sel ? 160 : 40);
+        gfx_text(&font_sm, px + 8, py + 6, s->names[i], COL_INK);
+        reg(s, px, py, pw, 26, H_WPP, i);
+    }
+    static const char *const fit[4] = { "Fill", "Fit", "Stretch", "Center" };
+    gfx_text(&font_ui, x + 4, y + 74, "Picture fit", COL_INK);
+    segmented(s, x + w - 300, y + 68, 300, fit, 4, theme.wpfit, H_WPFIT);
+}
+
+static void pane_dock(st_t *s, int x, int y, int w) {
+    card(x, y, w, 2);
+    rowtxt(x, y, w, "Depth wallpaper (clock behind the mountains)", NULL); toggle(s, x, y, w, H_DEPTH, set_depth);
+    rowtxt(x, y + RH, w, "Magnify dock icons", NULL); toggle(s, x, y + RH, w, H_MAGNIFY, set_magnify);
+    note(x, y + 2 * RH + 10, "Depth only applies to the Depth wallpaper.");
+}
+
+static void pane_lock(st_t *s, int x, int y, int w) {
+    card(x, y, w, 3);
+    gfx_text(&font_ui, x + 16, y + (RH - 16) / 2, "Password", COL_INK);
+    { const char *v = lock_has_password() ? "Set" : "Not set";
+      int bx = button(s, x + w - 16, y, lock_has_password() ? "Change" : "Set", H_LOCKSET, 0);
+      gfx_text(&font_ui, bx - 12 - gfx_text_w(&font_ui, v), y + (RH - 16) / 2, v, COL_INK2); }
+    rowtxt(x, y + RH, w, "Lock now (Ctrl+Shift+L)", NULL); button(s, x + w - 16, y + RH, "Lock", H_LOCKNOW, 0);
+    rowtxt(x, y + 2 * RH, w, "Lock at start", lock_has_password() ? "On" : "Off, needs a password");
+    note(x, y + 3 * RH + 10, "If you forget the password, delete LOCK.CFG from the disk (see CHECKLIST.md).");
+}
+
+static void pane_privacy(st_t *s, int x, int y, int w) {
+    card(x, y, w, 1);
+    rowtxt(x, y, w, "System file protection", NULL); toggle(s, x, y, w, H_SYSPROT, sysprot_enabled());
+    note(x, y + RH + 10, "Blocks apps from changing or deleting the files Friday OS needs to boot.");
+    (void)s;
+}
+
+static void pane_users(st_t *s, int x, int y, int w) {
+    card(x, y, w, 2);
+    rowtxt(x, y, w, "Name", NULL);
+    if (s->edit_name) {
+        char t[28]; ksnprintf(t, sizeof t, "%s_", s->ebuf);
+        gfx_text(&font_ui, x + w - 16 - gfx_text_w(&font_ui, t), y + (RH - 16) / 2, t, COL_INK);
+    } else {
+        const char *u = theme.user[0] ? theme.user : "Friday";
+        gfx_text(&font_ui, x + w - 16 - gfx_text_w(&font_ui, u) - 60, y + (RH - 16) / 2, u, COL_INK2);
+        button(s, x + w - 16, y, "Edit", H_NAME, 0);
+    }
+    rowtxt(x, y + RH, w, "Account type", "Administrator");
+    note(x, y + 2 * RH + 10, s->edit_name ? "Type a name, Enter to save, Esc to cancel." : "Set during install or here.");
+}
+
+static void pane_time(st_t *s, int x, int y, int w) {
+    char t[40]; int h, m, sc, yy, mo, d;
+    rtc_get(&h, &m, &sc); rtc_date(&yy, &mo, &d);
+    card(x, y, w, 3);
+    ksnprintf(t, sizeof t, "%02d:%02d:%02d", h, m, sc); rowtxt(x, y, w, "Time", t);
+    ksnprintf(t, sizeof t, "%02d-%02d-%04d", d, mo, yy); rowtxt(x, y + RH, w, "Date", t);
+    int a = tz_min < 0 ? -tz_min : tz_min;
+    ksnprintf(t, sizeof t, "UTC%c%02d:%02d", tz_min < 0 ? '-' : '+', a / 60, a % 60);
+    rowtxt(x, y + 2 * RH, w, "Time zone", NULL);
+    int b2 = button(s, x + w - 16, y + 2 * RH, "+30 min", H_TZP, 0);
+    int b1 = button(s, b2 - 6, y + 2 * RH, "-30 min", H_TZM, 0);
+    gfx_text(&font_ui, b1 - 14 - gfx_text_w(&font_ui, t), y + 2 * RH + (RH - 16) / 2, t, COL_INK2);
+    y += 3 * RH + 16;
+    card(x, y, w, 1);
+    rowtxt(x, y, w, "Reset to UTC", NULL); button(s, x + w - 16, y, "UTC", H_TZ0, 0);
+    note(x, y + RH + 10, "India is UTC+05:30. The hardware clock is read as UTC and shifted by the time zone.");
+}
+
+static void pane_lang(st_t *s, int x, int y, int w) {
+    card(x, y, w, 1);
+    rowtxt(x, y, w, "Region", "English");
+    y += RH + 20;
+    gfx_text(&font_ub, x + 4, y, "Keyboard layout", COL_INK);
+    y += 24;
+    int n = kbd_layout_count();
+    card(x, y, w, n);
+    for (int i = 0; i < n; i++) {
+        rowtxt(x, y + i * RH, w, kbd_layout_name(i), NULL);
+        if (i == kbd_layout()) { int kx = x + w - 30, ky = y + i * RH + RH / 2; gfx_line(kx, ky, kx + 4, ky + 5, COL_ACC, 2); gfx_line(kx + 4, ky + 5, kx + 12, ky - 5, COL_ACC, 2); }
+        reg(s, x, y + i * RH, w, RH, H_KBD, i);
+    }
+    note(x, y + n * RH + 10, "Applies to the whole system. Type in the search box to try it.");
+}
+
+static void pane_access(st_t *s, int x, int y, int w) {
+    card(x, y, w, 1);
+    rowtxt(x, y, w, "Reduce transparency", NULL); toggle(s, x, y, w, H_REDUCE_T, set_reduce_t);
+    note(x, y + RH + 10, "Makes glass panels (widgets, dock, notifications) solid.");
+}
+
+static void pane_storage(st_t *s, int x, int y, int w) {
+    char t[48];
+    int n = disk_count(), boot = disk_boot_index();
+    if (n < 1) n = 1;
+    card(x, y, w, n);
+    if (!disk_count()) rowtxt(x, y, w, "No disk found", NULL);
+    for (int i = 0; i < disk_count(); i++) {
+        char sz[24]; mb_str(sz, sizeof sz, disk_sectors(i));
+        ksnprintf(t, sizeof t, "%s%s", sz, i == boot ? "  (Friday OS)" : "");
+        rowtxt(x, y + i * RH, w, disk_name(i), t);
+    }
+    y += n * RH + 24;
+    card(x, y, w, 2);
+    ksnprintf(t, sizeof t, "%u MB", (unsigned)(mem_total_kb() / 1024)); rowtxt(x, y, w, "Memory (RAM)", t);
+    ksnprintf(t, sizeof t, "%u MB", (unsigned)(mem_free_kb() / 1024));  rowtxt(x, y + RH, w, "Free memory", t);
+    note(x, y + 2 * RH + 10, "Use the Terminal command  install  to put Friday OS on another disk.");
+    (void)s;
+}
+
+static void pane_power(st_t *s, int x, int y, int w) {
+    card(x, y, w, 2);
+    rowtxt(x, y, w, "Restart", NULL);   button(s, x + w - 16, y, "Restart", H_REBOOT, 0);
+    rowtxt(x, y + RH, w, "Shut down", NULL); button(s, x + w - 16, y + RH, "Shut down", H_SHUT, 0);
+    note(x, y + 2 * RH + 10, "Close your files first. Unsaved work is lost.");
+}
+
+static void pane_dev(st_t *s, int x, int y, int w) {
+    card(x, y, w, 3);
+    rowtxt(x, y, w, "Voice bridge port", "COM2  115200 8N1");
+    rowtxt(x, y + RH, w, "Packet", "AA 55 CMD ARG");
+    rowtxt(x, y + 2 * RH, w, "Commands", "1 launch, 2 close, 3 launcher, 4 text, 5 ping, 6 minimize");
+    note(x, y + 3 * RH + 10, "VirtualBox: Serial port 2 = Named Pipe. Host helper: tools/friday_bridge.py");
+    (void)s;
+}
+
+static void pane_about(st_t *s, int x, int y, int w) {
+    char t[48];
+    uint64_t up = ticks / 100;
+    gfx_rrect(x + w / 2 - 36, y, 72, 72, 18, 0x00E4E6EA, 255);
+    gfx_text(&font_big, x + w / 2 - gfx_text_w(&font_big, "F") / 2, y + 20, "F", COL_INK2);
+    gfx_text(&font_big, x + w / 2 - gfx_text_w(&font_big, "Friday OS") / 2, y + 82, "Friday OS", COL_INK);
+    gfx_text(&font_ui, x + w / 2 - gfx_text_w(&font_ui, "Version 0.5   mouse-first 64-bit OS") / 2, y + 116, "Version 0.5   mouse-first 64-bit OS", COL_INK2);
+    y += 150;
+    card(x, y, w, 5);
+    rowtxt(x, y, w, "User", theme.user[0] ? theme.user : "Friday");
+    ksnprintf(t, sizeof t, "%d x %d", gfx_screen_w(), gfx_screen_h()); rowtxt(x, y + RH, w, "Display", t);
+    ksnprintf(t, sizeof t, "%u MB total, %u MB free", (unsigned)(mem_total_kb() / 1024), (unsigned)(mem_free_kb() / 1024)); rowtxt(x, y + 2 * RH, w, "Memory", t);
+    ksnprintf(t, sizeof t, "%u h %u min", (unsigned)(up / 3600), (unsigned)(up / 60 % 60)); rowtxt(x, y + 3 * RH, w, "Uptime", t);
+    rowtxt(x, y + 4 * RH, w, "Boot", "Limine / UEFI");
+    note(x, y + 5 * RH + 10, "Software update: Friday OS has no update service yet. You are on the newest version you built.");
+    (void)s;
+}
+
+static bool visible(st_t *s, int c) {
+    if (!s->slen) return true;
+    const char *n = cat_name[c];
+    size_t nl = kstrlen(n);
+    for (size_t i = 0; i + (size_t)s->slen <= nl; i++) {
+        size_t j = 0;
+        while (j < (size_t)s->slen && ((n[i + j] | 32) == (s->search[j] | 32))) j++;
+        if (j == (size_t)s->slen) return true;
+    }
+    return false;
 }
 
 static void st_draw(window_t *w, int cx, int cy) {
-    (void)w;
-    gfx_fill_rect(cx, cy, SW_W, SW_H, COL_SIDEBAR);
-    gfx_text(&font_med, cx + 18, cy + 14, "Appearance", COL_INK);
-    { int bw = gfx_text_w(&font_ub, "Personalise") + 28; gfx_rrect(cx + SW_W - 14 - bw, cy + 10, bw, 26, 13, COL_ACC, 255); gfx_text(&font_ub, cx + SW_W - 14 - bw + 14, cy + 14, "Personalise", 0x00FFFFFE); }
-    row(cx, cy + 40,  "Depth wallpaper", "Clock sits behind the mountains", set_depth);
-    row(cx, cy + 94, "Dock magnification", "Icons grow under the pointer", set_magnify);
+    st_t *s = w->priv;
+    s->nh = 0;
+    gfx_fill_rect(cx, cy, SB_W, SW_H, COL_SIDEBAR);
+    gfx_fill_rect(cx + SB_W, cy, SW_W - SB_W, SW_H, COL_WIN);
+    gfx_fill_rect(cx + SB_W, cy, 1, SW_H, COL_LINE);
+    /* search */
+    gfx_rrect(cx + 12, cy + 12, SB_W - 24, 28, 8, 0x00FFFFFF, 255);
+    gfx_rrect_border(cx + 12, cy + 12, SB_W - 24, 28, 8, 0x00000000, 30);
+    gfx_text(&font_ui, cx + 24, cy + 18, s->slen ? s->search : "Search", s->slen ? COL_INK : COL_INK2);
+    if (s->slen) { char c[2] = { 0, 0 }; (void)c; gfx_fill_rect(cx + 24 + gfx_text_w(&font_ui, s->search) + 1, cy + 19, 1, 14, COL_INK); }
+    int y = cy + 52;
+    for (int c = 0; c < C_COUNT; c++) {
+        if (!visible(s, c)) continue;
+        if (cat_gap_before[c] && !s->slen) y += 6;
+        if (c == s->cat) gfx_rrect(cx + 8, y, SB_W - 16, 26, 7, 0x00DADDE3, 255);
+        glyph(c, cx + 18, y + 5, COL_INK2);
+        gfx_text(&font_ui, cx + 44, y + 5, cat_name[c], COL_INK);
+        reg(s, cx + 8, y, SB_W - 16, 26, H_CAT, c);
+        y += 26;
+    }
+    /* detail */
+    int px = cx + SB_W + 28, pw = SW_W - SB_W - 56, py = cy + 74;
+    gfx_text(&font_big, px, cy + 22, cat_name[s->cat], COL_INK);
+    switch (s->cat) {
+    case C_NETWORK:   pane_network(s, px, py, pw); break;
+    case C_BLUETOOTH: pane_bluetooth(s, px, py, pw); break;
+    case C_DISPLAY:   pane_display(s, px, py, pw); break;
+    case C_SOUND:     pane_sound(s, px, py, pw); break;
+    case C_NOTIF:     pane_notif(s, px, py, pw); break;
+    case C_APPEAR:    pane_appear(s, px, py, pw); break;
+    case C_WALL:      pane_wall(s, px, py, pw); break;
+    case C_DOCK:      pane_dock(s, px, py, pw); break;
+    case C_LOCK:      pane_lock(s, px, py, pw); break;
+    case C_PRIVACY:   pane_privacy(s, px, py, pw); break;
+    case C_USERS:     pane_users(s, px, py, pw); break;
+    case C_TIME:      pane_time(s, px, py, pw); break;
+    case C_LANG:      pane_lang(s, px, py, pw); break;
+    case C_ACCESS:    pane_access(s, px, py, pw); break;
+    case C_STORAGE:   pane_storage(s, px, py, pw); break;
+    case C_POWER:     pane_power(s, px, py, pw); break;
+    case C_DEV:       pane_dev(s, px, py, pw); break;
+    default:          pane_about(s, px, py, pw); break;
+    }
+    /* hit rects are stored in window-content coordinates */
+    for (int i = 0; i < s->nh; i++) { s->hit[i].x -= cx; s->hit[i].y -= cy; }
+}
 
-    gfx_text(&font_med, cx + 18, cy + 154, "Security", COL_INK);
-    btn_row(cx, cy + 184, "Lock screen password", lock_has_password() ? "Set. Friday OS starts locked" : "Not set. Friday OS starts unlocked", lock_has_password() ? "Change" : "Set");
-    btn_row(cx, cy + 238, "Lock now", "Same as Ctrl+Shift+L", "Lock");
-
-    gfx_text(&font_med, cx + 18, cy + 296, "Friday voice bridge", COL_INK);
-    gfx_rrect(cx + 14, cy + 326, SW_W - 28, 84, 12, 0x00FFFFFF, 255);
-    gfx_rrect_border(cx + 14, cy + 326, SW_W - 28, 84, 12, 0x00000000, 30);
-    gfx_text(&font_ub, cx + 30, cy + 334, "COM2  115200 8N1  (VirtualBox: Named Pipe)", COL_INK);
-    gfx_text(&font_ui, cx + 30, cy + 354, "Packet: AA 55 CMD ARG   (1 launch, 2 close, 3 launcher,", COL_INK2);
-    gfx_text(&font_ui, cx + 30, cy + 370, "4 text, 5 ping, 6 minimize)   Reply: 06", COL_INK2);
-    gfx_text(&font_ui, cx + 30, cy + 386, "Use tools/friday_bridge.py on the host", COL_INK2);
+static void set_volume_from(st_t *s, int lx) {
+    for (int i = 0; i < s->nh; i++)
+        if (s->hit[i].id == H_VOL) {
+            int sw = s->hit[i].w - 16, v = (lx - (s->hit[i].x + 8)) * 100 / (sw > 0 ? sw : 1);
+            audio_set_volume(v < 0 ? 0 : v > 100 ? 100 : v);
+        }
 }
 
 static void st_mouse(window_t *w, int lx, int ly, int buttons, int ev) {
-    (void)w; (void)buttons;
+    st_t *s = w->priv;
+    if (ev == 2 || !(buttons & 1)) { if (ev == 2) s->drag = 0; if (!s->drag) return; }
+    if (s->drag == H_VOL) { set_volume_from(s, lx); return; }
     if (ev != 1) return;
-    if (ly < 38 && lx > SW_W - 140) { window_t *p = app_personalise(300, 200); if (p) wm_open(p); }
-    else if (ly >= 40 && ly < 88)  { set_depth = !set_depth; desk_rebuild(); }
-    else if (ly >= 94 && ly < 142) set_magnify = !set_magnify;
-    else if (ly >= 184 && ly < 232) lock_set_password();
-    else if (ly >= 238 && ly < 286) lock_now();
-    (void)lx;
+    for (int i = 0; i < s->nh; i++) {
+        hit_t *h = &s->hit[i];
+        if (lx < h->x || lx >= h->x + h->w || ly < h->y || ly >= h->y + h->h) continue;
+        switch (h->id) {
+        case H_CAT: s->cat = h->v; s->edit_name = false; if (s->cat == C_WALL) { s->npics = wp_list(s->names, NPIC * 4); s->page = 0; } break;
+        case H_DEPTH: set_depth = !set_depth; theme_save(); desk_rebuild(); break;
+        case H_MAGNIFY: set_magnify = !set_magnify; theme_save(); break;
+        case H_NOTIF: set_notify = !set_notify; theme_save(); break;
+        case H_DARK: theme.dark_mode = h->v; theme_apply(); theme_save(); wm_damage_all(); break;
+        case H_ACCENT: theme.accent = h->v; theme_apply(); theme_save(); break;
+        case H_WPB: theme_set_wallpaper(h->v, NULL); break;
+        case H_WPP: theme_set_wallpaper(WP_PICTURE, s->names[h->v]); break;
+        case H_WPFIT: theme.wpfit = h->v; theme_apply(); theme_save(); break;
+        case H_PGL: if (s->page > 0) s->page--; break;
+        case H_PGR: if ((s->page + 1) * NPIC < s->npics) s->page++; break;
+        case H_LOCKSET: lock_set_password(); break;
+        case H_LOCKNOW: lock_now(); break;
+        case H_SYSPROT: sysprot_set(!sysprot_enabled()); break;
+        case H_VOL: s->drag = H_VOL; set_volume_from(s, lx); break;
+        case H_TEST: audio_play_tune(0); break;
+        case H_SHUT: power_shutdown(); break;
+        case H_REBOOT: power_reboot(); break;
+        case H_NAME: s->edit_name = true; s->elen = (int)kstrlen(theme.user); kstrcpy_n(s->ebuf, theme.user, sizeof s->ebuf); break;
+        case H_TZM: tz_min -= 30; if (tz_min < -720) tz_min = -720; theme_save(); break;
+        case H_TZP: tz_min += 30; if (tz_min > 840) tz_min = 840; theme_save(); break;
+        case H_TZ0: tz_min = 0; theme_save(); break;
+        case H_KBD: kbd_set_layout(h->v); theme_save(); break;
+        case H_REDUCE_T: set_reduce_t = !set_reduce_t; theme_save(); wm_damage_all(); desk_rebuild(); break;
+        }
+        return;
+    }
+}
+
+static void st_key(window_t *w, int ch) {
+    st_t *s = w->priv;
+    if (s->edit_name) {
+        if (ch == 10) { kstrcpy_n(theme.user, s->ebuf, sizeof theme.user); theme_save(); s->edit_name = false; }
+        else if (ch == 27) s->edit_name = false;
+        else if (ch == 8) { if (s->elen > 0) s->ebuf[--s->elen] = 0; }
+        else if (ch >= 32 && ch < 127 && s->elen < 20) { s->ebuf[s->elen++] = (char)ch; s->ebuf[s->elen] = 0; }
+        return;
+    }
+    if (ch == 8) { if (s->slen > 0) s->search[--s->slen] = 0; }
+    else if (ch == 27) { s->slen = 0; s->search[0] = 0; }
+    else if (ch >= 32 && ch < 127 && s->slen < 14) { s->search[s->slen++] = (char)ch; s->search[s->slen] = 0; }
+    else if (ch == 10) { for (int c = 0; c < C_COUNT; c++) if (visible(s, c)) { s->cat = c; break; } }
 }
 
 window_t *app_settings(int x, int y) {
     window_t *w = kzalloc(sizeof *w);
-    if (!w) return NULL;
-    w->x = x; w->y = y; w->w = SW_W + 2; w->h = SW_H + TITLE_H + 1;
+    st_t *s = kzalloc(sizeof *s);
+    if (!w || !s) { kfree(w); kfree(s); return NULL; }
+    s->cat = C_APPEAR;
+    w->w = SW_W + 2; w->h = SW_H + TITLE_H + 1;
+    if (y + w->h > 712) y = 712 - w->h;
+    if (y < 34) y = 34;
+    w->x = x; w->y = y;
     kstrcpy_n(w->title, "Settings", sizeof w->title);
-    w->draw = st_draw; w->mouse = st_mouse;
+    w->draw = st_draw; w->mouse = st_mouse; w->key = st_key; w->priv = s;
     return w;
 }
