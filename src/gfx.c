@@ -404,7 +404,19 @@ void gfx_blit_round(int x, int y, int w, int h, const uint32_t *src, int r) {
 }
 
 /* ---------------- proportional text ---------------- */
+/* Settings > font / text size: the apps keep using font_sm..font_big, the choice is applied here */
+static const font_t *fmap(const font_t *f) {
+    if (!theme.font && !theme.textsize) return f;
+    const font_t *inter[5] = { &font_sm, &font_ui, &font_ub, &font_med, &font_big };
+    int k = -1;
+    for (int i = 0; i < 5; i++) if (f == inter[i]) k = i;
+    if (k < 0) return f;
+    if (theme.textsize) { static const int up[5] = { 1, 3, 3, 4, 4 }; k = up[k]; }
+    return theme.font >= 1 && theme.font <= 3 ? &font_alt[theme.font - 1][k] : inter[k];
+}
+
 int gfx_text_w(const font_t *f, const char *s) {
+    f = fmap(f);
     int w = 0;
     for (; *s; s++) {
         unsigned char c = (unsigned char)*s;
@@ -413,7 +425,7 @@ int gfx_text_w(const font_t *f, const char *s) {
     return w;
 }
 
-int gfx_text(const font_t *f, int x, int y, const char *s, uint32_t color) {
+static int text_raw(const font_t *f, int x, int y, const char *s, uint32_t color) {
     for (; *s; s++) {
         unsigned char c = (unsigned char)*s;
         const glyph_t *g = &f->glyphs[(c < 32 || c > 126) ? '?' - 32 : c - 32];
@@ -428,11 +440,16 @@ int gfx_text(const font_t *f, int x, int y, const char *s, uint32_t color) {
     return x;
 }
 
+int gfx_text(const font_t *f, int x, int y, const char *s, uint32_t color) {
+    return text_raw(fmap(f), x, y, s, color);
+}
+
 void gfx_text_c(const font_t *f, int cx, int y, const char *s, uint32_t color) {
     gfx_text(f, cx - gfx_text_w(f, s) / 2, y, s, color);
 }
 
 void gfx_text_shadow(const font_t *f, int x, int y, const char *s, uint32_t color) {
+    f = fmap(f);
     int px = x + 1;
     for (const char *p = s; *p; p++) {                      /* soft dark shadow */
         char one[2] = { *p, 0 };
@@ -445,7 +462,7 @@ void gfx_text_shadow(const font_t *f, int x, int y, const char *s, uint32_t colo
             }
         px += g->adv; (void)one;
     }
-    gfx_text(f, x, y, s, color);
+    text_raw(f, x, y, s, color);
 }
 
 int gfx_screen_w(void) { return (int)scr_w; }

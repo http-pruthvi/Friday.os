@@ -41,6 +41,10 @@ void theme_apply(void) {
     if (theme.blur < 0 || theme.blur > 2) theme.blur = 1;
     if (theme.topbar < 0 || theme.topbar > 2) theme.topbar = 0;
     if (theme.docksz < 0 || theme.docksz > 2) theme.docksz = 1;
+    if (theme.font < 0 || theme.font > 3) theme.font = 0;
+    if (theme.textsize < 0 || theme.textsize > 1) theme.textsize = 0;
+    if (theme.wclock < 0 || theme.wclock > 2) theme.wclock = 1;
+    if (theme.iconsz < 0 || theme.iconsz > 3) theme.iconsz = 2;
     uint32_t a = theme_accents[theme.accent];
     theme.blue = a;
     theme.blue_d = mix(0x00000000, a, 20);
@@ -68,11 +72,12 @@ static int num(const char *s) {
 }
 
 static const char *const our_keys[] = { "accent=", "dark=", "darkmode=", "wallpaper=", "wpfit=", "wpfile=", "user=", "tz=", "kbd=",
-    "depth=", "magnify=", "notify=", "reducet=", "radius=", "shadow=", "blur=", "topbar=", "docksz=", "dockhide=", 0 };
+    "depth=", "magnify=", "notify=", "reducet=", "radius=", "shadow=", "blur=", "topbar=", "docksz=", "dockhide=", "font=", "textsize=", "wclock=", "wsys=", "wcal=", "bigclk=", "iconsz=", 0 };
 
 void theme_init(void) {
     theme.accent = 0; theme.dark = 0; theme.dark_mode = 0; theme.wp = 0; theme.wpfit = 0; theme.wpfile[0] = 0; theme.user[0] = 0;
     theme.radius = 12; theme.shadow = 1; theme.blur = 1; theme.topbar = 0; theme.docksz = 1; theme.dockhide = 0;
+    theme.font = 0; theme.textsize = 0; theme.wclock = 1; theme.wsys = 1; theme.wcal = 1; theme.bigclk = 1; theme.iconsz = 2;
     char buf[640];
     if (cfg_load(buf, sizeof buf)) {
         for (char *p = buf; *p; ) {
@@ -96,6 +101,13 @@ void theme_init(void) {
             else if (!kstrncmp(p, "topbar=", 7)) theme.topbar = num(p + 7);
             else if (!kstrncmp(p, "docksz=", 7)) theme.docksz = num(p + 7);
             else if (!kstrncmp(p, "dockhide=", 9)) theme.dockhide = num(p + 9) != 0;
+            else if (!kstrncmp(p, "font=", 5)) theme.font = num(p + 5);
+            else if (!kstrncmp(p, "textsize=", 9)) theme.textsize = num(p + 9);
+            else if (!kstrncmp(p, "wclock=", 7)) theme.wclock = num(p + 7);
+            else if (!kstrncmp(p, "wsys=", 5)) theme.wsys = num(p + 5);
+            else if (!kstrncmp(p, "wcal=", 5)) theme.wcal = num(p + 5);
+            else if (!kstrncmp(p, "bigclk=", 7)) theme.bigclk = num(p + 7);
+            else if (!kstrncmp(p, "iconsz=", 7)) theme.iconsz = num(p + 7);
             p = *nl ? nl + 1 : nl;
         }
     }
@@ -118,10 +130,11 @@ void theme_save(void) {
         }
     }
     n += ksnprintf(out + n, sizeof out - (size_t)n,
-        "accent=%d\ndarkmode=%d\nwallpaper=%d\nwpfit=%d\nwpfile=%s\nuser=%s\ntz=%d\nkbd=%d\ndepth=%d\nmagnify=%d\nnotify=%d\nreducet=%d\nradius=%d\nshadow=%d\nblur=%d\ntopbar=%d\ndocksz=%d\ndockhide=%d\n",
+        "accent=%d\ndarkmode=%d\nwallpaper=%d\nwpfit=%d\nwpfile=%s\nuser=%s\ntz=%d\nkbd=%d\ndepth=%d\nmagnify=%d\nnotify=%d\nreducet=%d\nradius=%d\nshadow=%d\nblur=%d\ntopbar=%d\ndocksz=%d\ndockhide=%d\nfont=%d\ntextsize=%d\nwclock=%d\nwsys=%d\nwcal=%d\nbigclk=%d\niconsz=%d\n",
         theme.accent, theme.dark_mode, theme.wp, theme.wpfit, theme.wpfile, theme.user, tz_min, kbd_layout(),
         set_depth ? 1 : 0, set_magnify ? 1 : 0, set_notify ? 1 : 0, set_reduce_t ? 1 : 0,
-        theme.radius, theme.shadow, theme.blur, theme.topbar, theme.docksz, theme.dockhide ? 1 : 0);
+        theme.radius, theme.shadow, theme.blur, theme.topbar, theme.docksz, theme.dockhide ? 1 : 0,
+        theme.font, theme.textsize, theme.wclock, theme.wsys, theme.wcal, theme.bigclk, theme.iconsz);
     sysprot_unlock(+1);
     fs_write_file(fs_root(), "SYSTEM.CFG", out, (uint32_t)n);
     sysprot_unlock(-1);

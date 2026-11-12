@@ -14,11 +14,12 @@ static int SW, SH;
 
 /* layout of widgets */
 #define WX      24
-#define CLK_Y   (BAR_H + 22)
+static int wy_clk, wy_sys, wy_cal;                  /* widget stack: hidden widgets leave no gap */
+#define CLK_Y   wy_clk
 #define CLK_S   196
-#define SYS_Y   (CLK_Y + CLK_S + 14)
+#define SYS_Y   wy_sys
 #define SYS_H   92
-#define CAL_Y   (SYS_Y + SYS_H + 14)
+#define CAL_Y   wy_cal
 #define CAL_H   196
 
 bool set_magnify = true, set_depth = true, set_notify = true, set_reduce_t = false;
@@ -129,6 +130,13 @@ static void bake_depth(void) {
     ridge(scene, fgmask, SH * 84 / 100, SH / 16, SW / 5, 5, SH * 66 / 100, SW * 61 / 100, 0x001A2250, 0x000A1030);   /* foreground */
 }
 
+static void widget_layout(void) {
+    int y = BAR_H + 22;
+    wy_clk = y; if (theme.wclock) y += CLK_S + 14;
+    wy_sys = y; if (theme.wsys)   y += SYS_H + 14;
+    wy_cal = y;
+}
+
 void desk_rebuild(void) {
     if (!scene) return;
     bg_sec = ~0ULL;                                   /* invalidate the composed background */
@@ -145,9 +153,10 @@ void desk_rebuild(void) {
         glow(scene, SW / 5, SH * 9 / 10, SW / 3, SH / 3, 0x00506AA8, 120);
         glow(scene, SW / 2, SH / 8, SW / 4, SH / 5, 0x006A5ACD, 70);
     }
-    card(WX, CLK_Y, CLK_S, CLK_S);
-    card(WX, SYS_Y, CLK_S, SYS_H);
-    card(WX, CAL_Y, CLK_S, CAL_H);
+    widget_layout();
+    if (theme.wclock) card(WX, CLK_Y, CLK_S, CLK_S);
+    if (theme.wsys) card(WX, SYS_Y, CLK_S, SYS_H);
+    if (theme.wcal) card(WX, CAL_Y, CLK_S, CAL_H);
     fb.base = real;
 }
 
@@ -201,7 +210,23 @@ static void draw_depth_clock(void) {
 }
 
 /* ------------------------------------------------------------------ widgets */
+static void draw_clock_digital(void) {
+    int h, m, s, Y, M, D;
+    rtc_get(&h, &m, &s); rtc_date(&Y, &M, &D);
+    char t[32];
+    ksnprintf(t, sizeof t, "%02d:%02d", h, m);
+    int tw = gfx_text_w(&font_big, t) * 2;
+    text_scaled(&font_big, WX + (CLK_S - tw) / 2, CLK_Y + 44, t, 2, 0x00FFFFFF, 240);
+    if (M >= 1 && M <= 12) {
+        ksnprintf(t, sizeof t, "%s %d %s", dow_names[dow_of(Y, M, D)], D, month_names[M - 1]);
+        gfx_text_c(&font_ub, WX + CLK_S / 2, CLK_Y + 122, t, 0x00E6ECF8);
+    }
+    ksnprintf(t, sizeof t, ":%02d", s);
+    gfx_text_c(&font_ui, WX + CLK_S / 2, CLK_Y + 146, t, 0x00C8D4EC);
+}
+
 static void draw_clock(void) {
+    if (theme.wclock == 2) { draw_clock_digital(); return; }
     int cx = WX + CLK_S / 2, cy = CLK_Y + CLK_S / 2, R = CLK_S / 2 - 20;
     gfx_circle(cx, cy, R + 6, 0x00000000, 40);
     gfx_circle(cx, cy, R + 4, 0x00F4F6FA, 235);
@@ -265,27 +290,33 @@ static const char *di_name[DI_N] = { "Files", "README.TXT", "Terminal" };
 
 static void draw_app_icon(int kind, int x, int y, int s);
 
-static void di_pos(int i, int *x, int *y) { *x = SW - 92; *y = BAR_H + 22 + i * 96; }
+static const int di_px[4] = { 0, 36, 48, 64 };
+static void di_pos(int i, int *x, int *y) { int z = di_px[theme.iconsz]; *x = SW - 92; *y = BAR_H + 22 + i * (z + 48); }
 
 static void draw_desktop_icons(void) {
+    int z = di_px[theme.iconsz];
+    if (!z) return;
     for (int i = 0; i < DI_N; i++) {
         int x, y; di_pos(i, &x, &y);
-        int ix = x + 12;
-        if (i == 0)      draw_app_icon(APP_FILES, ix, y, 48);
-        else if (i == 2) draw_app_icon(APP_TERMINAL, ix, y, 48);
+        int ix = x + (72 - z) / 2;
+        if (i == 0)      draw_app_icon(APP_FILES, ix, y, z);
+        else if (i == 2) draw_app_icon(APP_TERMINAL, ix, y, z);
         else {
-            gfx_shadow(ix + 6, y, 36, 48, 5, 5, 40);
-            gfx_rrect_v(ix + 6, y, 36, 48, 5, 0x00FFFFFF, 0x00E4E7EE, 255);
-            for (int k = 0; k < 4; k++) gfx_rrect(ix + 12, y + 12 + k * 7, 24 - (k == 3 ? 8 : 0), 3, 1, 0x00B4BAC6, 255);
+            int pw = z * 3 / 4;
+            gfx_shadow(ix + (z - pw) / 2, y, pw, z, 5, 5, 40);
+            gfx_rrect_v(ix + (z - pw) / 2, y, pw, z, 5, 0x00FFFFFF, 0x00E4E7EE, 255);
+            for (int k = 0; k < 4; k++) gfx_rrect(ix + (z - pw) / 2 + pw / 6, y + z / 4 + k * z * 7 / 48, pw * 2 / 3 - (k == 3 ? pw / 4 : 0), 3, 1, 0x00B4BAC6, 255);
         }
-        gfx_text_shadow(&font_ui, x + 36 - gfx_text_w(&font_ui, di_name[i]) / 2, y + 54, di_name[i], 0x00FFFFFE);
+        gfx_text_shadow(&font_ui, x + 36 - gfx_text_w(&font_ui, di_name[i]) / 2, y + z + 6, di_name[i], 0x00FFFFFE);
     }
 }
 
 bool desk_bg_press(int mx, int my) {
+    int z = di_px[theme.iconsz];
+    if (!z) return false;
     for (int i = 0; i < DI_N; i++) {
         int x, y; di_pos(i, &x, &y);
-        if (!in_rect(mx, my, x, y, 72, 76)) continue;
+        if (!in_rect(mx, my, x, y, 72, z + 28)) continue;
         if (i == 0) wm_launch(APP_FILES);
         else if (i == 2) wm_launch(APP_TERMINAL);
         else { window_t *w = app_notepad(140, 70, fs_root(), "README.TXT"); if (w) { wm_open(w); w->app = APP_NOTEPAD; } }
@@ -306,11 +337,13 @@ void desk_draw_scene(void) {
     uint64_t sec = ticks / 100;
     if (bgcache && sec == bg_sec) { copy_px(fb.base, bgcache); return; }
     if (scene) copy_px(fb.base, scene);
-    if (theme.wp == WP_DEPTH && set_depth && sky) draw_depth_clock();
-    draw_clock();
-    draw_system();
-    draw_calendar();
+    int ts = theme.textsize; theme.textsize = 0;            /* fixed-size shell: only the font family applies */
+    if (theme.wp == WP_DEPTH && set_depth && sky && theme.bigclk) draw_depth_clock();
+    if (theme.wclock) draw_clock();
+    if (theme.wsys) draw_system();
+    if (theme.wcal) draw_calendar();
     draw_desktop_icons();
+    theme.textsize = ts;
     if (bgcache && fb.base != bgcache) { copy_px(bgcache, fb.base); bg_sec = sec; }
 }
 
@@ -509,6 +542,7 @@ static void draw_power_icon(int cx, int cy, uint32_t c) {
 }
 
 static void draw_topbar(void) {
+    int ts = theme.textsize; theme.textsize = 0;
     if (theme.topbar == 1) gfx_fill_rect(0, 0, SW, BAR_H, 0x00161C2E);
     else if (theme.topbar == 2) gfx_fill_rect_a(0, 0, SW, BAR_H, 0x00161C2E, 40);
     else gfx_glass(0, 0, SW, BAR_H, 0, 0x00161C2E, 110, 7);
@@ -535,6 +569,7 @@ static void draw_topbar(void) {
     gfx_text(&font_ui, px - 24 - gfx_text_w(&font_ui, t) - 90, 5, t, 0x00A8E6C0);
     ksnprintf(t, sizeof t, "RAM %lu MB", (unsigned long)((mem_total_kb() - mem_free_kb()) / 1024));
     gfx_text(&font_ui, px - 24 - gfx_text_w(&font_ui, t), 5, t, 0x00E8EEFA);
+    theme.textsize = ts;
 }
 
 /* ------------------------------------------------------------ notifications */
