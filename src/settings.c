@@ -24,14 +24,14 @@ static void btn_row(int cx, int y, const char *title, const char *sub, const cha
     gfx_text(&font_ui, cx + 30, y + 26, sub, COL_INK2);
     int bw = gfx_text_w(&font_ub, label) + 28;
     gfx_rrect(cx + SW_W - 30 - bw, y + 10, bw, 28, 14, COL_ACC, 255);
-    gfx_text(&font_ub, cx + SW_W - 30 - bw + 14, y + 15, label, 0x00FFFFFF);
+    gfx_text(&font_ub, cx + SW_W - 30 - bw + 14, y + 15, label, 0x00FFFFFE);
 }
 
 static void st_draw(window_t *w, int cx, int cy) {
     (void)w;
     gfx_fill_rect(cx, cy, SW_W, SW_H, COL_SIDEBAR);
     gfx_text(&font_med, cx + 18, cy + 14, "Appearance", COL_INK);
-    { int bw = gfx_text_w(&font_ub, "Personalise") + 28; gfx_rrect(cx + SW_W - 14 - bw, cy + 10, bw, 26, 13, COL_ACC, 255); gfx_text(&font_ub, cx + SW_W - 14 - bw + 14, cy + 14, "Personalise", 0x00FFFFFF); }
+    { int bw = gfx_text_w(&font_ub, "Personalise") + 28; gfx_rrect(cx + SW_W - 14 - bw, cy + 10, bw, 26, 13, COL_ACC, 255); gfx_text(&font_ub, cx + SW_W - 14 - bw + 14, cy + 14, "Personalise", 0x00FFFFFE); }
     row(cx, cy + 40,  "Depth wallpaper", "Clock sits behind the mountains", set_depth);
     row(cx, cy + 94, "Dock magnification", "Icons grow under the pointer", set_magnify);
 

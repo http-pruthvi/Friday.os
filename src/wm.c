@@ -143,6 +143,8 @@ static void draw_window(window_t *w, bool focused) {
     }
     gfx_shadow(w->x, w->y, w->w, w->h, 12, focused ? 16 : 10, focused ? 70 : 40);
 
+    bool dk = theme.dark && !theme_dark_skip(w->title);
+    if (dk) theme_dark_begin();
     gfx_surface_push(surf, w->w, w->h);
     gfx_fill_rect(0, 0, w->w, w->h, COL_WIN);
     for (int j = 0; j < TITLE_H; j++)
@@ -160,6 +162,7 @@ static void draw_window(window_t *w, bool focused) {
         int o = 4 + k * 4;
         gfx_line(w->w - o, w->h - 4, w->w - 4, w->h - o, 0x00000000, 1);
     }
+    if (dk) { theme_dark_end(); theme_dark_filter(surf, w->w, w->w, w->h); }
     gfx_surface_pop();
 
     gfx_blit_round(w->x, w->y, w->w, w->h, surf, 12);

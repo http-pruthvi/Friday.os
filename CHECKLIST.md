@@ -169,6 +169,15 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### Personalise M3: dark mode (2026-11-12)
+- DONE: Appearance Light / Dark / Auto (dark 19:00-07:00 by RTC) in Personalise > Colour; saved as `darkmode=` in /SYSTEM.CFG (installer's `dark=` is still read).
+- HOW: every window is drawn with the LIGHT palette, then `theme_dark_filter()` ("smart invert") maps the window surface: neutral greys inverted, light pastels darkened keeping hue, saturated colours kept, white text on buttons kept (marker `COL_TXT_W` 0x00FFFFFE, plus a short-run heuristic), tinted near-black kept. So ALL apps (also your u_*.c) get dark mode with no code change. Apps skipped (already dark or picture-based): Terminal, Photos, Pixel Art, Browser, Music, Piano, Sound Lab, Breakout, Snake, Tetris, 2048, Minesweeper, Chess, Code (list `no_dark[]` in theme.c).
+- For your apps: use `COL_TXT_W` for white TEXT on coloured buttons (0x00FFFFFF is treated as a background and gets inverted).
+- VERIFIED (QEMU): Personalise, Settings, Sheets, About, Tasks, Notepad, Photos window; persists across reboot.
+- NOT verified: VirtualBox; Auto switching at 19:00/07:00; every app (some small light patches inside apps may stay light or look odd, tell me which); desktop widgets/dock/top bar stay as they are (glass).
+- NOT done yet (M3 plan): custom RGB accent, presets (Sakura/Midnight/Ocean/Mono), title-bar style.
+
+
 ### Personalise M2: wallpaper picker + anime scenes (2026-11-12)
 - DONE: `src/wallpaper.c`: 4 original anime-style scenes drawn by code (Sakura, Night city, Sunset, Starry sky; no copyrighted characters) + "My picture" from `/PICS` (PNG/JPG/BMP) with Fill / Fit / Stretch / Center. Personalise window now has tabs Colour / Wallpaper (6 built-in tiles, picture pills with paging). Saved in /SYSTEM.CFG (`wallpaper=`, `wpfit=`, `wpfile=`; installer uses the same `wallpaper=` index 0-6).
 - VERIFIED (QEMU): all 6 built-ins, picture wallpaper (ADAM7.PNG), selection persists across reboot; the depth-clock leak when leaving the Depth wallpaper is fixed.

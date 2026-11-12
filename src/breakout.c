@@ -77,12 +77,12 @@ static void br_draw(window_t *w, int cx, int cy) {
     gfx_circle(cx + g->bx / 16, cy + g->by / 16, 5, 0x00FFFFFF, 255);
     char t[48];
     ksnprintf(t, sizeof t, "Score %d", g->score);
-    gfx_text(&font_ub, cx + 12, cy + 10, t, 0x00FFFFFF);
+    gfx_text(&font_ub, cx + 12, cy + 10, t, 0x00FFFFFE);
     for (int i = 0; i < g->lives; i++) gfx_circle(cx + BW - 18 - i * 16, cy + 18, 5, COL_RED, 255);
     if (g->best) { ksnprintf(t, sizeof t, "Best %d", g->best); gfx_text_c(&font_ui, cx + BW / 2, cy + 10, t, 0x00A8B4D8); }
     if (g->over) {
         gfx_glass(cx + BW / 2 - 120, cy + 130, 240, 90, 16, 0x00000000, 120, 6);
-        gfx_text_c(&font_med, cx + BW / 2, cy + 144, "Game over", 0x00FFFFFF);
+        gfx_text_c(&font_med, cx + BW / 2, cy + 144, "Game over", 0x00FFFFFE);
         gfx_text_c(&font_ui, cx + BW / 2, cy + 178, "Click to play again", 0x00D4DCEE);
     } else if (!g->live)
         gfx_text_c(&font_ui, cx + BW / 2, cy + BH - 70, "Click or press Space to launch", 0x00D4DCEE);

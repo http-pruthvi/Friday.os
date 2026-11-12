@@ -121,14 +121,19 @@ enum { WP_DEPTH = 0, WP_AURORA, WP_SAKURA, WP_CITY, WP_SUNSET, WP_STARS, WP_PICT
 extern const char *const wp_names[WP_COUNT];
 bool wp_draw(int id, const char *file, int fit);      /* into fb.base; false = caller draws it */
 int  wp_list(char names[][16], int max);              /* pictures in /PICS */
-typedef struct { int accent, dark, wp, wpfit; char wpfile[20]; uint32_t blue, blue_d, win, sidebar, ink, ink2, pill, line; } theme_t;
+typedef struct { int accent, dark, dark_mode, wp, wpfit; char wpfile[20]; uint32_t blue, blue_d, win, sidebar, ink, ink2, pill, line; } theme_t;
 extern theme_t theme;
 #define THEME_NACCENT 8
 extern const uint32_t theme_accents[THEME_NACCENT];
 extern const char *const theme_accent_names[THEME_NACCENT];
 void theme_init(void);                 /* defaults, then read /SYSTEM.CFG */
 void theme_apply(void);                /* recompute colours from accent/dark, repaint desktop */
-void theme_save(void);                 /* write accent/dark back to /SYSTEM.CFG (other keys kept) */
+void theme_save(void);
+bool theme_tick(void);                 /* auto light/dark by clock; true when the look changed */
+void theme_dark_begin(void);           /* draw a window with the light palette ... */
+void theme_dark_end(void);             /* ... restore, then filter the pixels */
+bool theme_dark_skip(const char *title);
+void theme_dark_filter(uint32_t *px, int stride, int w, int h);                 /* write accent/dark back to /SYSTEM.CFG (other keys kept) */
 #define COL_ACC     (theme.blue)       /* follows the accent; COL_BLUE below stays fixed (usable in static tables) */
 #define COL_ACC_D   (theme.blue_d)
 #define COL_BLUE    0x000A84FF
@@ -140,6 +145,8 @@ void theme_save(void);                 /* write accent/dark back to /SYSTEM.CFG 
 #define COL_PILL    (theme.pill)
 #define COL_LINE    (theme.line)
 /* theme (colours follow the NextKDE "macOS / liquid glass" look) */
+/* white TEXT: use this instead of 0x00FFFFFF so dark mode keeps it white (backgrounds use 0x00FFFFFF) */
+#define COL_TXT_W   0x00FFFFFE
 #define COL_RED     0x00FF453A
 #define COL_GREEN   0x0034C759
 #define COL_ORANGE  0x00FF9F0A

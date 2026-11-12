@@ -98,7 +98,7 @@ void lock_draw(void) {
     int tw;
     const char *title = mode == LK_LOCKED ? "Friday OS is locked" : mode == LK_SET1 ? "Choose a new password" : "Type it again to confirm";
     tw = gfx_text_w(&font_med, title);
-    gfx_text(&font_med, (W - tw) / 2, H / 2 - 70, title, 0x00FFFFFF);
+    gfx_text(&font_med, (W - tw) / 2, H / 2 - 70, title, 0x00FFFFFE);
     int fw = 300, fx = (W - fw) / 2, fy = H / 2 - 30;
     gfx_rrect(fx, fy, fw, 44, 22, 0x00FFFFFF, 60);
     gfx_rrect_border(fx, fy, fw, 44, 22, 0x00FFFFFF, 140);

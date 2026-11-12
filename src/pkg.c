@@ -126,7 +126,7 @@ void pkg_icon(int x, int y, int s, const char *name) {          /* custom icon f
     gfx_shadow(x, y, s, s, s * 10 / 44 + 3, 5, 40);
     gfx_rrect_v(x, y, s, s, s * 10 / 44 + 3, top[k], bot[k], 255);
     char g[2] = { name[0] >= 'a' && name[0] <= 'z' ? (char)(name[0] - 32) : name[0], 0 };
-    gfx_text_c(s >= 56 ? &font_big : &font_med, x + s / 2, y + (s >= 56 ? s / 2 - 17 : s / 2 - 12), g, 0x00FFFFFF);
+    gfx_text_c(s >= 56 ? &font_big : &font_med, x + s / 2, y + (s >= 56 ? s / 2 - 17 : s / 2 - 12), g, 0x00FFFFFE);
 }
 
 static void store_draw(window_t *w, int cx, int cy) {
@@ -146,7 +146,7 @@ static void store_draw(window_t *w, int cx, int cy) {
         bool have = reg_has(c->name), busy = job.state == 1 && !kstrcmp(job.name, c->name);
         int bx = cx + cw - 104, by = y + 11;
         if (busy) { gfx_rrect(bx, by, 86, 28, 14, 0x00D9E9FF, 255); gfx_text_c(&font_sm, bx + 43, by + 6, "Working...", COL_ACC_D); }
-        else if (have) { gfx_rrect(bx, by, 86, 28, 14, COL_ACC, 255); gfx_text_c(&font_sm, bx + 43, by + 6, "Open", 0x00FFFFFF); }
+        else if (have) { gfx_rrect(bx, by, 86, 28, 14, COL_ACC, 255); gfx_text_c(&font_sm, bx + 43, by + 6, "Open", 0x00FFFFFE); }
         else { gfx_rrect(bx, by, 86, 28, 14, 0x00E4E6EC, 255); gfx_text_c(&font_sm, bx + 43, by + 6, "Install", COL_ACC_D); }
         gfx_fill_rect(cx + 68, y + ROW_H - 1, cw - 86, 1, COL_LINE);
     }

@@ -240,6 +240,7 @@ void kmain(void) {
         audio_poll();
         net_poll_bg();
         xhci_poll();
+        if (theme_tick()) { dirty = true; wm_damage_all(); }
         static uint64_t anim_t;
         if ((wm_animating() || friday_status()) && ticks >= anim_t + 3) { anim_t = ticks; dirty = true; wm_damage_all(); }
 

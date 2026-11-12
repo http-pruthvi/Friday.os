@@ -88,7 +88,7 @@ static void ph_draw(window_t *w, int cx, int cy) {
     gfx_rrect_border(cx + 8, cy + 6, 60, 24, 7, 0, 36);
     gfx_text_c(&font_ui, cx + 38, cy + 10, "Prev", COL_INK);
     gfx_rrect(cx + 74, cy + 6, 60, 24, 7, COL_ACC, 255);
-    gfx_text_c(&font_ui, cx + 104, cy + 10, "Next", 0x00FFFFFF);
+    gfx_text_c(&font_ui, cx + 104, cy + 10, "Next", 0x00FFFFFE);
     char t[64];
     if (p->px) ksnprintf(t, sizeof t, "%s   %dx%d   (%d/%d)", p->name, p->iw, p->ih, p->cur + 1, p->n ? p->n : 1);
     else ksnprintf(t, sizeof t, "%s", p->msg[0] ? p->msg : "No pictures. Put .BMP/.PNG/.JPG files in /PICS");
