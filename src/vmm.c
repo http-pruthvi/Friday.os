@@ -5,6 +5,13 @@
 
 static uint64_t kernel_cr3;
 
+/* Copy-on-write fork. A user page frame can belong to several address spaces; frm_ref[frame] counts the EXTRA owners
+ * (0 = a single owner). fork shares frames read-only with PTE_COW set; the first write to such a page faults and
+ * pf_try() gives the writer its own copy (or, when nobody else is left, just makes the page writable again). */
+#define PTE_COW (1ULL << 9)                       /* software bit: this read-only page was writable before fork */
+static uint8_t *frm_ref;
+static uint64_t frm_n;
+
 static inline uint64_t *p2v(uint64_t phys) { return (uint64_t *)(mem_hhdm() + phys); }
 static inline uint64_t  v2p(void *v)       { return (uint64_t)v - mem_hhdm(); }
 
@@ -15,6 +22,13 @@ void vmm_init(void) {
     __asm__ volatile ("mov %%cr3, %0" : "=r"(kernel_cr3));
     kernel_cr3 &= ADDR_MASK;
     /* Create the MMIO subtree now so every address space created later shares it. */
+    uint64_t cr0;                                  /* kernel writes to read-only user pages must fault too (COW) */
+    __asm__ volatile ("mov %%cr0, %0" : "=r"(cr0));
+    if (!(cr0 & (1ULL << 16))) __asm__ volatile ("mov %0, %%cr0" : : "r"(cr0 | (1ULL << 16)) : "memory");
+    frm_n = mem_total_kb() / 4;
+    size_t rp = (size_t)((frm_n + 4095) / 4096);
+    frm_ref = pmm_alloc_contig(rp);
+    if (frm_ref) memset(frm_ref, 0, rp * 4096); else frm_n = 0;     /* without it fork falls back to copying every page */
     uint64_t *t = p2v(kernel_cr3);
     if (!(t[510] & PTE_P)) {
         void *p = pmm_alloc_contig(1);
@@ -88,6 +102,13 @@ bool vmm_user_ok(uint64_t pml4, uint64_t va, uint64_t len) {
     return true;
 }
 
+/* drop one owner of a user frame; the last owner frees it */
+static void frame_release(uint64_t pa) {
+    uint64_t f = pa >> 12;
+    if (frm_ref && f < frm_n && frm_ref[f] > 0) { frm_ref[f]--; return; }
+    pmm_free(p2v(pa), 1);
+}
+
 /* Remove one 4 KiB user page and give its frame back; false if nothing was mapped there. */
 bool vmm_unmap(uint64_t pml4, uint64_t va) {
     if (va >= USER_TOP) return false;
@@ -102,7 +123,7 @@ bool vmm_unmap(uint64_t pml4, uint64_t va) {
     if (!(e & PTE_P)) return false;
     t[idx[3]] = 0;
     __asm__ volatile ("invlpg (%0)" :: "r"(va) : "memory");
-    pmm_free(p2v(e & ADDR_MASK), 1);
+    frame_release(e & ADDR_MASK);
     return true;
 }
 
@@ -111,7 +132,7 @@ static void free_level(uint64_t tbl_phys, int level) {
     for (int i = 0; i < 512; i++) {
         uint64_t e = t[i];
         if (!(e & PTE_P)) continue;
-        if (level == 1) pmm_free(p2v(e & ADDR_MASK), 1);          /* leaf page */
+        if (level == 1) frame_release(e & ADDR_MASK);                /* leaf page */
         else            free_level(e & ADDR_MASK, level - 1);
     }
     pmm_free(t, 1);                                                  /* the table itself */
@@ -136,18 +157,29 @@ void *vmm_map_mmio(uint64_t phys, size_t len) {
     return (void *)(va + off);
 }
 
-/* fork: deep-copy the user half (every present 4 KiB page gets its own copy). Returns 0 on failure. */
+/* fork: page tables are copied, data pages are shared copy-on-write (copied eagerly only if the counter is full). */
 static bool clone_level(uint64_t src_tbl, uint64_t dst_tbl, int level) {
     uint64_t *s = p2v(src_tbl), *d = p2v(dst_tbl);
     for (int i = 0; i < 512; i++) {
         uint64_t e = s[i];
         if (!(e & PTE_P)) continue;
-        void *pg = pmm_alloc_contig(1);
-        if (!pg) return false;
         if (level == 1) {
+            uint64_t f = (e & ADDR_MASK) >> 12;
+            if (frm_ref && f < frm_n && frm_ref[f] < 250) {
+                if (e & PTE_W) { e = (e & ~PTE_W) | PTE_COW; s[i] = e; }      /* parent loses write access too */
+                d[i] = e;
+                frm_ref[f]++;
+                continue;
+            }
+            void *pg = pmm_alloc_contig(1);
+            if (!pg) return false;
             memcpy(pg, p2v(e & ADDR_MASK), 4096);
-            d[i] = v2p(pg) | (e & ~ADDR_MASK);
+            uint64_t fl = e & ~ADDR_MASK;
+            if (fl & PTE_COW) fl = (fl | PTE_W) & ~PTE_COW;                    /* private copy of a COW page is writable */
+            d[i] = v2p(pg) | fl;
         } else {
+            void *pg = pmm_alloc_contig(1);
+            if (!pg) return false;
             memset(pg, 0, 4096);
             d[i] = v2p(pg) | (e & ~ADDR_MASK);
             if (!clone_level(e & ADDR_MASK, v2p(pg), level - 1)) return false;
@@ -171,5 +203,41 @@ uint64_t vmm_clone_space(uint64_t src) {
         }
         if (!ok) { vmm_destroy_space(pml4); return 0; }
     }
+    uint64_t cr3;                                                     /* the parent's pages just became read-only: flush */
+    __asm__ volatile ("mov %%cr3, %0; mov %0, %%cr3" : "=r"(cr3) : : "memory");
     return pml4;
+}
+
+/* first write to a COW page: give the writer a private writable page. false = not a COW fault (or out of memory). */
+static bool cow_fault(uint64_t pml4, uint64_t va) {
+    if (va >= USER_TOP) return false;
+    uint64_t idx[4] = { (va >> 39) & 511, (va >> 30) & 511, (va >> 21) & 511, (va >> 12) & 511 };
+    uint64_t *t = p2v(pml4);
+    for (int l = 0; l < 3; l++) {
+        uint64_t e = t[idx[l]];
+        if (!(e & PTE_P) || (e & PTE_PS)) return false;
+        t = p2v(e & ADDR_MASK);
+    }
+    uint64_t e = t[idx[3]];
+    if (!(e & PTE_P) || !(e & PTE_COW) || (e & PTE_W)) return false;
+    uint64_t f = (e & ADDR_MASK) >> 12;
+    if (!frm_ref || f >= frm_n || frm_ref[f] == 0) {                 /* the other owners are gone: just take it back */
+        t[idx[3]] = (e | PTE_W) & ~PTE_COW;
+    } else {
+        void *pg = pmm_alloc_contig(1);
+        if (!pg) return false;
+        memcpy(pg, p2v(e & ADDR_MASK), 4096);
+        frm_ref[f]--;
+        t[idx[3]] = v2p(pg) | (((e & ~ADDR_MASK) | PTE_W) & ~PTE_COW);
+    }
+    __asm__ volatile ("invlpg (%0)" :: "r"(va) : "memory");
+    return true;
+}
+
+/* called by the page-fault stub with interrupts off; returns 1 when the fault was repaired and the program can retry */
+int pf_try(uint64_t err, uint64_t cr2) {
+    if ((err & 3) != 3 || cr2 >= USER_TOP) return 0;                 /* only "write to a present page" */
+    uint64_t cr3;
+    __asm__ volatile ("mov %%cr3, %0" : "=r"(cr3));
+    return cow_fault(cr3 & ADDR_MASK, cr2) ? 1 : 0;
 }
