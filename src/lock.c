@@ -104,7 +104,7 @@ void lock_draw(void) {
     int tw;
     if (theme.lkclock && (theme.lkdim || !theme.bigclk)) {      /* the desktop clock already shows through when it is on and the background is Dim */
         int h, m, sec; rtc_get(&h, &m, &sec);
-        char tb[8]; ksnprintf(tb, sizeof tb, "%02d:%02d", h, m);
+        char tb[16]; time_hm(tb, sizeof tb, h, m, false);
         tw = gfx_text_w(&font_huge, tb);
         gfx_text(&font_huge, (W - tw) / 2, H / 2 - 262, tb, 0x00FFFFFE);
     }
