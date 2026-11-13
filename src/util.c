@@ -105,6 +105,13 @@ void rtc_date(int *y, int *mo, int *d) {
     *y = yy; *mo = mm; *d = dd;
 }
 
+void time_hm(char *out, int n, int h, int m, bool suffix) {
+    if (!theme.ampm) { ksnprintf(out, (size_t)n, "%02d:%02d", h, m); return; }
+    int h12 = h % 12 ? h % 12 : 12;
+    if (suffix) ksnprintf(out, (size_t)n, "%d:%02d %s", h12, m, h >= 12 ? "PM" : "AM");
+    else ksnprintf(out, (size_t)n, "%d:%02d", h12, m);
+}
+
 void rtc_get(int *h, int *m, int *s) {
     int rh, rm, rs; rtc_raw(&rh, &rm, &rs);
     int t = ((rh * 60 + rm + tz_min) % 1440 + 1440) % 1440;

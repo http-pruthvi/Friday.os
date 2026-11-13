@@ -19,8 +19,9 @@ static uint32_t mix(uint32_t a, uint32_t b, int pa) {           /* pa% of a over
 }
 
 static bool no_rebuild;
+static uint32_t acc_col(void) { return theme.accent >= 0 && theme.accent < THEME_NACCENT ? theme_accents[theme.accent] : (uint32_t)theme.custom; }
 static void palette(bool dark) {
-    uint32_t a = theme_accents[theme.accent];
+    uint32_t a = acc_col();
     if (dark) {
         theme.win = 0x001E1F23; theme.sidebar = 0x002A2B30; theme.ink = 0x00F2F2F5;
         theme.ink2 = 0x009A9AA2; theme.line = 0x003A3B41; theme.pill = mix(a, 0x001E1F23, 28);
@@ -33,7 +34,7 @@ static void palette(bool dark) {
 static int auto_dark(void) { int h, m, s; rtc_get(&h, &m, &s); return h >= 19 || h < 7; }
 
 void theme_apply(void) {
-    if (theme.accent < 0 || theme.accent >= THEME_NACCENT) theme.accent = 0;
+    if (theme.accent < 0 || theme.accent > THEME_NACCENT) theme.accent = 0;   /* THEME_NACCENT itself = custom colour */
     if (theme.wp < 0 || theme.wp >= WP_COUNT) theme.wp = 0;
     if (theme.wpfit < 0 || theme.wpfit > 3) theme.wpfit = 0;
     if (theme.radius < 0 || theme.radius > 24) theme.radius = 12;
@@ -45,7 +46,7 @@ void theme_apply(void) {
     if (theme.textsize < 0 || theme.textsize > 1) theme.textsize = 0;
     if (theme.wclock < 0 || theme.wclock > 2) theme.wclock = 1;
     if (theme.iconsz < 0 || theme.iconsz > 3) theme.iconsz = 2;
-    uint32_t a = theme_accents[theme.accent];
+    uint32_t a = acc_col();
     theme.blue = a;
     theme.blue_d = mix(0x00000000, a, 20);
     if (theme.dark_mode < 0 || theme.dark_mode > 2) theme.dark_mode = 0;
@@ -76,7 +77,8 @@ static const struct { const char *key; int *p; int lo, hi, def; } nkeys[] = {
     { "cursor=",    &theme.cursor,    0, 2, 0 }, { "cursorsz=",  &theme.cursorsz,  0, 1, 0 },
     { "snd=",       &theme.snd,       0, 1, 1 }, { "sndclick=",  &theme.sndclick,  0, 1, 0 },
     { "sndnotify=", &theme.sndnotify, 0, 1, 0 }, { "sndstart=",  &theme.sndstart,  0, 1, 0 },
-    { "bootlogo=",  &theme.bootlogo,  0, 1, 1 }, { "setup=",     &theme.setup,     0, 1, 0 }, { "lkclock=",   &theme.lkclock,   0, 1, 1 },
+    { "bootlogo=",  &theme.bootlogo,  0, 1, 1 }, { "ampm=",      &theme.ampm,      0, 1, 0 },
+    { "anim=",      &theme.anim,      0, 1, 1 }, { "wpauto=",    &theme.wpauto,    0, 5, 0 }, { "custom=",    &theme.custom,    0, 0xFFFFFF, 0x0A84FF }, { "setup=",     &theme.setup,     0, 1, 0 }, { "lkclock=",   &theme.lkclock,   0, 1, 1 },
     { "lkname=",    &theme.lkname,    0, 1, 1 }, { "lkdim=",     &theme.lkdim,     0, 1, 0 },
     { "lkidle=",    &theme.lkidle,    0, 3, 0 },
 };
@@ -211,13 +213,45 @@ void theme_dark_filter(uint32_t *px, int stride, int w, int h) {
     }
 }
 
+/* wallpaper that changes by itself: wpauto 1..4 = slideshow every 1/5/30/60 min, 5 = by time of day */
+static bool wp_auto_tick(void) {
+    static const int mins[5] = { 0, 1, 5, 30, 60 };
+    static int slot = -2, idx = -1;
+    int a = theme.wpauto;
+    if (!a) { slot = -2; return false; }
+    int cur;
+    if (a == 5) {
+        int h, m, s; rtc_get(&h, &m, &s);
+        cur = h < 7 ? WP_STARS : h < 16 ? WP_DEPTH : h < 19 ? WP_SUNSET : h < 23 ? WP_CITY : WP_STARS;
+        if (cur == theme.wp) { slot = cur; return false; }
+        slot = cur; theme.wp = cur;
+    } else {
+        cur = (int)(ticks / 6000 / (uint64_t)mins[a]);
+        if (slot == -2) { slot = cur; return false; }          /* first look: keep what is on screen */
+        if (cur == slot) return false;
+        slot = cur;
+        char names[24][16]; int np = wp_list(names, 24), total = WP_PICTURE + np;
+        if (idx < 0) idx = theme.wp < WP_PICTURE ? theme.wp : 0;
+        idx = (idx + 1) % total;
+        if (idx < WP_PICTURE) theme.wp = idx;
+        else { theme.wp = WP_PICTURE; kstrcpy_n(theme.wpfile, names[idx - WP_PICTURE], sizeof theme.wpfile); }
+    }
+    if (theme.wp == WP_DEPTH) set_depth = true;
+    theme_apply();                                             /* not saved: the disk keeps your chosen wallpaper */
+    return true;
+}
+
 bool theme_tick(void) {
-    if (theme.dark_mode != 2) return false;
+    static uint64_t last = ~0ULL;
+    if (ticks / 100 == last) return false;                     /* once a second */
+    last = ticks / 100;
+    bool ch = wp_auto_tick();
+    if (theme.dark_mode != 2) return ch;
     int h, m, s; rtc_get(&h, &m, &s);
-    if (h == dark_hour) return false;
+    if (h == dark_hour) return ch;
     dark_hour = h;
     int d = auto_dark();
-    if (d == theme.dark) return false;
+    if (d == theme.dark) return ch;
     theme_apply();
     return true;
 }

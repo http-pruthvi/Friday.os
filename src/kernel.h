@@ -123,7 +123,7 @@ extern const char *const wp_names[WP_COUNT];
 bool wp_draw(int id, const char *file, int fit);      /* into fb.base; false = caller draws it */
 int  wp_list(char names[][16], int max);              /* pictures in /PICS */
 typedef struct { int accent, dark, dark_mode, wp, wpfit, radius, shadow, blur, topbar, docksz, dockhide, font, textsize, wclock, wsys, wcal, bigclk, iconsz,
-    cursor, cursorsz, snd, sndclick, sndnotify, sndstart, bootlogo, setup, lkclock, lkname, lkdim, lkidle; char wpfile[20], user[24]; uint32_t blue, blue_d, win, sidebar, ink, ink2, pill, line; } theme_t;
+    cursor, cursorsz, snd, sndclick, sndnotify, sndstart, bootlogo, setup, ampm, anim, wpauto, custom, lkclock, lkname, lkdim, lkidle; char wpfile[20], user[24]; uint32_t blue, blue_d, win, sidebar, ink, ink2, pill, line; } theme_t;
 extern theme_t theme;
 #define THEME_NACCENT 8
 extern const uint32_t theme_accents[THEME_NACCENT];
@@ -376,6 +376,7 @@ struct window {
     bool maxed; int sx, sy, sw, sh;  /* maximize state (wm) */
     bool close_req;                  /* set by a window to ask the wm to close it safely (handled after the poll loop) */
     bool (*can_close)(window_t *);   /* optional: called when the user clicks the close button; return false to veto (the app shows its own prompt, then sets close_req) */
+    uint64_t born;                   /* tick when opened (open animation) */
     bool want_hover;                 /* also deliver ev=0 moves while no button is pressed (menus, hover effects) */
 };
 
@@ -518,6 +519,7 @@ const char *kbd_layout_name(int i);
 int  kbd_layout(void);
 void kbd_set_layout(int l);
 void theme_set_wallpaper(int id, const char *file);
+void time_hm(char *out, int n, int h, int m, bool suffix);   /* "13:05" or "1:05 PM" (Settings > Date & Time) */
 void splash_step(int pct);             /* boot logo: progress 0..100 (no-op when the logo is off) */
 extern uint64_t last_input_tick;       /* any key / mouse event (idle lock) */
 void lock_idle_check(void);

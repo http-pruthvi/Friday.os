@@ -19,7 +19,7 @@ static const bool cat_gap_before[C_COUNT] = { 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1
 enum { H_NONE, H_CAT, H_SEARCH, H_DEPTH, H_MAGNIFY, H_NOTIF, H_DARK, H_ACCENT, H_WPB, H_WPP, H_WPFIT, H_PGL, H_PGR,
        H_LOCKSET, H_LOCKNOW, H_SYSPROT, H_VOL, H_TEST, H_SHUT, H_REBOOT, H_NAME, H_TZM, H_TZP, H_TZ0, H_KBD,
        H_REDUCE_T, H_REDUCE_M, H_RADIUS, H_SHADOW, H_BLUR, H_TOPBAR, H_DOCKSZ, H_DOCKHIDE, H_DDOPEN, H_DDPICK, H_FONT, H_TEXTSZ, H_WCLOCK, H_WSYS, H_WCAL, H_BIGCLK, H_ICONSZ,
-       H_CURSOR, H_CURSORSZ, H_SND, H_SNDCLICK, H_SNDNOTIFY, H_SNDSTART, H_BOOTLOGO, H_LKCLOCK, H_LKNAME, H_LKDIM, H_LKIDLE, H_INSTALLER };
+       H_CURSOR, H_CURSORSZ, H_SND, H_SNDCLICK, H_SNDNOTIFY, H_SNDSTART, H_BOOTLOGO, H_LKCLOCK, H_LKNAME, H_LKDIM, H_LKIDLE, H_INSTALLER, H_PRESET, H_HUE, H_AMPM, H_ANIM, H_WPAUTO };
 
 typedef struct { int x, y, w, h, id, v; } hit_t;
 typedef struct {
@@ -28,16 +28,20 @@ typedef struct {
     char names[NPIC * 4][16];
     char search[16]; int slen;
     bool edit_name; char ebuf[24]; int elen;
+    int scroll, maxscroll;                      /* detail pane scroll (px) */
     int open;                                   /* id of the drop-down whose list is open (0 = none) */
     int ov_x, ov_y, ov_w, ov_n, ov_sel; const char *const *ov_opts;
 } st_t;
 
 /* ---- drawing helpers ---- */
+static int clip_y0, clip_y1, pane_bottom;                 /* while a pane is drawn: visible band + lowest pixel used (for scrolling) */
 static void reg(st_t *s, int x, int y, int w, int h, int id, int v) {
+    if (clip_y1 && (y + h <= clip_y0 || y >= clip_y1)) return;
     if (s->nh < NHIT) s->hit[s->nh++] = (hit_t){ x, y, w, h, id, v };
 }
 
 static void card(int x, int y, int w, int rows) {
+    if (y + rows * RH > pane_bottom) pane_bottom = y + rows * RH;
     gfx_rrect(x, y, w, rows * RH, 10, 0x00FFFFFF, 255);
     gfx_rrect_border(x, y, w, rows * RH, 10, 0x00000000, 22);
     for (int i = 1; i < rows; i++) gfx_fill_rect(x + 16, y + i * RH, w - 16, 1, COL_LINE);
@@ -51,6 +55,19 @@ static void rowtxt(int x, int y, int w, const char *label, const char *val) {
 static const char *const onoff[2] = { "Off", "On" };
 static const char *const cur_lab[3] = { "Classic", "Inverted", "Accent" }, *const cursz_lab[2] = { "Normal", "Large" };
 static const char *const lkbg_lab[2] = { "Dim", "Dark" }, *const lkidle_lab[4] = { "Never", "1 minute", "5 minutes", "15 minutes" };
+static const char *const preset_lab[6] = { "Choose...", "Default", "Sakura", "Midnight", "Ocean", "Mono" };
+static const char *const fmt_lab[2] = { "24-hour", "12-hour" };
+static const char *const wpa_lab[6] = { "Off", "Every minute", "Every 5 minutes", "Every 30 minutes", "Every hour", "By time of day" };
+static int cur_cx;                                              /* content x of the Settings window while drawing */
+static int hue_x, hue_w;                                        /* hue strip geometry, window-content coordinates */
+
+static uint32_t hue_rgb(int h) {                                /* h 0..359, vivid but not harsh */
+    int sect = h / 60 % 6, f = (h % 60) * 255 / 60, hi = 242, lo = 40, mid_up = lo + (hi - lo) * f / 255, mid_dn = hi - (hi - lo) * f / 255;
+    int r, g, b;
+    switch (sect) { case 0: r = hi; g = mid_up; b = lo; break; case 1: r = mid_dn; g = hi; b = lo; break; case 2: r = lo; g = hi; b = mid_up; break;
+                    case 3: r = lo; g = mid_dn; b = hi; break; case 4: r = mid_up; g = lo; b = hi; break; default: r = hi; g = lo; b = mid_dn; }
+    return ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+}
 static const char *const boot_lab[2] = { "Text", "Logo" };
 
 static void dropdown(st_t *s, int rx, int y, int bw, int id, const char *const *opts, int n, int sel) {
@@ -78,6 +95,7 @@ static int button(st_t *s, int rx, int y, const char *label, int id, int v) {   
 }
 
 static void segmented(st_t *s, int x, int y, int w, const char *const *lab, int n, int sel, int id) {
+    if (y + 28 > pane_bottom) pane_bottom = y + 28;
     gfx_rrect(x, y, w, 28, 8, 0x00E4E6EA, 255);
     int sw = (w - 4) / n;
     for (int i = 0; i < n; i++) {
@@ -88,7 +106,7 @@ static void segmented(st_t *s, int x, int y, int w, const char *const *lab, int 
     }
 }
 
-static void note(int x, int y, const char *t) { gfx_text(&font_sm, x + 4, y, t, COL_INK2); }
+static void note(int x, int y, const char *t) { if (y + 16 > pane_bottom) pane_bottom = y + 16; gfx_text(&font_sm, x + 4, y, t, COL_INK2); }
 
 /* small monochrome category glyphs, 16x16 */
 static void glyph(int c, int x, int y, uint32_t k) {
@@ -190,9 +208,19 @@ static void pane_notif(st_t *s, int x, int y, int w) {
 
 static const char *const dark_lab[3] = { "Light", "Dark", "Auto" };
 static void pane_appear(st_t *s, int x, int y, int w) {
-    card(x, y, w, 2);
+    card(x, y, w, 4);
+    rowtxt(x, y, w, "Preset", NULL); dropdown(s, x + w - 16, y, 150, H_PRESET, preset_lab, 6, 0);
+    y += RH;
     gfx_text(&font_ui, x + 16, y + 14, "Appearance", COL_INK);
     segmented(s, x + w - 16 - 210, y + 8, 210, dark_lab, 3, theme.dark_mode, H_DARK);
+    gfx_text(&font_ui, x + 16, y + 2 * RH + 14, "Custom colour", COL_INK);
+    {   int sx = x + w - 16 - 280, sy = y + 2 * RH + 12;
+        for (int i = 0; i < 28; i++) gfx_fill_rect(sx + i * 10, sy, 10, 20, hue_rgb(i * 360 / 28));
+        gfx_rrect_border(sx - 1, sy - 1, 282, 22, 4, 0x00000000, 50);
+        if (theme.accent == THEME_NACCENT) { for (int i = 0; i < 28; i++) if (hue_rgb(i * 360 / 28) == (uint32_t)theme.custom) gfx_rrect_border(sx + i * 10 - 2, sy - 3, 14, 26, 4, COL_INK, 255); }
+        hue_x = sx - cur_cx; hue_w = 280;
+        reg(s, sx, sy - 2, 280, 24, H_HUE, 0);
+    }
     gfx_text(&font_ui, x + 16, y + RH + 14, "Accent colour", COL_INK);
     for (int i = 0; i < THEME_NACCENT; i++) {
         int cx = x + w - 16 - (THEME_NACCENT - i) * 26 + 10, cy = y + RH + RH / 2;
@@ -201,14 +229,15 @@ static void pane_appear(st_t *s, int x, int y, int w) {
         gfx_circle(cx, cy, i == theme.accent ? 6 : 8, theme_accents[i], 255);
         reg(s, cx - 12, cy - 12, 24, 24, H_ACCENT, i);
     }
-    note(x, y + 2 * RH + 10, "Auto uses dark from 19:00 to 07:00. The accent colour is used for switches and selections.");
+    y -= RH;
+    note(x, y + 4 * RH + 10, "Auto uses dark from 19:00 to 07:00. The accent colour is used for switches and selections.");
     static const char *const rad_lab[4] = { "Square", "Small", "Medium", "Large" };
     static const char *const shd_lab[3] = { "Off", "Soft", "Strong" };
     static const char *const blr_lab[3] = { "Off", "Normal", "Strong" };
     static const char *const bar_lab[3] = { "Glass", "Solid", "Clear" };
     static const int rad_val[4] = { 0, 6, 12, 18 };
     int rsel = 2; for (int i = 0; i < 4; i++) if (rad_val[i] == theme.radius) rsel = i;
-    y += 2 * RH + 34;
+    y += 4 * RH + 34;
     card(x, y, w, 2);
     gfx_text(&font_ui, x + 16, y + 14, "Window corners", COL_INK);
     segmented(s, x + w - 16 - 280, y + 8, 280, rad_lab, 4, rsel, H_RADIUS);
@@ -265,11 +294,15 @@ static void pane_wall(st_t *s, int x, int y, int w) {
     static const char *const fit[4] = { "Fill", "Fit", "Stretch", "Center" };
     gfx_text(&font_ui, x + 4, y + 74, "Picture fit", COL_INK);
     segmented(s, x + w - 300, y + 68, 300, fit, 4, theme.wpfit, H_WPFIT);
+    card(x, y + 112, w, 1);
+    rowtxt(x, y + 112, w, "Change wallpaper automatically", NULL); dropdown(s, x + w - 16, y + 112, 170, H_WPAUTO, wpa_lab, 6, theme.wpauto);
+    note(x, y + 112 + RH + 10, "Slideshow cycles the scenes and your /PICS pictures. Time of day: Depth, Sunset, City, Stars.");
 }
 
 static void pane_dock(st_t *s, int x, int y, int w) {
     static const char *const dsz_lab[3] = { "Small", "Medium", "Large" };
-    card(x, y, w, 4);
+    card(x, y, w, 5);
+    rowtxt(x, y + 4 * RH, w, "Window animations", NULL); toggle(s, x, y + 4 * RH, w, H_ANIM, theme.anim);
     gfx_text(&font_ui, x + 16, y + 14, "Dock icon size", COL_INK);
     segmented(s, x + w - 16 - 240, y + 8, 240, dsz_lab, 3, theme.docksz, H_DOCKSZ);
     rowtxt(x, y + RH, w, "Magnify dock icons", NULL); toggle(s, x, y + RH, w, H_MAGNIFY, set_magnify);
@@ -277,7 +310,7 @@ static void pane_dock(st_t *s, int x, int y, int w) {
     rowtxt(x, y + 3 * RH, w, "Depth wallpaper (clock behind the mountains)", NULL); toggle(s, x, y + 3 * RH, w, H_DEPTH, set_depth);
     static const char *const wck_lab[3] = { "Off", "Analog", "Digital" };
     static const char *const isz_lab[4] = { "Hidden", "Small", "Medium", "Large" };
-    y += 4 * RH + 20;
+    y += 5 * RH + 20;
     card(x, y, w, 5);
     gfx_text(&font_ui, x + 16, y + 14, "Clock widget", COL_INK);
     segmented(s, x + w - 16 - 240, y + 8, 240, wck_lab, 3, theme.wclock, H_WCLOCK);
@@ -329,7 +362,7 @@ static void pane_time(st_t *s, int x, int y, int w) {
     char t[40]; int h, m, sc, yy, mo, d;
     rtc_get(&h, &m, &sc); rtc_date(&yy, &mo, &d);
     card(x, y, w, 3);
-    ksnprintf(t, sizeof t, "%02d:%02d:%02d", h, m, sc); rowtxt(x, y, w, "Time", t);
+    { char hm[16]; time_hm(hm, sizeof hm, h, m, true); ksnprintf(t, sizeof t, "%s  (%02d s)", hm, sc); } rowtxt(x, y, w, "Time", t);
     ksnprintf(t, sizeof t, "%02d-%02d-%04d", d, mo, yy); rowtxt(x, y + RH, w, "Date", t);
     int a = tz_min < 0 ? -tz_min : tz_min;
     ksnprintf(t, sizeof t, "UTC%c%02d:%02d", tz_min < 0 ? '-' : '+', a / 60, a % 60);
@@ -338,9 +371,10 @@ static void pane_time(st_t *s, int x, int y, int w) {
     int b1 = button(s, b2 - 6, y + 2 * RH, "-30 min", H_TZM, 0);
     gfx_text(&font_ui, b1 - 14 - gfx_text_w(&font_ui, t), y + 2 * RH + (RH - 16) / 2, t, COL_INK2);
     y += 3 * RH + 16;
-    card(x, y, w, 1);
-    rowtxt(x, y, w, "Reset to UTC", NULL); button(s, x + w - 16, y, "UTC", H_TZ0, 0);
-    note(x, y + RH + 10, "India is UTC+05:30. The hardware clock is read as UTC and shifted by the time zone.");
+    card(x, y, w, 2);
+    rowtxt(x, y, w, "Time format", NULL); dropdown(s, x + w - 16, y, 110, H_AMPM, fmt_lab, 2, theme.ampm);
+    rowtxt(x, y + RH, w, "Reset to UTC", NULL); button(s, x + w - 16, y + RH, "UTC", H_TZ0, 0);
+    note(x, y + 2 * RH + 10, "India is UTC+05:30. The hardware clock is read as UTC and shifted by the time zone.");
 }
 
 static void pane_lang(st_t *s, int x, int y, int w) {
@@ -443,7 +477,7 @@ static void st_draw(window_t *w, int cx, int cy) {
 
 static void st_draw2(window_t *w, int cx, int cy) {
     st_t *s = w->priv;
-    s->nh = 0; s->ov_n = 0;
+    s->nh = 0; s->ov_n = 0; cur_cx = cx;
     gfx_fill_rect(cx, cy, SB_W, SW_H, COL_SIDEBAR);
     gfx_fill_rect(cx + SB_W, cy, SW_W - SB_W, SW_H, COL_WIN);
     gfx_fill_rect(cx + SB_W, cy, 1, SW_H, COL_LINE);
@@ -465,6 +499,9 @@ static void st_draw2(window_t *w, int cx, int cy) {
     /* detail */
     int px = cx + SB_W + 28, pw = SW_W - SB_W - 56, py = cy + 74;
     gfx_text(&font_big, px, cy + 22, cat_name[s->cat], COL_INK);
+    if (s->scroll > s->maxscroll) s->scroll = s->maxscroll;
+    py -= s->scroll; pane_bottom = 0; clip_y0 = cy + 64; clip_y1 = cy + SW_H;
+    gfx_clip(cx + SB_W + 1, clip_y0, SW_W - SB_W - 1, SW_H - 64);
     switch (s->cat) {
     case C_NETWORK:   pane_network(s, px, py, pw); break;
     case C_BLUETOOTH: pane_bluetooth(s, px, py, pw); break;
@@ -484,6 +521,12 @@ static void st_draw2(window_t *w, int cx, int cy) {
     case C_POWER:     pane_power(s, px, py, pw); break;
     case C_DEV:       pane_dev(s, px, py, pw); break;
     default:          pane_about(s, px, py, pw); break;
+    }
+    gfx_clip_reset(); clip_y0 = clip_y1 = 0;
+    s->maxscroll = pane_bottom + s->scroll + 24 > cy + SW_H ? pane_bottom + s->scroll + 24 - (cy + SW_H) : 0;
+    if (s->maxscroll > 0) {                                   /* thin scroll indicator */
+        int th = (SW_H - 70) * (SW_H - 70) / (SW_H - 70 + s->maxscroll), ty = cy + 66 + (SW_H - 74 - th) * s->scroll / s->maxscroll;
+        gfx_rrect(cx + SW_W - 8, ty, 4, th, 2, COL_INK2, 120);
     }
     if (s->open && s->ov_n) {                                  /* drop-down list on top of everything */
         int lh = 28, mh = s->ov_n * lh + 8, my = s->ov_y;
@@ -514,7 +557,7 @@ static void set_volume_from(st_t *s, int lx) {
 static void act(st_t *s, int id, int v, int lx) {
     switch (id) {
         case H_DDOPEN: s->open = s->open == v ? 0 : v; break;
-        case H_CAT: s->cat = v; s->edit_name = false; if (s->cat == C_WALL) { s->npics = wp_list(s->names, NPIC * 4); s->page = 0; } break;
+        case H_CAT: s->cat = v; s->scroll = 0; s->edit_name = false; if (s->cat == C_WALL) { s->npics = wp_list(s->names, NPIC * 4); s->page = 0; } break;
         case H_DEPTH: set_depth = v != 0; theme_save(); desk_rebuild(); break;
         case H_MAGNIFY: set_magnify = v != 0; theme_save(); break;
         case H_NOTIF: set_notify = v != 0; theme_save(); break;
@@ -548,6 +591,18 @@ static void act(st_t *s, int id, int v, int lx) {
         case H_WSYS: theme.wsys = v; theme_save(); desk_rebuild(); break;
         case H_WCAL: theme.wcal = v; theme_save(); desk_rebuild(); break;
         case H_BIGCLK: theme.bigclk = v; theme_save(); desk_rebuild(); break;
+        case H_PRESET: {
+            static const int acc[6] = { 0, 0, 2, 1, 6, 7 }, dk[6] = { 0, 0, 0, 1, 0, 1 }, wpp[6] = { 0, 0, WP_SAKURA, WP_STARS, WP_AURORA, WP_CITY };
+            if (v < 1 || v > 5) break;
+            theme.accent = acc[v]; theme.dark_mode = dk[v]; theme.wpauto = 0; theme.radius = v == 5 ? 6 : 12; theme.shadow = 1;
+            theme_set_wallpaper(wpp[v], NULL); wm_damage_all(); break; }
+        case H_HUE: for (int i = 0; i < s->nh; i++) if (s->hit[i].id == H_HUE) {
+                int hh = (lx - hue_x) * 28 / hue_w; hh = hh < 0 ? 0 : hh > 27 ? 27 : hh;
+                theme.custom = (int)hue_rgb(hh * 360 / 28); theme.accent = THEME_NACCENT; theme_apply(); theme_save(); wm_damage_all(); }
+            s->drag = H_HUE; break;
+        case H_AMPM: theme.ampm = v; theme_save(); break;
+        case H_ANIM: theme.anim = v; theme_save(); break;
+        case H_WPAUTO: theme.wpauto = v; theme_save(); break;
         case H_INSTALLER: wm_launch(APP_INSTALLER); break;
         case H_CURSOR: theme.cursor = v; theme_save(); break;
         case H_CURSORSZ: theme.cursorsz = v; theme_save(); break;
@@ -570,6 +625,7 @@ static void st_mouse(window_t *w, int lx, int ly, int buttons, int ev) {
     st_t *s = w->priv;
     if (ev == 2 || !(buttons & 1)) { if (ev == 2) s->drag = 0; if (!s->drag) return; }
     if (s->drag == H_VOL) { set_volume_from(s, lx); return; }
+    if (s->drag == H_HUE) { act(s, H_HUE, 0, lx); return; }
     if (ev != 1) return;
     if (s->open) {                                              /* an open list takes the click first */
         int ctl = s->open;
@@ -604,6 +660,13 @@ static void st_key(window_t *w, int ch) {
     else if (ch == 10) { for (int c = 0; c < C_COUNT; c++) if (visible(s, c)) { s->cat = c; break; } }
 }
 
+static void st_wheel(window_t *w, int dz) {
+    st_t *s = w->priv;
+    s->scroll += dz > 0 ? 44 : -44;
+    if (s->scroll > s->maxscroll) s->scroll = s->maxscroll;
+    if (s->scroll < 0) s->scroll = 0;
+}
+
 window_t *app_settings(int x, int y) {
     window_t *w = kzalloc(sizeof *w);
     st_t *s = kzalloc(sizeof *s);
@@ -614,6 +677,6 @@ window_t *app_settings(int x, int y) {
     if (y < 34) y = 34;
     w->x = x; w->y = y;
     kstrcpy_n(w->title, "Settings", sizeof w->title);
-    w->draw = st_draw; w->mouse = st_mouse; w->key = st_key; w->priv = s;
+    w->draw = st_draw; w->mouse = st_mouse; w->key = st_key; w->wheel = st_wheel; w->priv = s;
     return w;
 }

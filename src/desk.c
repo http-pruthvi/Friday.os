@@ -194,7 +194,7 @@ static void draw_depth_clock(void) {
     for (int y = ck_y; y < ck_y + CK_H; y++)                       /* restore the sky behind the clock */
         memcpy(fb.base + (size_t)y * SW + ck_x, sky + (size_t)y * SW + ck_x, CK_W * 4);
     char t[48];
-    ksnprintf(t, sizeof t, "%02d:%02d", h, m);
+    time_hm(t, sizeof t, h, m, false);
     int tw = gfx_text_w(&font_huge, t);
     text_scaled(&font_huge, ck_x + (CK_W - tw) / 2, ck_y - 6, t, 1, 0x00FFFFFF, 230);
     if (M >= 1 && M <= 12) {
@@ -214,7 +214,7 @@ static void draw_clock_digital(void) {
     int h, m, s, Y, M, D;
     rtc_get(&h, &m, &s); rtc_date(&Y, &M, &D);
     char t[32];
-    ksnprintf(t, sizeof t, "%02d:%02d", h, m);
+    time_hm(t, sizeof t, h, m, false);
     int tw = gfx_text_w(&font_big, t) * 2;
     text_scaled(&font_big, WX + (CLK_S - tw) / 2, CLK_Y + 44, t, 2, 0x00FFFFFF, 240);
     if (M >= 1 && M <= 12) {
@@ -563,7 +563,7 @@ static void draw_topbar(void) {
         rtc_date(&Y, &M, &D);
         dt[0] = 0;
         if (M >= 1 && M <= 12)
-            ksnprintf(dt, sizeof dt, "%s %d %s   %02d:%02d", dow_names[dow_of(Y, M, D)], D, month_names[M - 1], h, m);
+        { char hm[16]; time_hm(hm, sizeof hm, h, m, true); ksnprintf(dt, sizeof dt, "%s %d %s   %s", dow_names[dow_of(Y, M, D)], D, month_names[M - 1], hm); }
     }
     if (dt[0]) gfx_text(&font_ui, 112, 5, dt, 0x00E8EEFA);
     int px = SW - 24;

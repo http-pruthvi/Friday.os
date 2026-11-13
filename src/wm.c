@@ -22,7 +22,7 @@ void wm_init(void) {
 }
 
 void wm_open(window_t *w) {
-    if (zn < MAX_WIN) { w->app = -1; z[zn++] = w; } else { if (w->destroy) w->destroy(w); kfree(w->priv); kfree(w); }
+    if (zn < MAX_WIN) { w->app = -1; w->born = ticks; z[zn++] = w; } else { if (w->destroy) w->destroy(w); kfree(w->priv); kfree(w); }
 }
 
 bool wm_alive(window_t *w) { for (int i = 0; i < zn; i++) if (z[i] == w) return true; return false; }
@@ -34,7 +34,9 @@ bool wm_poll(void) {
     return d;
 }
 
+#define ANIM_T 14                                          /* open animation length in ticks (10 ms each) */
 bool wm_animating(void) {
+    if (theme.anim) for (int i = 0; i < zn; i++) if (!z[i]->minimized && ticks - z[i]->born < ANIM_T + 2) return true;
     for (int i = 0; i < zn; i++) if (z[i]->animate && !z[i]->minimized) return true;
     return false;
 }
@@ -167,6 +169,20 @@ static void draw_window(window_t *w, bool focused) {
     if (dk) { theme_dark_end(); theme_dark_filter(surf, w->w, w->w, w->h); }
     gfx_surface_pop();
 
+    uint64_t age = ticks - w->born;
+    if (theme.anim && age < ANIM_T) {                            /* open: grow from 90 % and fade in */
+        int p = 90 + (int)age * 10 / ANIM_T, al = 110 + (int)age * 145 / ANIM_T;
+        int dw = w->w * p / 100, dh = w->h * p / 100, dx = w->x + (w->w - dw) / 2, dy = w->y + (w->h - dh) / 2;
+        for (int j = 0; j < dh; j += 1) {
+            int yy = dy + j; if (yy < 0 || yy >= (int)fb.height) continue;
+            const uint32_t *row = surf + (size_t)(j * w->h / dh) * w->w;
+            for (int i = 0; i < dw; i++) {
+                int xx = dx + i; if (xx < 0 || xx >= (int)fb.width) continue;
+                gfx_blend_px(xx, yy, row[i * w->w / dw], al);
+            }
+        }
+        return;
+    }
     gfx_blit_round(w->x, w->y, w->w, w->h, surf, theme.radius);
     gfx_rrect_border(w->x, w->y, w->w, w->h, 12, 0x00000000, focused ? 60 : 36);
 }
