@@ -35,7 +35,7 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | APIC / IOAPIC / HPET | [ ] | - | needed for multi-core |
 | SMP (multi-core) | [ ] | - | one CPU used |
 | Process priorities, power saving | [ ] | - | |
-| Panic screen / crash dumps / kernel debugger | [ ] | - | serial log only |
+| Panic screen / crash dumps / kernel debugger | [~] | Q | full-screen panic (exception name, RIP, regs, stack, R = restart) done 2026-11-13; kernel debugger and crash dump to disk still missing |
 | BIOS (legacy) boot | [ ] | - | UEFI only |
 
 ## 2. Storage / filesystem
@@ -168,6 +168,11 @@ Risk: ALL tiers will NOT fit in 8 weeks together with the Office suite. Order of
 USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNIX, real job control, demand paging + COW, multi-connection TCP, TLS leftovers (ChaCha20, AES-256, HRR), SDL2 backend, QuickJS, multi-user login, installer.
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
+
+### 2026-11-13 - Kernel panic screen
+- Done: src/panic.c. A kernel exception now shows a full-screen panic (title, exception name, vector/error, RIP, RSP, RFLAGS, CR2, CR3, decoded page-fault bits, top of stack, process id, uptime) drawn straight on the hardware framebuffer with the 8x16 font, plus the same line on serial. Press R to restart. `kpanic("msg")` is available to kernel code. Terminal command `crash [ud|pf|div|msg]` triggers it for testing (really stops the OS). User-mode faults still only kill the process.
+- Verified in QEMU: `crash pf` (page fault, decoded bits), `crash div` (divide error), R key reboots; `addr2line -e build/kernel.elf -f <rip>` resolves the RIP to t_exec in apps.c.
+- NOT verified: double fault / stack overflow case (panic runs on the same stack), `crash ud` and `crash msg` screens, USB keyboards (R is read from the PS/2 port only), VirtualBox/real PC.
 
 ### 2026-11-13 - Paint is resizable
 - Done: Paint window can be resized (grip bottom-right, up to 1280x720 canvas); drawing, Clear and Save follow the visible size (Save writes a correctly padded BMP of that size). Content kept when the window shrinks then grows.

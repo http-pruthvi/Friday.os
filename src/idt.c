@@ -135,8 +135,5 @@ void exception_handler(uint64_t vector, struct exc_frame *f) {
         sched_exit_current();
     }
 
-    ksnprintf(m, sizeof m, "KERNEL EXCEPTION %d err=0x%lx rip=0x%lx cr2=0x%lx\n",
-              (int)vector, (unsigned long)f->err, (unsigned long)f->rip, (unsigned long)cr2);
-    serial_puts(m);
-    panic_screen(0x00AA0000);      /* red screen */
+    panic_exc(vector, f->err, f->rip, f->cs, f->rflags, f->rsp, cr2);
 }

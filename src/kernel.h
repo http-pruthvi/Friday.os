@@ -570,5 +570,7 @@ void serial_puts(const char *s);
 const char *klog_text(unsigned *len);          /* kernel log kept in RAM (first 16 KB) */
 void serial_put_hex(uint64_t v);
 __attribute__((noreturn)) void panic_screen(uint32_t color);
+__attribute__((noreturn)) void panic_exc(uint64_t vec, uint64_t err, uint64_t rip, uint64_t cs, uint64_t rfl, uint64_t rsp, uint64_t cr2);
+__attribute__((noreturn)) void kpanic(const char *msg);   /* full-screen panic with a message (panic.c) */
 
 #endif
