@@ -43,8 +43,15 @@ static void t_exec(term_t *t) {
     while (*c == ' ') c++;
 
     if (!*c) {
+    } else if (!kstrncmp(c, "crash", 5) && (c[5] == 0 || c[5] == ' ')) {      /* test the panic screen (really crashes the kernel) */
+        const char *k = c[5] ? c + 6 : "ud";
+        if (!kstrcmp(k, "msg")) kpanic("Test panic from the Terminal (crash msg).");
+        else if (!kstrcmp(k, "pf")) { volatile uint64_t *bad = (volatile uint64_t *)0xFFFF900000000000ULL; *bad = 1; }
+        else if (!kstrcmp(k, "div")) __asm__ volatile ("xor %%ecx, %%ecx; mov $1, %%eax; xor %%edx, %%edx; div %%ecx" ::: "eax", "ecx", "edx");
+        else __asm__ volatile ("ud2");
     } else if (!kstrcmp(c, "help")) {
         t_puts(t, "Commands:\n");
+        t_puts(t, "  crash [ud|pf|div|msg]   test the panic screen (stops the OS!)\n");
         t_puts(t, "  help      this list\n");
         t_puts(t, "  clear     clear the screen\n");
         t_puts(t, "  ls        list the disk root folder\n");
