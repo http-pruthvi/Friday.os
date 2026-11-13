@@ -247,10 +247,12 @@ typedef struct {
     const char *state;
     uint64_t cpu_ticks;
     bool user;
+    int pri;                 /* -1 low, 0 normal, +1 high */
 } thread_info_t;
 
 void sched_init(void);
 void schedule(void);
+void schedule_tick(void);       /* timer interrupt only */
 int  sched_spawn(const char *name, void (*fn)(void *), void *arg,
                  uint64_t cr3, uint64_t user_rip, uint64_t user_rsp, bool user);
 __attribute__((noreturn)) void sched_exit_current(void);
@@ -260,6 +262,9 @@ bool sched_current_is_user(void);
 uint64_t sched_current_cr3(void);
 int  sched_snapshot(thread_info_t *out, int max);
 bool sched_kill(int id);
+bool sched_set_pri(int id, int pri);              /* -1 low, 0 normal, +1 high */
+void sched_set_pri_priv(void *priv, int pri);     /* every thread of one process */
+int  sched_get_pri(void);                         /* priority of the calling thread */
 void console_write(const char *s, size_t n);
 size_t console_copy(char *dst, size_t max);
 

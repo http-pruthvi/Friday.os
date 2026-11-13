@@ -114,7 +114,7 @@ void timer_irq_c(void) {
     ticks++;
     sched_tick();
     outb(0x20, 0x20);              /* EOI first: the next thread must be able to get timer IRQs */
-    schedule();                    /* preemptive round-robin */
+    schedule_tick();               /* preemptive, weighted by priority */
 }
 
 /* ---------------- exceptions ---------------- */

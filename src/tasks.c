@@ -34,6 +34,7 @@ static void tasks_draw(window_t *w, int cx, int cy) {
     gfx_text(&font_sm, cx + 56, cy + 44, "NAME", COL_INK2);
     gfx_text(&font_sm, cx + 180, cy + 44, "STATE", COL_INK2);
     gfx_text(&font_sm, cx + 260, cy + 44, "CPU (s)", COL_INK2);
+    gfx_text(&font_sm, cx + 340, cy + 44, "PRIORITY", COL_INK2);
     thread_info_t info[16];
     int n = sched_snapshot(info, 16);
     int row = 0;
@@ -48,6 +49,11 @@ static void tasks_draw(window_t *w, int cx, int cy) {
         ksnprintf(line, sizeof line, "%lu.%02lu", (unsigned long)(info[i].cpu_ticks / 100),
                   (unsigned long)(info[i].cpu_ticks % 100));
         gfx_text(&font_ui, cx + 260, y - 2, line, COL_INK2);
+        if (info[i].user) {                                  /* priority: click to cycle Low -> Normal -> High */
+            static const char *pn[3] = { "Low", "Normal", "High" };
+            gfx_rrect(cx + 336, y - 1, 64, 15, 6, info[i].pri ? COL_ACC : COL_SIDEBAR, info[i].pri ? 60 : 255);
+            gfx_text_c(&font_sm, cx + 368, y - 1, pn[info[i].pri + 1], COL_INK);
+        }
         if (info[i].user) {                                  /* kill button */
             gfx_rrect(cx + TK_W - 32, y, 22, 14, 7, COL_RED, 255);
             gfx_text_c(&font_sm, cx + TK_W - 21, y - 1, "x", 0x00FFFFFE);
@@ -92,6 +98,15 @@ static void tasks_mouse(window_t *w, int lx, int ly, int buttons, int ev) {
         for (int i = 0; i < proc_count(); i++) {
             int bx = 8 + i * (BTN_W + 8);
             if (lx >= bx && lx < bx + BTN_W) { proc_spawn(i); return; }
+        }
+    }
+
+    if (lx >= 336 && lx < 400) {                              /* priority buttons */
+        thread_info_t info[16];
+        int n = sched_snapshot(info, 16);
+        for (int i = 0; i < n && i < LIST_ROWS; i++) {
+            int y = LIST_Y + i * 16;
+            if (info[i].user && ly >= y - 1 && ly < y + 14) { sched_set_pri(info[i].id, info[i].pri >= 1 ? -1 : info[i].pri + 1); return; }
         }
     }
 

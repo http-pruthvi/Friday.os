@@ -15,6 +15,8 @@ typedef struct {
     int      id;
     char     name[16];
     bool     user;
+    int8_t   pri;                  /* -1 low, 0 normal, +1 high (inherited by children) */
+    uint64_t vrun;                 /* virtual run time: the scheduler runs the ready thread with the smallest value */
     bool     stopped;              /* job control: Ctrl+Z / SIGSTOP; the scheduler skips it */
     uint64_t user_rip, user_rsp;
     uint64_t cpu_ticks;
@@ -85,22 +87,33 @@ static void reap(thread_t *t) {
     memset(t, 0, sizeof *t);
 }
 
-void schedule(void) {
+/* how fast virtual time advances per timer tick: a high-priority thread ages slowly and so gets more CPU (shares about 8 : 4 : 1) */
+static inline uint64_t vrun_step(const thread_t *t) { return t->pri > 0 ? 1 : t->pri < 0 ? 8 : 2; }
+
+static void do_schedule(bool tick) {
     uint64_t fl = irq_save();
 
+    uint64_t minv = ~0ULL;                             /* smallest virtual time among runnable threads */
     for (int i = 0; i < MAX_THREADS; i++) {
         thread_t *t = &threads[i];
-        if (t->state == T_SLEEP && ticks >= t->wake) t->state = T_READY;
+        if (t->state == T_READY && !t->stopped && t->vrun < minv) minv = t->vrun;
+    }
+    if (minv == ~0ULL) minv = current->vrun;
+    for (int i = 0; i < MAX_THREADS; i++) {
+        thread_t *t = &threads[i];
+        if (t->state == T_SLEEP && ticks >= t->wake) { t->state = T_READY; if (t->vrun < minv) t->vrun = minv; }   /* no bonus for having slept */
         if (t->state == T_DEAD && t != current) reap(t);
     }
 
     int cur = (int)(current - threads);
     thread_t *next = NULL;
-    for (int i = 1; i <= MAX_THREADS; i++) {
+    for (int i = 1; i < MAX_THREADS; i++) {                          /* every other thread; ties go to the one after us in round-robin order */
         thread_t *t = &threads[(cur + i) % MAX_THREADS];
-        if (t->state == T_READY && !t->stopped) { next = t; break; }
+        if (t->state == T_READY && !t->stopped && (!next || t->vrun < next->vrun)) next = t;
     }
-    if (!next || next == current) { irq_restore(fl); return; }
+    if (!next) { irq_restore(fl); return; }
+    /* timer tick: keep running while we are still the most deserving; a voluntary schedule() always yields */
+    if (tick && current->state == T_READY && !current->stopped && current->vrun <= next->vrun) { irq_restore(fl); return; }
 
     thread_t *prev = current;
     current = next;
@@ -113,6 +126,9 @@ void schedule(void) {
     switch_to(&prev->rsp, next->rsp);
     irq_restore(fl);                                  /* runs when this thread is resumed */
 }
+
+void schedule(void) { do_schedule(false); }
+void schedule_tick(void) { do_schedule(true); }      /* from the timer interrupt */
 
 static void user_entry(void *arg) {
     (void)arg;
@@ -136,6 +152,7 @@ int sched_spawn(const char *name, void (*fn)(void *), void *arg,
     t->cr3 = cr3 ? cr3 : vmm_kernel_cr3();
     t->id = next_id++;
     t->user = user;
+    t->pri = current->pri; t->vrun = current->vrun;
     t->user_rip = user_rip;
     t->user_rsp = user_rsp;
     if (user) t->priv = arg;
@@ -218,11 +235,32 @@ int sched_stop_priv(void *priv, bool stop) {
     uint64_t fl = irq_save();
     for (int i = 1; i < MAX_THREADS; i++) {
         thread_t *t = &threads[i];
-        if (t->user && t->priv == priv && t != current && (t->state == T_READY || t->state == T_SLEEP)) { t->stopped = stop; n++; }
+        if (t->user && t->priv == priv && t != current && (t->state == T_READY || t->state == T_SLEEP)) { t->stopped = stop; if (!stop && t->vrun < current->vrun) t->vrun = current->vrun; n++; }
     }
     irq_restore(fl);
     return n;
 }
+
+/* priority: -1 low, 0 normal, +1 high. by thread id, or for every thread of one process */
+bool sched_set_pri(int id, int pri) {
+    if (pri < -1) pri = -1;
+    if (pri > 1) pri = 1;
+    bool ok = false;
+    uint64_t fl = irq_save();
+    for (int i = 0; i < MAX_THREADS; i++)
+        if (threads[i].id == id && threads[i].state != T_UNUSED && threads[i].state != T_DEAD) { threads[i].pri = (int8_t)pri; ok = true; }
+    irq_restore(fl);
+    return ok;
+}
+void sched_set_pri_priv(void *priv, int pri) {
+    if (pri < -1) pri = -1;
+    if (pri > 1) pri = 1;
+    uint64_t fl = irq_save();
+    for (int i = 1; i < MAX_THREADS; i++)
+        if (threads[i].user && threads[i].priv == priv && threads[i].state != T_UNUSED && threads[i].state != T_DEAD) threads[i].pri = (int8_t)pri;
+    irq_restore(fl);
+}
+int sched_get_pri(void) { return current->pri; }
 
 bool sched_alive(int id) {
     for (int i = 1; i < MAX_THREADS; i++)
@@ -262,6 +300,7 @@ int sched_snapshot(thread_info_t *out, int max) {
                      : t->state == T_SLEEP ? "sleeping" : "exiting";
         out[n].cpu_ticks = t->cpu_ticks;
         out[n].user = t->user;
+        out[n].pri = t->pri;
         n++;
     }
     irq_restore(fl);
@@ -292,6 +331,7 @@ bool sched_kill(int id) {
 /* called from the timer IRQ */
 void sched_tick(void) {
     current->cpu_ticks++;
+    current->vrun += vrun_step(current);
 }
 
 void *sched_priv(void) { return current->priv; }
