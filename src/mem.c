@@ -13,19 +13,25 @@ static inline bool page_used(uint64_t p) { return bitmap[p >> 3] & (1u << (p & 7
 static inline void page_set(uint64_t p)  { bitmap[p >> 3] |=  (1u << (p & 7)); }
 static inline void page_clr(uint64_t p)  { bitmap[p >> 3] &= ~(1u << (p & 7)); }
 
+static uint64_t free_hint = LOW_LIMIT / PAGE;    /* no free page exists below this index: scans start here, not at 1 MiB */
+
 void *pmm_alloc_contig(size_t n) {
     uint64_t fl = irq_save();
-    uint64_t run = 0, start = 0;
-    for (uint64_t p = LOW_LIMIT / PAGE; p < total_pages; p++) {
+    uint64_t run = 0, start = 0, ff = ~0ULL;
+    for (uint64_t p = free_hint; p < total_pages; p++) {
+        if (run == 0 && (p & 7) == 0 && bitmap[p >> 3] == 0xFF) { p += 7; continue; }      /* 8 used pages at once */
         if (page_used(p)) { run = 0; continue; }
+        if (ff == ~0ULL) ff = p;
         if (run == 0) start = p;
         if (++run == n) {
             for (uint64_t i = start; i < start + n; i++) page_set(i);
             free_pages -= n;
+            free_hint = (ff < start) ? ff : start + n;
             irq_restore(fl);
             return (void *)(hhdm + start * PAGE);
         }
     }
+    if (ff != ~0ULL) free_hint = ff;
     irq_restore(fl);
     return NULL;
 }
@@ -33,6 +39,7 @@ void *pmm_alloc_contig(size_t n) {
 void pmm_free(void *virt, size_t n) {
     uint64_t fl = irq_save();
     uint64_t p = ((uint64_t)virt - hhdm) / PAGE;
+    if (p < free_hint) free_hint = p;
     for (size_t i = 0; i < n; i++)
         if (page_used(p + i)) { page_clr(p + i); free_pages++; }
     irq_restore(fl);

@@ -43,10 +43,12 @@ typedef struct {
     uint64_t ino;                        /* unique file id (first cluster): ld.so tells libraries apart by it */
 } lfd_t;
 
+#define LAZY_N 48
 typedef struct lproc {
     tty_t *tty;
     lfd_t fd[MAXFD];
     uint64_t brk0, brk, mmap_next;
+    struct { uint64_t s, e; } lazy[LAZY_N]; int nlazy;   /* demand-paged anonymous mmap ranges (heap and stack are implicit) */
     char cwd[128], exe[96];
     int pid, ppid;
     struct { uint64_t handler, flags, restorer, mask; } sa[65];     /* sigaction table */
@@ -80,7 +82,8 @@ static pent_t *pt_find(int pid) {
 }
 
 #define STACK_TOP    0x00007FFFF0010000ULL
-#define STACK_PAGES  128
+#define STACK_PAGES  32                          /* mapped at exec; the rest of the stack is demand-paged */
+#define STACK_MAX    (8ULL << 20)               /* stack may grow to 8 MiB */
 #define MMAP_BASE    0x0000100000000000ULL
 #define INTERP_BASE  0x00007E0000000000ULL
 
@@ -99,7 +102,58 @@ static void tty_put(tty_t *t, const char *s, uint64_t n) {
 }
 
 /* ---------------- user memory ---------------- */
-static bool uok(uint64_t va, uint64_t n) { return vmm_user_ok(sched_current_cr3(), va, n); }
+static bool map_page(uint64_t pml4, uint64_t va);
+
+/* ---- demand paging: anonymous mmap, brk heap and the stack get their frames on first touch ---- */
+static bool lazy_has(lproc_t *lp, uint64_t va) {
+    if (va >= lp->brk0 && va < lp->brk) return true;
+    if (va < STACK_TOP && va >= STACK_TOP - STACK_MAX) return true;
+    for (int i = 0; i < lp->nlazy; i++) if (va >= lp->lazy[i].s && va < lp->lazy[i].e) return true;
+    return false;
+}
+
+static bool lazy_add(lproc_t *lp, uint64_t s, uint64_t e) {
+    if (lp->nlazy >= LAZY_N) return false;                       /* table full: the caller maps eagerly instead */
+    lp->lazy[lp->nlazy].s = s; lp->lazy[lp->nlazy].e = e; lp->nlazy++;
+    return true;
+}
+
+/* forget [s,e): entries are trimmed, split or dropped. A split with a full table maps that range for real first. */
+static void lazy_remove(lproc_t *lp, uint64_t s, uint64_t e) {
+    for (int i = 0; i < lp->nlazy; ) {
+        uint64_t es = lp->lazy[i].s, ee = lp->lazy[i].e;
+        if (e <= es || s >= ee) { i++; continue; }
+        if (s <= es && e >= ee) { lp->lazy[i] = lp->lazy[--lp->nlazy]; continue; }      /* fully covered */
+        if (s <= es) { lp->lazy[i].s = e; i++; continue; }                               /* trim the front */
+        if (e >= ee) { lp->lazy[i].e = s; i++; continue; }                               /* trim the back */
+        if (lp->nlazy < LAZY_N) { lp->lazy[i].e = s; lp->lazy[lp->nlazy].s = e; lp->lazy[lp->nlazy].e = ee; lp->nlazy++; i++; continue; }   /* split */
+        uint64_t cr3 = sched_current_cr3();                                              /* no slot: materialise and drop */
+        for (uint64_t o = es; o < ee; o += 4096) map_page(cr3, o);
+        lp->lazy[i] = lp->lazy[--lp->nlazy];
+    }
+}
+
+/* page-fault hook (vmm.c pf_try): a not-present page inside a lazy range gets a zeroed frame */
+int lproc_demand_fault(uint64_t va) {
+    lproc_t *lp = sched_priv();
+    if (!lp) return 0;
+    va &= ~0xFFFULL;
+    uint64_t cr3 = sched_current_cr3();
+    if (!lazy_has(lp, va) || vmm_translate(cr3, va)) return 0;
+    if (!map_page(cr3, va)) return 0;
+    uint64_t blk = va & ~0xFFFFULL;                              /* fault-around: also map the rest of this 64 KiB block (exceptions are costly) */
+    for (uint64_t a = blk; a < blk + 0x10000; a += 4096)
+        if (a != va && lazy_has(lp, a) && !vmm_translate(cr3, a)) map_page(cr3, a);
+    return 1;
+}
+
+static bool uok(uint64_t va, uint64_t n) {
+    uint64_t cr3 = sched_current_cr3();
+    if (va >= USER_TOP || n > USER_TOP || va + n > USER_TOP) return false;
+    lproc_t *lp = sched_priv();
+    if (lp && n) for (uint64_t a = va & ~0xFFFULL; a < va + n; a += 4096) if (!vmm_translate(cr3, a) && lazy_has(lp, a)) map_page(cr3, a);
+    return vmm_user_ok(cr3, va, n);
+}
 
 static bool map_page(uint64_t pml4, uint64_t va) {
     if (vmm_translate(pml4, va)) return true;
@@ -1023,6 +1077,7 @@ void lsyscall_c(struct regs *r) {
         if (fixed) va = a0 & ~0xFFFULL; else { va = lp->mmap_next; lp->mmap_next += len + 0x1000; }
         if (va + len >= USER_TOP || va + len < va) { ret = -ENOMEM; break; }
         if (!fixed && a2 == 0 && anon) { ret = (int64_t)va; break; }     /* PROT_NONE reservation: address space only, pages come with mprotect */
+        if (!fixed && anon && lazy_add(lp, va, va + len)) { ret = (int64_t)va; break; }   /* demand-paged: frames arrive on first touch */
         uint64_t cr3 = sched_current_cr3();
         bool ok = true;
         for (uint64_t o = 0; ok && o < len; o += 4096) ok = map_page(cr3, va + o);
@@ -1088,6 +1143,7 @@ void lsyscall_c(struct regs *r) {
         uint64_t s0 = a0 & ~0xFFFULL, e0 = (a0 + a1 + 0xFFF) & ~0xFFFULL, cr3 = sched_current_cr3();
         if ((a0 & 0xFFF) || !a1 || e0 < s0) { ret = -EINVAL; break; }
         if (s0 >= MMAP_BASE && e0 <= USER_TOP) {
+            lazy_remove(lp, s0, e0);
             for (uint64_t o = s0; o < e0; o += 4096) vmm_unmap(cr3, o);
             if (e0 + 0x1000 == lp->mmap_next) lp->mmap_next = s0;           /* top of the bump area: reuse the address space */
         }
@@ -1096,7 +1152,7 @@ void lsyscall_c(struct regs *r) {
     case 25: {                                                          /* mremap(old, oldlen, newlen, flags): grow by moving, shrink in place */
         uint64_t ol = (a1 + 0xFFF) & ~0xFFFULL, nl = (a2 + 0xFFF) & ~0xFFFULL, cr3 = sched_current_cr3();
         if ((a0 & 0xFFF) || !nl || a0 < MMAP_BASE) { ret = -EINVAL; break; }
-        if (nl <= ol) { for (uint64_t o = nl; o < ol; o += 4096) vmm_unmap(cr3, a0 + o); ret = (int64_t)a0; break; }
+        if (nl <= ol) { lazy_remove(lp, a0 + nl, a0 + ol); for (uint64_t o = nl; o < ol; o += 4096) vmm_unmap(cr3, a0 + o); ret = (int64_t)a0; break; }
         if (!(a3 & 1)) { ret = -ENOMEM; break; }                       /* MREMAP_MAYMOVE not given */
         uint64_t va = lp->mmap_next;
         if (va + nl >= USER_TOP) { ret = -ENOMEM; break; }
@@ -1106,6 +1162,7 @@ void lsyscall_c(struct regs *r) {
         if (!ok) { ret = -ENOMEM; break; }
         memset((void *)va, 0, nl);
         memcpy((void *)va, (const void *)a0, ol);
+        lazy_remove(lp, a0, a0 + ol);
         for (uint64_t o = 0; o < ol; o += 4096) vmm_unmap(cr3, a0 + o);
         ret = (int64_t)va; break;
     }
@@ -1150,10 +1207,7 @@ void lsyscall_c(struct regs *r) {
     }
     case 12: {                                                          /* brk */
         if (a0 > lp->brk && a0 < lp->brk0 + (512ULL << 20)) {
-            uint64_t cr3 = sched_current_cr3();
-            bool ok = true;
-            for (uint64_t va = (lp->brk + 0xFFF) & ~0xFFFULL; ok && va < a0; va += 4096) ok = map_page(cr3, va);
-            if (ok) lp->brk = a0;
+            lp->brk = a0;                                               /* pages appear on first touch */
         }
         ret = (int64_t)lp->brk; break;
     }
@@ -1449,6 +1503,7 @@ static int load_image(lproc_t *lp, const char *path, char **argv, int argc, char
 
     lp->brk0 = lp->brk = (maxend + 0xFFF) & ~0xFFFULL;
     lp->mmap_next = MMAP_BASE;
+    lp->nlazy = 0;
     kstrcpy_n(lp->exe, path, sizeof lp->exe);
     *pml4o = pml4; *entryo = interp_entry ? interp_entry : h->entry + bias; *spo = sp;
     kfree(img);
