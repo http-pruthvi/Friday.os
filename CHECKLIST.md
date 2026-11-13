@@ -169,6 +169,11 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-13 - Paint is resizable
+- Done: Paint window can be resized (grip bottom-right, up to 1280x720 canvas); drawing, Clear and Save follow the visible size (Save writes a correctly padded BMP of that size). Content kept when the window shrinks then grows.
+- Verified in QEMU: grew the window by drag, drew in the new area, Save wrote PAINT.BMP 770x390 (white + black pixels). 
+- NOT verified: maximise button, shrinking below the toolbar width (minimum is 522 px), VirtualBox/real PC. Music resize still open.
+
 ### 2026-11-13 - Personalisation extras (the "Sab" list)
 - Done: Settings panes now scroll (mouse wheel, thin indicator) so they can grow. Appearance: Preset (Default, Sakura, Midnight, Ocean, Mono) and Custom colour (hue strip, saved as accent=8 + custom=). Date & Time: Time format 24h/12h (top bar, lock screen, clocks, Settings). Desktop & Dock: Window animations (open: grow + fade, 140 ms). Wallpaper: Change automatically (every 1/5/30/60 min through scenes + /PICS pictures, or By time of day: Stars <07, Depth 07-16, Sunset 16-19, City 19-23, Stars). Automatic changes are not written to disk; your chosen wallpaper stays saved. New keys in /SYSTEM.CFG: ampm, anim, wpauto, custom.
 - Verified in QEMU: Midnight preset (dark, purple, Stars), custom hue click saved (accent=8, custom=15902504) and recoloured the calendar, 12-hour top bar "1:35 AM", time-of-day switched Depth -> Stars at 01:35, 1-minute slideshow switched Depth -> Aurora, windows still open with animation on.
