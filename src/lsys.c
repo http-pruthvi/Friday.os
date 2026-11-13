@@ -696,6 +696,13 @@ static int64_t do_wait(lproc_t *lp, int pid, uint64_t status, int opts) {
 
 static int64_t do_execve(lproc_t *lp, struct regs *r, uint64_t path_va, uint64_t argv_va, uint64_t envp_va);
 
+void lproc_stop(tty_t *t, bool stop) {
+    uint64_t fl = irq_save();
+    for (int i = 0; i < MAXP; i++)
+        if (ptab[i].state == 1 && ptab[i].tty == t && ptab[i].tid >= 0) sched_stop_priv(ptab[i].lp, stop);
+    irq_restore(fl);
+}
+
 void lproc_kill(tty_t *t) {
     uint64_t fl = irq_save();
     for (int i = 0; i < MAXP; i++)

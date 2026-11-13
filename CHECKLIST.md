@@ -103,7 +103,7 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | munmap/mremap/sendfile | [x] | Q | |
 | Linux GUI path (syscalls 500-503 + SDK) | [x] | Q | custom, not X11 |
 | Package store (Packages app) | [x] | Q | real package downloads over internet untested |
-| Real job control (setpgid, tcsetpgrp, SIGTSTP) | [ ] | - | ash warns "job control turned off" |
+| Real job control (setpgid, tcsetpgrp, SIGTSTP) | [~] | Q | Terminal-level job control done (Ctrl+Z, jobs, fg, bg, `&`, kill %N). Not POSIX process groups: ash inside still says "job control turned off" |
 | epoll, timed futex, listen/accept, AF_UNIX, /proc | [ ] | - | blocks many real apps |
 | X11 / Wayland / SDL backend | [ ] | - | needed for GTK/Qt apps |
 | Chrome / Firefox | [ ] | - | level C |
@@ -169,6 +169,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-13 - Terminal job control
+- Done: scheduler can stop/continue a process (`sched_stop_priv`, `lproc_stop`); Terminal keeps up to 4 jobs per window, each with its own tty. Ctrl+Z (when the program has ISIG) stops the foreground program, `NAME args &` starts one in the background, `jobs`, `fg [N]`, `bg [N]`, `kill %N`. Background output is printed above the prompt you are typing; "Done (exit N)" notice when a job ends. Closing the window kills all its jobs. Stopped threads show as "stopped" in Tasks.
+- Verified (QEMU): `sleep 4 &` then Done notice, Ctrl+Z on a foreground sleep, jobs, bg, fg, kill %2, Ctrl+C after fg.
+- NOT done / NOT verified: no setpgid/tcsetpgrp/SIGTSTP/SIGCONT for programs (a program cannot catch Ctrl+Z, ash inside the Terminal still has no job control); a background job that reads input just waits (no SIGTTIN); sleep timers keep running while stopped; stopping a thread inside a kernel lock was not stress-tested; CPU-bound stop not measured; VirtualBox not tried.
 ### 2026-11-13 - Block cache
 - Done: 4 MiB (8192 sectors) write-through cache in src/disk.c above AHCI/NVMe/USB backends; flushed on disk switch; generation counter stops stale fills racing with writes; `cache` command prints hits/misses.
 - Verified (QEMU): boot OK, Python runs twice, idle misses stay flat (39 misses at idle).

@@ -293,9 +293,11 @@ int    sched_spawn_fork(const char *name, void *priv, uint64_t cr3, const struct
 uint64_t sched_clear_tid(void);
 void   sched_set_clear_tid(uint64_t a);
 int    sched_kill_priv(void *priv, int except_id);
+int    sched_stop_priv(void *priv, bool stop);    /* job control: stop/continue all threads of a process */
 uint64_t sched_swap_cr3(uint64_t cr3);
 bool   sched_alive(int id);
 uint64_t vmm_clone_space(uint64_t src);
+void   lproc_stop(tty_t *t, bool stop);      /* Ctrl+Z / fg / bg: stop or continue every process on a terminal */
 void   lproc_kill(tty_t *t);                 /* kill every process attached to a terminal */
 void   sched_set_fs(uint64_t base);
 static inline void wrmsr(uint32_t msr, uint64_t v) { __asm__ volatile ("wrmsr" : : "c"(msr), "a"((uint32_t)v), "d"((uint32_t)(v >> 32))); }

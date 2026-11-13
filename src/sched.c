@@ -15,6 +15,7 @@ typedef struct {
     int      id;
     char     name[16];
     bool     user;
+    bool     stopped;              /* job control: Ctrl+Z / SIGSTOP; the scheduler skips it */
     uint64_t user_rip, user_rsp;
     uint64_t cpu_ticks;
     void    *priv;                 /* Linux-compat process state (lsys.c) */
@@ -97,7 +98,7 @@ void schedule(void) {
     thread_t *next = NULL;
     for (int i = 1; i <= MAX_THREADS; i++) {
         thread_t *t = &threads[(cur + i) % MAX_THREADS];
-        if (t->state == T_READY) { next = t; break; }
+        if (t->state == T_READY && !t->stopped) { next = t; break; }
     }
     if (!next || next == current) { irq_restore(fl); return; }
 
@@ -211,6 +212,18 @@ int sched_kill_priv(void *priv, int except_id) {
     return n;
 }
 
+/* stop / continue every thread of one process (job control) */
+int sched_stop_priv(void *priv, bool stop) {
+    int n = 0;
+    uint64_t fl = irq_save();
+    for (int i = 1; i < MAX_THREADS; i++) {
+        thread_t *t = &threads[i];
+        if (t->user && t->priv == priv && t != current && (t->state == T_READY || t->state == T_SLEEP)) { t->stopped = stop; n++; }
+    }
+    irq_restore(fl);
+    return n;
+}
+
 bool sched_alive(int id) {
     for (int i = 1; i < MAX_THREADS; i++)
         if (threads[i].id == id && (threads[i].state == T_READY || threads[i].state == T_SLEEP)) return true;
@@ -245,7 +258,7 @@ int sched_snapshot(thread_info_t *out, int max) {
         if (t->state == T_UNUSED) continue;
         out[n].id = t->id;
         kstrcpy_n(out[n].name, t->name, sizeof out[n].name);
-        out[n].state = t->state == T_READY ? (t == current ? "running" : "ready")
+        out[n].state = t->stopped ? "stopped" : t->state == T_READY ? (t == current ? "running" : "ready")
                      : t->state == T_SLEEP ? "sleeping" : "exiting";
         out[n].cpu_ticks = t->cpu_ticks;
         out[n].user = t->user;
