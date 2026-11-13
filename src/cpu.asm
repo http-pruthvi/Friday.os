@@ -16,6 +16,7 @@ global thread_trampoline
 global jump_user
 global jump_regs
 extern exception_handler
+extern pf_try
 extern timer_irq_c
 extern kbd_irq_c
 extern mouse_irq_c
@@ -54,9 +55,57 @@ exc_stub_%1:
     jmp exc_common
 %endmacro
 
+; Page fault (14): a copy-on-write fault is repaired in place and the program continues, so unlike the other
+; exceptions this stub saves every register the faulting code may be using. Anything else falls into exc_common.
+exc_stub_14:
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    push rbp
+    mov rdi, [rsp + 80]         ; error code (9 saved regs + rbp = 80 bytes)
+    mov rsi, cr2
+    mov rbp, rsp
+    and rsp, -16
+    cld
+    call pf_try
+    mov rsp, rbp
+    pop rbp
+    test eax, eax
+    jz .not_cow
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
+    add rsp, 8                  ; drop the error code
+    iretq
+.not_cow:
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
+    push qword 14
+    jmp exc_common
+
 %assign i 0
 %rep 32
-%if (i == 8) || ((i >= 10) && (i <= 14)) || (i == 17) || (i == 21) || (i == 29) || (i == 30)
+%if i == 14
+%elif (i == 8) || ((i >= 10) && (i <= 14)) || (i == 17) || (i == 21) || (i == 29) || (i == 30)
     EXC_ERR i
 %else
     EXC_NOERR i

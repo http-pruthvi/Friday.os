@@ -94,7 +94,7 @@ media player is the *last* thing on the list, because it needs almost everything
 2. ~~Linux sockets + /dev, /etc stubs~~ done (epoll, listen/accept, /proc left)
 3. ~~Async fpkg + Packages app + launcher icons~~ done (src/pkg.c; catalog /PKGS.TXT, installed registry /APPS.TXT, generated icons; busybox.net URL untested, TLS may fail on P-384 chains)
 4. ~~Speed pass 2~~ done (diff-flip + damage rects for window drags). Left: damage rects for window content updates, per-window blur cache, KVM-speed measurements on VirtualBox
-5. Demand paging (munmap, mremap, sendfile done; real job control still open)
+5. Demand paging (munmap, mremap, sendfile, COW fork done; Terminal job control done; demand paging + POSIX job control still open)
 6. ~~Terminal+Files resize, Adam7 PNG, Files search~~ done; Paint resize done 2026-11-13; left: Music resize, progressive JPEG
 7. Hardware: Intel HDA done (QEMU-verified only); left: USB (xHCI), APIC/multi-core, real-hardware test
 8. ~~TLS 1.3 / P-384 / PSS~~ done 2026-11-05 (QEMU vs openssl only)

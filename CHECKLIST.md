@@ -30,7 +30,7 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | User mode (ring 3), ELF64 loader, syscalls | [x] | Q | |
 | Per-process address spaces, fault isolation | [x] | Q | |
 | Demand paging / lazy allocation | [ ] | - | memory is allocated eagerly |
-| Copy-on-write fork | [ ] | - | fork copies |
+| Copy-on-write fork | [x] | Q | fork shares pages read-only, copy on first write (vmm.c, page-fault stub in cpu.asm) |
 | Swap | [ ] | - | |
 | APIC / IOAPIC / HPET | [ ] | - | needed for multi-core |
 | SMP (multi-core) | [ ] | - | one CPU used |
@@ -169,6 +169,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-13 - Copy-on-write fork
+- Done: fork now copies only the page tables and shares data frames read-only (software PTE bit 9 = COW, 1-byte per-frame owner counter in vmm.c). First write (from user code or from the kernel writing into a user buffer; CR0.WP is forced on) faults; a new page-fault stub in cpu.asm saves all registers and calls `pf_try()`, which gives the writer its own copy, or just makes the page writable again when nobody else shares it. Frames are freed by the last owner (munmap, exit, execve all go through `frame_release`). If the counter is full or the table could not be allocated, fork falls back to copying that page.
+- Verified (QEMU): forklx, memlx, thrlx, siglx-style tests unchanged, Python HELLO.PY, ash subshell. New test `cowlx` (32 MB buffer): child rewrites half, parent's data stays intact, parent writes while child lives, 20 forks in a row, fork() itself took 10 ms. RAM figure in the top bar is identical (61 MB) before and after three runs, so no frame leak.
+- NOT done: demand paging (mmap/brk/stack are still allocated eagerly; needs per-process region tracking). I did not measure the old eager fork for comparison. NOT verified: VirtualBox/real PC, a program with more than 250 forks sharing one frame (falls back to copy, untested), MAP_SHARED mappings (none exist), kernel code writing user memory through the HHDM alias (execve/ELF load only write fresh pages).
 ### 2026-11-13 - Process priorities
 - Done: scheduler is no longer plain round-robin. Each thread has a virtual run time that advances 1 / 2 / 8 per timer tick for High / Normal / Low, and the ready thread with the smallest value runs (CPU share about 8 : 4 : 1). Woken/continued/new threads start at the current minimum, so sleeping gives no burst. Timer ticks keep the current thread while it is still the most deserving; voluntary `schedule()` always yields. Children inherit priority. Tasks app has a PRIORITY column (click to cycle Low > Normal > High). Linux `setpriority`/`getpriority` map nice >= 5 to Low, <= -5 to High (so BusyBox nice/renice style calls work through the syscalls).
 - Verified (QEMU): two `spin` programs get equal shares at Normal (3.7 s each in 10 s with the GUI thread); with one High and one Low over 10 s: High +6.79 s, kernel/GUI (Normal) +3.39 s, Low +0.84 s. Desktop stayed responsive.
