@@ -185,6 +185,7 @@ bool     nvme_write(uint64_t lba, uint32_t count, const void *buf);
 bool     storage_init(void);                 /* disk.c: finds the controller with the Friday OS FAT32 and mounts it */
 bool     disk_read(uint64_t lba, uint32_t count, void *buf);
 bool     disk_write(uint64_t lba, uint32_t count, const void *buf);
+void     disk_cache_stats(unsigned *hits, unsigned *misses);   /* block cache (disk.c) */
 /* device list: SATA disks, NVMe, USB sticks. disk_select() routes disk_read/disk_write to one of them (the FAT32 driver follows). */
 int      disk_scan(void);                      /* (re)build the list, initialising controllers that were not needed for boot; returns count */
 int      disk_count(void);

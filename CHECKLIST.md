@@ -42,9 +42,9 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | FAT32 read/write + long file names | [x] | Q | |
 | AHCI (SATA) polled DMA | [x] | Q | |
 | GPT/MBR | [x] | Q | |
-| Block cache | [ ] | - | |
+| Block cache | [x] | Q | 4 MiB write-through sector cache in disk.c (all backends), `cache` Terminal cmd shows hits/misses |
 | NVMe | [~] | Q | polled driver, 512-byte sectors only, namespace 1; boots + reads/writes in QEMU. NOT tried on a real SSD |
-| USB mass storage | [ ] | - | |
+| USB mass storage | [~] | Q | xHCI bulk-only SCSI driver exists, see changelog 2026-11-10; NOT tried on real HW |
 | Own FS (journaling, permissions) | [ ] | - | |
 | Mount/unmount, multiple disks | [ ] | - | |
 
@@ -169,6 +169,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-13 - Block cache
+- Done: 4 MiB (8192 sectors) write-through cache in src/disk.c above AHCI/NVMe/USB backends; flushed on disk switch; generation counter stops stale fills racing with writes; `cache` command prints hits/misses.
+- Verified (QEMU): boot OK, Python runs twice, idle misses stay flat (39 misses at idle).
+- Honest result: hit rate is only ~2% on bulk reads (Python run: 1072 hits / 47040 misses) because those are unique sequential sectors and the file cache already catches repeats. Benefit is mainly metadata/FAT re-reads. No speed gain measured. NOT verified on VirtualBox/real PC.
 ### 2026-11-13 - Kernel panic screen
 - Done: src/panic.c. A kernel exception now shows a full-screen panic (title, exception name, vector/error, RIP, RSP, RFLAGS, CR2, CR3, decoded page-fault bits, top of stack, process id, uptime) drawn straight on the hardware framebuffer with the 8x16 font, plus the same line on serial. Press R to restart. `kpanic("msg")` is available to kernel code. Terminal command `crash [ud|pf|div|msg]` triggers it for testing (really stops the OS). User-mode faults still only kill the process.
 - Verified in QEMU: `crash pf` (page fault, decoded bits), `crash div` (divide error), R key reboots; `addr2line -e build/kernel.elf -f <rip>` resolves the RIP to t_exec in apps.c.

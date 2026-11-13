@@ -49,8 +49,12 @@ static void t_exec(term_t *t) {
         else if (!kstrcmp(k, "pf")) { volatile uint64_t *bad = (volatile uint64_t *)0xFFFF900000000000ULL; *bad = 1; }
         else if (!kstrcmp(k, "div")) __asm__ volatile ("xor %%ecx, %%ecx; mov $1, %%eax; xor %%edx, %%edx; div %%ecx" ::: "eax", "ecx", "edx");
         else __asm__ volatile ("ud2");
+    } else if (!kstrcmp(c, "cache")) {
+        unsigned h, m; disk_cache_stats(&h, &m);
+        ksnprintf(out, sizeof out, "block cache: %u hits, %u misses (4 MiB, write-through)\n", h, m); t_puts(t, out);
     } else if (!kstrcmp(c, "help")) {
         t_puts(t, "Commands:\n");
+        t_puts(t, "  cache     block cache statistics\n");
         t_puts(t, "  crash [ud|pf|div|msg]   test the panic screen (stops the OS!)\n");
         t_puts(t, "  help      this list\n");
         t_puts(t, "  clear     clear the screen\n");
