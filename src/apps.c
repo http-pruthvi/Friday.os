@@ -9,6 +9,7 @@
 #define T_MAXR 48
 #define T_PAD  8
 #define PROMPT "friday> "
+#define T_JOBS 4
 
 typedef struct {
     char buf[T_MAXR][T_MAXC];
@@ -17,6 +18,8 @@ typedef struct {
     char line[T_MAXC];
     int  len;
     tty_t *tty; bool busy; int esc, escn;      /* running Linux program: its tty, and ANSI-escape skipping state */
+    char fgcmd[24];                            /* name of the foreground program (shown by jobs / Stopped) */
+    struct { tty_t *tty; char cmd[24]; int state; } job[T_JOBS];     /* job control: state 0 free, 1 running in background, 2 stopped */
 } term_t;
 
 static void t_newline(term_t *t) {
@@ -37,12 +40,116 @@ static void t_puts(term_t *t, const char *s) { while (*s) t_putc(t, *s++); }
 
 static void t_prompt(term_t *t) { t_puts(t, PROMPT); t->len = 0; }
 
+/* ---- job control: Ctrl+Z stops the foreground program, `cmd &` starts one in the background, jobs / fg / bg / kill %N ---- */
+static int job_free_slot(term_t *t) { for (int i = 0; i < T_JOBS; i++) if (!t->job[i].state) return i; return -1; }
+
+static int job_parse(term_t *t, const char *a, int want_stopped) {           /* "", "2" or "%2" -> slot index or -1 */
+    while (*a == ' ') a++;
+    if (*a == '%') a++;
+    if (*a >= '1' && *a <= '9') { int i = *a - '1'; return (i < T_JOBS && t->job[i].state) ? i : -1; }
+    for (int i = T_JOBS - 1; i >= 0; i--) if (t->job[i].state && (!want_stopped || t->job[i].state == 2)) return i;
+    return -1;
+}
+
+static void job_report(term_t *t, int i, const char *what) {
+    char m[80];
+    if (t->col) t_newline(t);
+    ksnprintf(m, sizeof m, "[%d]+  %s  %s\n", i + 1, what, t->job[i].cmd);
+    t_puts(t, m);
+}
+
+static void stop_foreground(term_t *t) {
+    int j = job_free_slot(t);
+    if (j < 0) { t_puts(t, "^Z (no free job slot, program keeps running)\n"); return; }
+    lproc_stop(t->tty, true);
+    t->job[j].tty = t->tty; t->job[j].state = 2;
+    kstrcpy_n(t->job[j].cmd, t->fgcmd, sizeof t->job[j].cmd);
+    t->tty = NULL; t->busy = false; t->len = 0; t->esc = 0;
+    t_puts(t, "^Z");
+    job_report(t, j, "Stopped");
+    t_prompt(t);
+}
+
+static void job_fg(term_t *t, const char *a) {
+    int j = job_parse(t, a, 0);
+    if (j < 0) { t_puts(t, "fg: no such job\n"); return; }
+    if (t->tty) { kfree(t->tty); t->tty = NULL; }                 /* the idle spare tty is not needed any more */
+    t->tty = t->job[j].tty; t->job[j].tty = NULL; t->job[j].state = 0;
+    kstrcpy_n(t->fgcmd, t->job[j].cmd, sizeof t->fgcmd);
+    lproc_stop(t->tty, false);
+    t->busy = true; t->len = 0;
+    t_puts(t, t->fgcmd); t_putc(t, '\n');
+}
+
+static void job_bg(term_t *t, const char *a) {
+    int j = job_parse(t, a, 1);
+    if (j < 0 || t->job[j].state != 2) { t_puts(t, "bg: no stopped job\n"); return; }
+    lproc_stop(t->job[j].tty, false);
+    t->job[j].state = 1;
+    char m[80]; ksnprintf(m, sizeof m, "[%d]+  %s &\n", j + 1, t->job[j].cmd); t_puts(t, m);
+}
+
+static void job_kill(term_t *t, const char *a) {
+    int j = job_parse(t, a, 0);
+    if (j < 0) { t_puts(t, "kill: no such job\n"); return; }
+    lproc_kill(t->job[j].tty); sched_kill(t->job[j].tty->pid);
+    kfree(t->job[j].tty); t->job[j].tty = NULL;
+    job_report(t, j, "Killed ");
+    t->job[j].state = 0;
+}
+
+static void job_list(term_t *t) {
+    bool any = false;
+    for (int i = 0; i < T_JOBS; i++) if (t->job[i].state) { any = true; job_report(t, i, t->job[i].state == 2 ? "Stopped" : "Running"); }
+    if (!any) t_puts(t, "no jobs\n");
+}
+
+/* start a Linux program; returns true when it now owns the terminal (foreground) */
+static bool t_launch(term_t *t, const char *path, const char *args, bool bg, const char *label) {
+    int slot = -1;
+    tty_t *tt;
+    if (bg) {
+        slot = job_free_slot(t);
+        if (slot < 0) { t_puts(t, "too many background jobs (jobs / kill %N)\n"); return false; }
+        tt = tty_new();
+    } else {
+        if (!t->tty) t->tty = tty_new();
+        tt = t->tty;
+    }
+    if (!tt) { t_puts(t, "could not start program\n"); return false; }
+    tt->cols = t->cols; tt->rows = t->rows;
+    int id = lproc_spawn(path, args, tt);
+    if (id < 0) {
+        if (bg) kfree(tt);
+        t_puts(t, id == -3 ? "not a static x86-64 Linux program\n" : "could not start program\n");
+        return false;
+    }
+    if (bg) {
+        t->job[slot].tty = tt; t->job[slot].state = 1;
+        kstrcpy_n(t->job[slot].cmd, label, sizeof t->job[slot].cmd);
+        char m[48]; ksnprintf(m, sizeof m, "[%d] %d\n", slot + 1, id); t_puts(t, m);
+        return false;
+    }
+    kstrcpy_n(t->fgcmd, label, sizeof t->fgcmd);
+    t->busy = true; t->len = 0;
+    return true;
+}
+
 static void t_exec(term_t *t) {
     char *c = t->line;
     char out[96];
     while (*c == ' ') c++;
+    bool bg = false;
+    { int n = (int)kstrlen(c); while (n > 0 && c[n - 1] == ' ') c[--n] = 0;
+      if (n > 0 && c[n - 1] == '&') { bg = true; c[--n] = 0; while (n > 0 && c[n - 1] == ' ') c[--n] = 0; } }
 
     if (!*c) {
+    } else if (!kstrcmp(c, "jobs")) { job_list(t);
+    } else if (!kstrncmp(c, "fg", 2) && (c[2] == 0 || c[2] == ' ')) {
+        job_fg(t, c + 2);
+        if (t->busy) return;
+    } else if (!kstrncmp(c, "bg", 2) && (c[2] == 0 || c[2] == ' ')) { job_bg(t, c + 2);
+    } else if (!kstrncmp(c, "kill %", 6)) { job_kill(t, c + 5);
     } else if (!kstrncmp(c, "crash", 5) && (c[5] == 0 || c[5] == ' ')) {      /* test the panic screen (really crashes the kernel) */
         const char *k = c[5] ? c + 6 : "ud";
         if (!kstrcmp(k, "msg")) kpanic("Test panic from the Terminal (crash msg).");
@@ -56,6 +163,7 @@ static void t_exec(term_t *t) {
         t_puts(t, "Commands:\n");
         t_puts(t, "  cache     block cache statistics\n");
         t_puts(t, "  crash [ud|pf|div|msg]   test the panic screen (stops the OS!)\n");
+        t_puts(t, "  jobs|fg|bg|kill %N   job control (Ctrl+Z stops a program, NAME & runs it in the background)\n");
         t_puts(t, "  help      this list\n");
         t_puts(t, "  clear     clear the screen\n");
         t_puts(t, "  ls        list the disk root folder\n");
@@ -271,17 +379,9 @@ static void t_exec(term_t *t) {
         const char *args = c + n;
         while (*args == ' ') args++;
         if (lproc_find(name, path, sizeof path)) {
-            if (!t->tty) t->tty = tty_new();
-            if (t->tty) { t->tty->cols = t->cols; t->tty->rows = t->rows; }
-            int id = t->tty ? lproc_spawn(path, args, t->tty) : -1;
-            if (id >= 0) { t->busy = true; t->len = 0; return; }                 /* output arrives via term_poll */
-            t_puts(t, id == -3 ? "not a static x86-64 Linux program\n" : "could not start program\n");
+            if (t_launch(t, path, args, bg, name)) return;                      /* output arrives via term_poll */
         } else if (lproc_applet(name) && lproc_find("busybox", path, sizeof path)) {        /* BusyBox applet (grep, sed, awk, vi, ...) */
-            if (!t->tty) t->tty = tty_new();
-            if (t->tty) { t->tty->cols = t->cols; t->tty->rows = t->rows; }
-            int id = t->tty ? lproc_spawn(path, c, t->tty) : -1;
-            if (id >= 0) { t->busy = true; t->len = 0; return; }
-            t_puts(t, "could not start program\n");
+            if (t_launch(t, path, c, bg, name)) return;
         } else {
             ksnprintf(out, sizeof out, "unknown command: %s\n", c);
             t_puts(t, out);
@@ -297,6 +397,7 @@ static void term_key(window_t *w, int ch) {
         tty_t *tt = t->tty;
         if (ch == 3) { lproc_kill(tt); sched_kill(tt->pid); tt->running = false; t_puts(t, "^C\n"); return; }
         uint32_t lf = tt->lflag ? tt->lflag : 0xA3B;
+        if (ch == 26 && (lf & 1)) { stop_foreground(t); return; }       /* Ctrl+Z (ISIG) */
         if (ch == 4 && (lf & 2)) { tt->eof = true; return; }
         if (!(lf & 2)) {                                              /* program put the tty in raw mode: pass keys straight through */
             if (ch == '\b') ch = 127;
@@ -352,10 +453,8 @@ static void term_draw(window_t *w, int cx, int cy) {
     }
 }
 
-static bool term_poll(window_t *w) {
-    term_t *t = w->priv;
-    if (!t->tty) return false;
-    tty_t *tt = t->tty;
+/* move everything a program wrote into the screen buffer (minimal ANSI handling) */
+static bool t_drain(term_t *t, tty_t *tt) {
     bool ch = false;
     while (tt->ot != tt->oh) {
         char c = tt->out[tt->ot % sizeof tt->out];
@@ -381,14 +480,52 @@ static bool term_poll(window_t *w) {
         if (c == '\t') { do t_putc(t, ' '); while (t->col % 8); continue; }
         if ((unsigned char)c >= 32 || c == '\n') t_putc(t, c);
     }
-    if (t->busy && !tt->running && tt->ot == tt->oh) {
-        char m[40];
-        if (t->col) t_putc(t, '\n');
-        ksnprintf(m, sizeof m, "[exit %d]\n", tt->status);
-        t_puts(t, m);
-        t->busy = false;
-        t_prompt(t);
-        ch = true;
+    return ch;
+}
+
+/* the prompt line the user was typing is redrawn after background output */
+static void t_redraw_prompt(term_t *t) {
+    int n = t->len;
+    if (t->col) t_newline(t);
+    t_puts(t, PROMPT);
+    for (int i = 0; i < n; i++) t_putc(t, t->line[i]);
+    t->len = n;
+}
+
+static bool term_poll(window_t *w) {
+    term_t *t = w->priv;
+    bool ch = false;
+    if (t->tty) {
+        tty_t *tt = t->tty;
+        ch = t_drain(t, tt);
+        if (t->busy && !tt->running && tt->ot == tt->oh) {
+            char m[40];
+            if (t->col) t_putc(t, '\n');
+            ksnprintf(m, sizeof m, "[exit %d]\n", tt->status);
+            t_puts(t, m);
+            t->busy = false;
+            t_prompt(t);
+            ch = true;
+        }
+    }
+    for (int i = 0; i < T_JOBS; i++) {                      /* background / stopped jobs */
+        tty_t *jt = t->job[i].tty;
+        if (!t->job[i].state || !jt) continue;
+        if (jt->ot != jt->oh) {
+            if (!t->busy && t->col) t_newline(t);           /* do not glue its output to the half-typed line */
+            t_drain(t, jt);
+            if (!t->busy) t_redraw_prompt(t);
+            ch = true;
+        }
+        if (!jt->running && jt->ot == jt->oh) {
+            char m[80];
+            if (!t->busy && t->col) t_newline(t);
+            ksnprintf(m, sizeof m, "[%d]+  Done (exit %d)  %s\n", i + 1, jt->status, t->job[i].cmd);
+            t_puts(t, m);
+            kfree(jt); t->job[i].tty = NULL; t->job[i].state = 0;
+            if (!t->busy) t_redraw_prompt(t);
+            ch = true;
+        }
     }
     return ch;
 }
@@ -414,6 +551,8 @@ static void term_resize(window_t *w, int cw, int ch) {
 static void term_destroy(window_t *w) {
     term_t *t = w->priv;
     if (t->tty) { if (t->busy) { lproc_kill(t->tty); sched_kill(t->tty->pid); } kfree(t->tty); }
+    for (int i = 0; i < T_JOBS; i++)
+        if (t->job[i].state && t->job[i].tty) { lproc_kill(t->job[i].tty); sched_kill(t->job[i].tty->pid); kfree(t->job[i].tty); }
 }
 
 static window_t *alloc_window(int x, int y, int w, int h, const char *title) {
