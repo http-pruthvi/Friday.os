@@ -445,8 +445,10 @@ window_t *app_terminal_cmd(int x, int y, const char *cmd) {
 /* ====================================================================
  *  Paint (mouse-first drawing app)
  * ==================================================================== */
-#define P_W    520
+#define P_W    520                 /* start size */
 #define P_H    320
+#define PMAX_W 1280                /* canvas buffer (the window can be resized up to this) */
+#define PMAX_H 720
 #define P_TOOL 42
 #define P_NCOL 8
 
@@ -457,7 +459,8 @@ static const uint32_t palette[P_NCOL] = {
 static const int brush_r[3] = { 1, 3, 6 };
 
 typedef struct {
-    uint32_t *canvas;
+    uint32_t *canvas;           /* PMAX_W x PMAX_H, stride PMAX_W; only cw x ch is shown */
+    int cw, ch;
     int color, size;
     bool erase;
     int last_x, last_y;
@@ -466,7 +469,7 @@ typedef struct {
 } paint_t;
 
 static void paint_clear(paint_t *p) {
-    for (int i = 0; i < P_W * P_H; i++) p->canvas[i] = 0x00FFFFFF;
+    for (int i = 0; i < PMAX_W * PMAX_H; i++) p->canvas[i] = 0x00FFFFFF;
 }
 
 static void stamp(paint_t *p, int x, int y, uint32_t c) {
@@ -475,7 +478,7 @@ static void stamp(paint_t *p, int x, int y, uint32_t c) {
         for (int dx = -r; dx <= r; dx++) {
             if (dx * dx + dy * dy > r * r + r) continue;
             int px = x + dx, py = y + dy;
-            if (px >= 0 && py >= 0 && px < P_W && py < P_H) p->canvas[py * P_W + px] = c;
+            if (px >= 0 && py >= 0 && px < p->cw && py < p->ch) p->canvas[py * PMAX_W + px] = c;
         }
 }
 
@@ -495,26 +498,37 @@ static void stroke(paint_t *p, int x0, int y0, int x1, int y1, uint32_t c) {
 #define SAVE_X    454
 
 static void paint_save(paint_t *p) {
-    uint32_t sz = 54 + P_W * P_H * 3;
+    int W = p->cw, H = p->ch;
+    int rowb = (W * 3 + 3) & ~3;
+    uint32_t sz = 54 + (uint32_t)(rowb * H);
     uint8_t *b = kmalloc(sz);
     if (!b) { kstrcpy_n(p->msg, "out of memory", sizeof p->msg); return; }
     for (uint32_t i = 0; i < 54; i++) b[i] = 0;
     b[0] = 'B'; b[1] = 'M';
     b[2] = (uint8_t)sz; b[3] = (uint8_t)(sz >> 8); b[4] = (uint8_t)(sz >> 16); b[5] = (uint8_t)(sz >> 24);
     b[10] = 54; b[14] = 40;
-    b[18] = (uint8_t)P_W; b[19] = (uint8_t)(P_W >> 8);
-    b[22] = (uint8_t)P_H; b[23] = (uint8_t)(P_H >> 8);
+    b[18] = (uint8_t)W; b[19] = (uint8_t)(W >> 8);
+    b[22] = (uint8_t)H; b[23] = (uint8_t)(H >> 8);
     b[26] = 1; b[28] = 24;
     uint8_t *o = b + 54;
-    for (int y = P_H - 1; y >= 0; y--)
-        for (int x = 0; x < P_W; x++) {
-            uint32_t c = p->canvas[y * P_W + x];
+    for (int y = H - 1; y >= 0; y--) {
+        for (int x = 0; x < W; x++) {
+            uint32_t c = p->canvas[y * PMAX_W + x];
             *o++ = (uint8_t)c; *o++ = (uint8_t)(c >> 8); *o++ = (uint8_t)(c >> 16);
         }
+        for (int k = W * 3; k < rowb; k++) *o++ = 0;
+    }
     bool ok = fs_ready() && fs_write_file(fs_root(), "PAINT.BMP", b, sz);
     kfree(b);
     kstrcpy_n(p->msg, ok ? "Saved PAINT.BMP" : "Save failed", sizeof p->msg);
     p->msg_until = ticks + 300;
+}
+
+static void paint_resize(window_t *w, int cw, int ch) {
+    paint_t *p = w->priv;
+    p->cw = cw < PMAX_W ? cw : PMAX_W;
+    p->ch = ch - P_TOOL < PMAX_H ? ch - P_TOOL : PMAX_H;
+    if (p->ch < 1) p->ch = 1;
 }
 
 static void paint_mouse(window_t *w, int lx, int ly, int buttons, int ev) {
@@ -545,9 +559,9 @@ static void pbtn(int x, int y, int w, const char *t, bool on) {
 
 static void paint_draw(window_t *w, int cx, int cy) {
     paint_t *p = w->priv;
-    gfx_blit(cx, cy + P_TOOL, P_W, P_H, p->canvas);
-    gfx_fill_rect(cx, cy, P_W, P_TOOL, COL_SIDEBAR);
-    gfx_fill_rect(cx, cy + P_TOOL - 1, P_W, 1, COL_LINE);
+    for (int j = 0; j < p->ch; j++) gfx_blit(cx, cy + P_TOOL + j, p->cw, 1, p->canvas + j * PMAX_W);
+    gfx_fill_rect(cx, cy, p->cw, P_TOOL, COL_SIDEBAR);
+    gfx_fill_rect(cx, cy + P_TOOL - 1, p->cw, 1, COL_LINE);
     for (int i = 0; i < P_NCOL; i++) {
         int x = cx + SW_X(i) + 12, y = cy + 21;
         if (i == p->color && !p->erase) gfx_circle(x, y, 14, COL_ACC, 255);
@@ -565,8 +579,8 @@ static void paint_draw(window_t *w, int cx, int cy) {
     pbtn(cx + SAVE_X, cy + 9, 50, "Save", false);
     if (p->msg[0] && ticks < p->msg_until) {
         int mw = gfx_text_w(&font_ui, p->msg) + 24;
-        gfx_rrect(cx + P_W / 2 - mw / 2, cy + P_TOOL + P_H - 40, mw, 28, 14, 0x00000000, 190);
-        gfx_text_c(&font_ui, cx + P_W / 2, cy + P_TOOL + P_H - 33, p->msg, 0x00FFFFFE);
+        gfx_rrect(cx + p->cw / 2 - mw / 2, cy + P_TOOL + p->ch - 40, mw, 28, 14, 0x00000000, 190);
+        gfx_text_c(&font_ui, cx + p->cw / 2, cy + P_TOOL + p->ch - 33, p->msg, 0x00FFFFFE);
     }
 }
 
@@ -579,15 +593,16 @@ window_t *app_paint(int x, int y) {
     window_t *w = alloc_window(x, y, P_W + 2, P_TOOL + P_H + TITLE_H + 1, "Paint");
     if (!w) return NULL;
     paint_t *p = kzalloc(sizeof *p);
-    uint32_t *canvas = kmalloc(P_W * P_H * 4);
+    uint32_t *canvas = kmalloc((size_t)PMAX_W * PMAX_H * 4);
     if (!p || !canvas) { kfree(p); kfree(canvas); kfree(w); return NULL; }
     p->canvas = canvas;
-    p->color = 0; p->size = 1;
+    p->color = 0; p->size = 1; p->cw = P_W; p->ch = P_H;
     paint_clear(p);
     w->priv = p;
     w->draw = paint_draw;
     w->mouse = paint_mouse;
     w->destroy = paint_destroy;
+    w->resize = paint_resize; w->minw = P_W; w->minh = P_TOOL + 160;
     return w;
 }
 
