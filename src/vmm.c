@@ -235,8 +235,11 @@ static bool cow_fault(uint64_t pml4, uint64_t va) {
 }
 
 /* called by the page-fault stub with interrupts off; returns 1 when the fault was repaired and the program can retry */
+int lproc_demand_fault(uint64_t va);
 int pf_try(uint64_t err, uint64_t cr2) {
-    if ((err & 3) != 3 || cr2 >= USER_TOP) return 0;                 /* only "write to a present page" */
+    if (cr2 >= USER_TOP) return 0;
+    if (!(err & 1)) return lproc_demand_fault(cr2);                  /* not-present page: demand paging */
+    if ((err & 3) != 3) return 0;                 /* only "write to a present page" */
     uint64_t cr3;
     __asm__ volatile ("mov %%cr3, %0" : "=r"(cr3));
     return cow_fault(cr3 & ADDR_MASK, cr2) ? 1 : 0;

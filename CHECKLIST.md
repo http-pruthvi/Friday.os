@@ -29,7 +29,7 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | Preemptive scheduler, threads, sleep | [x] | Q | single core only |
 | User mode (ring 3), ELF64 loader, syscalls | [x] | Q | |
 | Per-process address spaces, fault isolation | [x] | Q | |
-| Demand paging / lazy allocation | [ ] | - | memory is allocated eagerly |
+| Demand paging / lazy allocation | [~] | Q | anonymous mmap, brk heap and stack are demand-paged (zero page on first touch, 16-page fault-around). ELF segments, file-backed mmap, mprotect and mmap MAP_FIXED are still eager |
 | Copy-on-write fork | [x] | Q | fork shares pages read-only, copy on first write (vmm.c, page-fault stub in cpu.asm) |
 | Swap | [ ] | - | |
 | APIC / IOAPIC / HPET | [ ] | - | needed for multi-core |
@@ -169,6 +169,11 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-13 - Demand paging + faster page allocator
+- Done: anonymous `mmap` (not MAP_FIXED, prot != 0), the `brk` heap and the stack (now up to 8 MiB, was a fixed 512 KB; 32 pages mapped at exec) get their frames on first touch. A not-present page-fault in such a range is repaired by `lproc_demand_fault()` (called from `pf_try`), mapping a zeroed page plus the rest of its 64 KiB block (fault-around, because exceptions are slow under emulation). Per-process table of up to 48 lazy mmap ranges; munmap/mremap trim or split it (a full table maps the range eagerly instead). Syscall buffers in lazy ranges are populated by `uok()`, and kernel-mode faults on them are repaired too. fork copies the table; execve clears it. A 300 MB mmap now works in a 512 MB VM when only touched pages are used.
+- Also fixed a hotspot found on the way: `pmm_alloc_contig` rescanned the bitmap from 1 MiB on every call (quadratic). It now starts at a free-page hint and skips fully used bytes; memlx (20 x 64 MB) finishes in a few seconds, cowlx child 1620 ms > 380 ms.
+- Verified (QEMU): new `dpglx` (300 MB lazy mmap touched every MB and zero-filled, read() into an untouched page, 3 MB deep recursion, 40 MB malloc, munmap hole inside a lazy range, fork with lazy pages), memlx, forklx, thrlx, siglx, cowlx, Python HELLO.PY, ash subshell; RAM in the top bar identical (61 MB) after repeated runs.
+- NOT done / NOT verified: lazy ELF bss/segments and file-backed mmap, MAP_GROWSDOWN, stack guard checks beyond the 8 MiB limit (overflow is killed as before), memory pressure with overcommit (a process can map more than RAM and then be killed on touch), VirtualBox/real PC, exceptions while the fault handler itself runs out of memory.
 ### 2026-11-13 - Copy-on-write fork
 - Done: fork now copies only the page tables and shares data frames read-only (software PTE bit 9 = COW, 1-byte per-frame owner counter in vmm.c). First write (from user code or from the kernel writing into a user buffer; CR0.WP is forced on) faults; a new page-fault stub in cpu.asm saves all registers and calls `pf_try()`, which gives the writer its own copy, or just makes the page writable again when nobody else shares it. Frames are freed by the last owner (munmap, exit, execve all go through `frame_release`). If the counter is full or the table could not be allocated, fork falls back to copying that page.
 - Verified (QEMU): forklx, memlx, thrlx, siglx-style tests unchanged, Python HELLO.PY, ash subshell. New test `cowlx` (32 MB buffer): child rewrites half, parent's data stays intact, parent writes while child lives, 20 forks in a row, fork() itself took 10 ms. RAM figure in the top bar is identical (61 MB) before and after three runs, so no frame leak.
