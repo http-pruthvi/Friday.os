@@ -34,7 +34,7 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | Swap | [ ] | - | |
 | APIC / IOAPIC / HPET | [ ] | - | needed for multi-core |
 | SMP (multi-core) | [ ] | - | one CPU used |
-| Process priorities, power saving | [ ] | - | |
+| Process priorities, power saving | [~] | Q | Priorities done (Low/Normal/High, weighted scheduler, Tasks click, setpriority). Power saving (idle hlt, CPU freq) still open |
 | Panic screen / crash dumps / kernel debugger | [~] | Q | full-screen panic (exception name, RIP, regs, stack, R = restart) done 2026-11-13; kernel debugger and crash dump to disk still missing |
 | BIOS (legacy) boot | [ ] | - | UEFI only |
 
@@ -169,6 +169,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-13 - Process priorities
+- Done: scheduler is no longer plain round-robin. Each thread has a virtual run time that advances 1 / 2 / 8 per timer tick for High / Normal / Low, and the ready thread with the smallest value runs (CPU share about 8 : 4 : 1). Woken/continued/new threads start at the current minimum, so sleeping gives no burst. Timer ticks keep the current thread while it is still the most deserving; voluntary `schedule()` always yields. Children inherit priority. Tasks app has a PRIORITY column (click to cycle Low > Normal > High). Linux `setpriority`/`getpriority` map nice >= 5 to Low, <= -5 to High (so BusyBox nice/renice style calls work through the syscalls).
+- Verified (QEMU): two `spin` programs get equal shares at Normal (3.7 s each in 10 s with the GUI thread); with one High and one Low over 10 s: High +6.79 s, kernel/GUI (Normal) +3.39 s, Low +0.84 s. Desktop stayed responsive.
+- NOT verified: nice/renice applets (the syscalls are untested from a Linux program), real PC/VirtualBox, kernel threads (only user threads can be changed in Tasks), a High program can still slow the GUI to about a third of the CPU.
 ### 2026-11-13 - Terminal job control
 - Done: scheduler can stop/continue a process (`sched_stop_priv`, `lproc_stop`); Terminal keeps up to 4 jobs per window, each with its own tty. Ctrl+Z (when the program has ISIG) stops the foreground program, `NAME args &` starts one in the background, `jobs`, `fg [N]`, `bg [N]`, `kill %N`. Background output is printed above the prompt you are typing; "Done (exit N)" notice when a job ends. Closing the window kills all its jobs. Stopped threads show as "stopped" in Tasks.
 - Verified (QEMU): `sleep 4 &` then Done notice, Ctrl+Z on a foreground sleep, jobs, bg, fg, kill %2, Ctrl+C after fg.

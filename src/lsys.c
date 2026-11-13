@@ -1071,6 +1071,19 @@ void lsyscall_c(struct regs *r) {
         ret = -4; break;
     }
 
+    case 140: {                                                         /* getpriority: kernel value is 20 - nice */
+        int pr = sched_get_pri();
+        ret = 20 - (pr > 0 ? -5 : pr < 0 ? 10 : 0);
+        break;
+    }
+    case 141: {                                                         /* setpriority(which, who, nice): low / normal / high only */
+        int nice = (int)a2, pr = nice >= 5 ? -1 : nice <= -5 ? 1 : 0;
+        if (a1 == 0 || (int)a1 == lp->pid) { sched_set_pri_priv(lp, pr); ret = 0; break; }
+        ret = -3;                                                       /* ESRCH unless another process of ours has that pid */
+        for (int i = 0; i < MAXP; i++) if (ptab[i].state == 1 && ptab[i].pid == (int)a1) { sched_set_pri_priv(ptab[i].lp, pr); ret = 0; break; }
+        break;
+    }
+
     case 11: {                                                          /* munmap: pages of the mmap area are freed at once */
         uint64_t s0 = a0 & ~0xFFFULL, e0 = (a0 + a1 + 0xFFF) & ~0xFFFULL, cr3 = sched_current_cr3();
         if ((a0 & 0xFFF) || !a1 || e0 < s0) { ret = -EINVAL; break; }
