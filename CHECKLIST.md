@@ -104,7 +104,7 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | Linux GUI path (syscalls 500-503 + SDK) | [x] | Q | custom, not X11 |
 | Package store (Packages app) | [x] | Q | real package downloads over internet untested |
 | Real job control (setpgid, tcsetpgrp, SIGTSTP) | [~] | Q | Terminal-level job control done (Ctrl+Z, jobs, fg, bg, `&`, kill %N). Not POSIX process groups: ash inside still says "job control turned off" |
-| epoll, timed futex, listen/accept, AF_UNIX, /proc | [~] | Q | listen/accept done, /proc (meminfo, uptime, cpuinfo, version, loadavg, self/status, self/cmdline, sys/kernel/*) + sysinfo done. epoll (programs fall back to poll), AF_UNIX still missing |
+| epoll, timed futex, listen/accept, AF_UNIX, /proc | [~] | Q | listen/accept done, /proc (meminfo, uptime, cpuinfo, version, loadavg, self/status, self/cmdline, sys/kernel/*) + sysinfo done. epoll done (create/ctl/wait, level-triggered, 32 fds per epoll, no EPOLLET/ONESHOT; test eplx). AF_UNIX still missing |
 | X11 / Wayland / SDL backend | [ ] | - | needed for GTK/Qt apps |
 | Chrome / Firefox | [ ] | - | level C |
 | Windows apps (PE loader + Win32 shim) | [ ] | - | level D, research only |
@@ -169,6 +169,9 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-14 - epoll
+- Done: epoll_create/create1, epoll_ctl (ADD/MOD/DEL), epoll_wait/pwait in lsys.c; level-triggered; reuses fd_ready/wait_ready so pipes, sockets, listeners work. Test eplx added (13/13 tests pass in QEMU).
+- NOT done/verified: EPOLLET/EPOLLONESHOT, nested epoll, more than 32 fds per epoll, VirtualBox.
 ### 2026-11-14 - Server sockets, /proc, sysinfo
 - Done: TCP server sockets. net.c: SYN to a listening port gets a connection slot and a SYN-ACK, the third ACK queues the connection (T_SYNRCVD state, SYN retransmit, stale half-open cleanup after 5 s); NCONN 4 > 8; `tcp_listen/tcp_accept/tcp_lready/tcp_lclose`. Linux layer: `listen`, `accept`, `accept4` (blocking, non-blocking, poll/select readiness), `bind` for TCP, `getsockname` of listening and accepted sockets. `/proc` files generated on open: meminfo, uptime, cpuinfo (real CPUID brand), version, loadavg, self/status, self/cmdline, sys/kernel/{hostname,ostype,osrelease}; `sysinfo` syscall (BusyBox `free`, `uptime` now work).
 - Verified (QEMU user networking, host reaches the guest through hostfwd): C test server `srvlx` serves 3 requests incl. a 100 KB reply that matches byte for byte; `python3 -m http.server 8080 &` inside Friday serves the directory listing and README.TXT to the host. `make test` now has 12 checks, all pass.
