@@ -1,0 +1,129 @@
+/* Kernel self-test: `selftest` in the Terminal. Every check prints "TEST name ... PASS/FAIL"; the last line is
+ * "SELFTEST: passed/total". tests/run_tests.py (make test) reads the serial mirror of that output. */
+#include "kernel.h"
+
+static int total, passed;
+static void (*out)(const char *);
+
+static void check(const char *name, bool ok) {
+    char m[96];
+    total++; if (ok) passed++;
+    ksnprintf(m, sizeof m, "TEST %s ... %s\n", name, ok ? "PASS" : "FAIL");
+    out(m);
+}
+
+static void t_strings(void) {
+    char b[64];
+    check("kstrlen", kstrlen("friday") == 6 && kstrlen("") == 0);
+    check("kstrcmp", kstrcmp("abc", "abc") == 0 && kstrcmp("abc", "abd") < 0 && kstrcmp("b", "a") > 0);
+    check("kstrncmp", kstrncmp("abcdef", "abcxyz", 3) == 0 && kstrncmp("abcdef", "abcxyz", 4) != 0);
+    ksnprintf(b, sizeof b, "%d|%u|%x|%s|%c|%05d|%%", -42, 42u, 255, "ok", 'Z', 7);
+    check("ksnprintf formats", !kstrcmp(b, "-42|42|ff|ok|Z|00007|%"));
+    ksnprintf(b, 5, "%s", "truncated");
+    check("ksnprintf truncates", kstrlen(b) == 4);
+}
+
+static void t_memory(void) {
+    uint64_t before = mem_free_kb();
+    void *p[100];
+    bool ok = true;
+    for (int i = 0; i < 100; i++) { p[i] = pmm_alloc_contig(1); if (!p[i]) ok = false; }
+    for (int i = 0; i < 100 && ok; i++) for (int j = i + 1; j < 100; j++) if (p[i] == p[j]) ok = false;
+    check("pmm 100 distinct pages", ok && before - mem_free_kb() == 400);
+    for (int i = 0; i < 100; i++) if (p[i]) pmm_free(p[i], 1);
+    check("pmm free restores count", mem_free_kb() == before);
+    void *c = pmm_alloc_contig(16);
+    check("pmm 16 contiguous pages", c != NULL);
+    if (c) pmm_free(c, 16);
+    check("pmm free after contiguous", mem_free_kb() == before);
+
+    uint8_t *h[64];
+    ok = true;
+    for (int i = 0; i < 64; i++) {
+        size_t n = 16 + (size_t)i * 37;
+        h[i] = kmalloc(n);
+        if (!h[i]) { ok = false; continue; }
+        memset(h[i], i + 1, n);
+    }
+    for (int i = 0; i < 64; i++) {
+        size_t n = 16 + (size_t)i * 37;
+        if (h[i]) { for (size_t k = 0; k < n; k++) if (h[i][k] != (uint8_t)(i + 1)) ok = false; kfree(h[i]); }
+    }
+    check("heap alloc/fill/verify/free", ok);
+    uint8_t *z = kzalloc(5000);
+    bool zero = z != NULL;
+    for (int i = 0; z && i < 5000; i++) if (z[i]) zero = false;
+    check("kzalloc is zeroed", zero);
+    kfree(z);
+}
+
+static void t_time(void) {
+    uint64_t t0 = ticks;
+    for (volatile uint64_t i = 0; i < 4000000 && ticks == t0; i++) __asm__ volatile ("pause");
+    check("timer ticks advance", ticks != t0);
+    int y, mo, d;
+    rtc_date(&y, &mo, &d);
+    check("rtc date sane", y >= 2024 && y < 2100 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31);
+}
+
+static void t_fs(void) {
+    fs_dirent_t e;
+    uint32_t u = 0;
+    if (fs_find(fs_root(), "U", &e) && e.is_dir) u = e.cluster;
+    check("fs: /U exists", u != 0);
+    if (!u) return;
+    static const char data[] = "friday os self test file 0123456789";
+    uint8_t *big = kmalloc(20000);                           /* spans several clusters */
+    for (int i = 0; big && i < 20000; i++) big[i] = (uint8_t)(i * 7 + 3);
+
+    check("fs: create short name", fs_write_file(u, "SELFTEST.TMP", data, sizeof data));
+    bool found = fs_find(u, "SELFTEST.TMP", &e) && e.size == sizeof data;
+    char rd[64] = { 0 };
+    check("fs: read back", found && fs_read_file(e.cluster, e.size, rd, sizeof rd - 1) == (int)sizeof data && !kstrcmp(rd, data));
+
+    check("fs: create long name", fs_write_file(u, "Self Test Long Name.tmp", data, sizeof data));
+    check("fs: find long name (case-insensitive)", fs_find(u, "self test long name.TMP", &e) && e.size == sizeof data);
+
+    bool bigok = big && fs_write_file(u, "SELFBIG.TMP", big, 20000);
+    uint8_t *rb = kmalloc(20000);
+    bool cmp = bigok && rb && fs_find(u, "SELFBIG.TMP", &e) && e.size == 20000 && fs_read_file(e.cluster, e.size, rb, 20000) == 20000;
+    for (int i = 0; cmp && i < 20000; i++) if (rb[i] != big[i]) cmp = false;
+    check("fs: 20 KB multi-cluster round trip", cmp);
+
+    check("fs: overwrite smaller", fs_write_file(u, "SELFBIG.TMP", data, sizeof data) && fs_find(u, "SELFBIG.TMP", &e) && e.size == sizeof data);
+
+    check("fs: delete short", fs_delete(u, "SELFTEST.TMP") && !fs_find(u, "SELFTEST.TMP", &e));
+    check("fs: delete long", fs_delete(u, "Self Test Long Name.tmp") && !fs_find(u, "Self Test Long Name.tmp", &e));
+    check("fs: delete big", fs_delete(u, "SELFBIG.TMP") && !fs_find(u, "SELFBIG.TMP", &e));
+    check("fs: refuses bad name", !fs_write_file(u, "bad:name?.txt", data, sizeof data));
+    kfree(big); kfree(rb);
+}
+
+static void t_disk(void) {
+    unsigned h0, m0, h1, m1;
+    static uint8_t a[512], b[512];
+    disk_cache_stats(&h0, &m0);
+    bool r1 = disk_read(0, 1, a), r2 = disk_read(0, 1, b);
+    disk_cache_stats(&h1, &m1);
+    check("disk: read sector 0 twice, same data", r1 && r2 && !memcmp(a, b, 512));
+    check("disk: second read hits the block cache", h1 > h0);
+    check("disk: sector 0 has boot signature 55AA", a[510] == 0x55 && a[511] == 0xAA);
+}
+
+static void t_sched(void) {
+    thread_info_t info[16];
+    int n = sched_snapshot(info, 16);
+    check("sched: snapshot lists threads", n >= 1);
+    check("sched: kernel thread is normal priority", n >= 1 && info[0].pri == 0);
+    check("sched: set priority on missing thread fails", !sched_set_pri(99999, 1));
+}
+
+int selftest_run(void (*output)(const char *)) {
+    out = output; total = passed = 0;
+    out("SELFTEST: start\n");
+    t_strings(); t_memory(); t_time(); t_fs(); t_disk(); t_sched();
+    char m[64];
+    ksnprintf(m, sizeof m, "SELFTEST: %d/%d passed\n", passed, total);
+    out(m);
+    return total - passed;
+}

@@ -55,7 +55,7 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | Intel HDA audio | [~] | Q | real Realtek codecs untested |
 | Framebuffer (diff flip) | [x] | Q | no GPU acceleration |
 | USB xHCI (USB keyboard/mouse) | [~] | Q | root-port HID boot keyboard + mouse work in QEMU (no PS/2). No hubs, no hot-plug, no USB storage, no tablet. NOT tried on real HW/VirtualBox |
-| ACPI (battery, power, sleep) | [ ] | - | |
+| ACPI (battery, power, sleep) | [~] | Q | S5 shutdown (FADT + DSDT _S5), SCI enable via SMI, ACPI reset register reboot done. Battery, sleep (S3), lid/power button NOT done (need an AML interpreter / EC driver) |
 | Wi-Fi, Bluetooth | [ ] | - | |
 | Touchpad, touchscreen | [ ] | - | |
 | GPU acceleration | [ ] | - | very large |
@@ -110,7 +110,7 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | Windows apps (PE loader + Win32 shim) | [ ] | - | level D, research only |
 
 ## 8. Quality / process
-| Automated tests / CI | [ ] | - | tests are manual QEMU scripts in /tmp |
+| Automated tests / CI | [~] | Q | `make test` boots QEMU and runs 8 checks (kernel self-test + Linux programs); no CI server yet |
 | Real VirtualBox verification of friday.vdi | [ ] | - | ASK USER: please test every release |
 | Real hardware verification | [ ] | - | |
 | Documentation | [~] | - | ROADMAP.md, this file |
@@ -169,6 +169,11 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-14 - Automated tests, ksnprintf bug, reboot fallbacks
+- Done: `make test` (tests/run_tests.py): boots build/friday.img headless, types into the Terminal via the QEMU monitor, reads the Terminal output from the serial port (new Terminal commands `serial on|off` and `selftest`). 8 cases: kernel self-test (30 checks in src/selftest.c: strings/printf, page allocator, heap, timer/RTC, FAT32 create/read/long names/20 KB multi-cluster/overwrite/delete/bad names, block cache, scheduler API) and the Linux programs memlx, cowlx, dpglx, thrlx, python, lua, plus background job completion. New test programs in tests/linux (cowlx.c, dpglx.c; binaries in disk/BIN). tests/README.md explains how to add cases.
+- Bug found by the new self-test and fixed: `ksnprintf` hung forever when a `%s` argument was longer than the buffer (the PUT macro did not evaluate `*s++` once the buffer was full). It could freeze any code that formats a long string into a small buffer.
+- Reboot: new fallbacks. `reboot` now tries the keyboard controller, then the ACPI reset register (FADT RESET_REG), then port 0xCF9, then a triple fault, instead of hanging when the first method does nothing (real PCs). Shutdown first asks the firmware to enable ACPI (SMI) if SCI_EN is not set. Terminal test hooks `reboot 1|2|3|4` (kbd / ACPI / CF9 / triple fault).
+- Verified (QEMU q35): all four reboot methods restart the OS (second boot message seen on serial); `make test` 8/8; shutdown unchanged. NOT verified: any of it on a real PC or VirtualBox (the point of the fallbacks), SMI ACPI-enable path (QEMU already has SCI_EN set), the tests only see QEMU behaviour.
 ### 2026-11-13 - Demand paging + faster page allocator
 - Done: anonymous `mmap` (not MAP_FIXED, prot != 0), the `brk` heap and the stack (now up to 8 MiB, was a fixed 512 KB; 32 pages mapped at exec) get their frames on first touch. A not-present page-fault in such a range is repaired by `lproc_demand_fault()` (called from `pf_try`), mapping a zeroed page plus the rest of its 64 KiB block (fault-around, because exceptions are slow under emulation). Per-process table of up to 48 lazy mmap ranges; munmap/mremap trim or split it (a full table maps the range eagerly instead). Syscall buffers in lazy ranges are populated by `uok()`, and kernel-mode faults on them are repaired too. fork copies the table; execve clears it. A 300 MB mmap now works in a 512 MB VM when only touched pages are used.
 - Also fixed a hotspot found on the way: `pmm_alloc_contig` rescanned the bitmap from 1 MiB on every call (quadratic). It now starts at a free-page hint and skips fully used bytes; memlx (20 x 64 MB) finishes in a few seconds, cowlx child 1620 ms > 380 ms.
