@@ -119,15 +119,29 @@ void rtc_get(int *h, int *m, int *s) {
 }
 
 /* ---------------- power ---------------- */
-void power_reboot(void) {
-    for (int i = 0; i < 100000 && (inb(0x64) & 0x02); i++) {}
-    outb(0x64, 0xFE);                      /* pulse CPU reset line */
+static void acpi_reset(void);
+static void reset_cf9(void);
+/* method: 0 = try everything in order, 1 = keyboard controller, 2 = ACPI reset register, 3 = port 0xCF9, 4 = triple fault (test hooks for the Terminal) */
+void power_reboot_via(int method) {
+    uint64_t spin;
+    if (method == 0 || method == 1) {
+        for (spin = 0; spin < 100000 && (inb(0x64) & 0x02); spin++) {}
+        outb(0x64, 0xFE);                  /* pulse CPU reset line */
+        for (spin = 0; spin < 3000000; spin++) __asm__ volatile ("pause");
+    }
+    if (method == 0 || method == 2) { acpi_reset(); for (spin = 0; spin < 3000000; spin++) __asm__ volatile ("pause"); }
+    if (method == 0 || method == 3) { reset_cf9(); for (spin = 0; spin < 3000000; spin++) __asm__ volatile ("pause"); }
+    struct { uint16_t l; uint64_t b; } __attribute__((packed)) idt0 = { 0, 0 };      /* last resort: triple fault */
+    __asm__ volatile ("cli; lidt %0; int3" : : "m"(idt0));
     for (;;) __asm__ volatile ("cli; hlt");
 }
+void power_reboot(void) { power_reboot_via(0); }
 
 /* ---- ACPI shutdown: RSDP -> RSDT/XSDT -> FADT (PM1a/PM1b control ports) + DSDT "_S5_" (sleep type) ---- */
 static uint16_t acpi_pm1a, acpi_pm1b;
 static int acpi_slp_a = -1, acpi_slp_b = -1;
+static uint16_t acpi_smi; static uint8_t acpi_enable_val;      /* FADT SMI_CMD port + ACPI_ENABLE value */
+static bool acpi_has_reset; static uint8_t acpi_reset_space, acpi_reset_val; static uint64_t acpi_reset_addr;   /* FADT RESET_REG */
 
 /* Limine (base revision 3) does not map ACPI memory in the HHDM, so map each table ourselves (header first, then the whole table). */
 static const uint8_t *acpi_map(uint64_t a) {
@@ -176,16 +190,31 @@ void acpi_init(uint64_t rsdp_addr) {
         if (tl < 72) return;
         acpi_pm1a = (uint16_t)rd32(t + 64);
         acpi_pm1b = (uint16_t)rd32(t + 68);
+        acpi_smi = (uint16_t)rd32(t + 48); acpi_enable_val = t[52];
+        if (tl >= 129 && (rd32(t + 112) & (1u << 10)) && (t[116] == 0 || t[116] == 1)) {    /* RESET_REG_SUP, system memory or I/O */
+            acpi_has_reset = true; acpi_reset_space = t[116]; acpi_reset_addr = rd64(t + 120); acpi_reset_val = t[128];
+        }
         uint64_t dsdt = tl >= 148 ? rd64(t + 140) : 0;
         if (!dsdt) dsdt = rd32(t + 40);
         if (dsdt) { const uint8_t *d = acpi_map(dsdt); if (d && !kstrncmp((const char *)d, "DSDT", 4)) acpi_parse_dsdt(d); }
-        char m[64]; ksnprintf(m, sizeof m, "acpi: pm1a=0x%x slp=%d\n", acpi_pm1a, acpi_slp_a);
+        char m[64]; ksnprintf(m, sizeof m, "acpi: pm1a=0x%x slp=%d reset=%d\n", acpi_pm1a, acpi_slp_a, acpi_has_reset ? 1 : 0);
         serial_puts(m);
         return;
     }
 }
 
+static void acpi_reset(void) {
+    if (!acpi_has_reset) return;
+    if (acpi_reset_space == 1) outb((uint16_t)acpi_reset_addr, acpi_reset_val);
+    else { volatile uint8_t *m = vmm_map_mmio(acpi_reset_addr, 1); if (m) *m = acpi_reset_val; }
+}
+static void reset_cf9(void) { outb(0xCF9, 0x02); outb(0xCF9, 0x06); }      /* chipset reset control: system reset + hard reset */
+
 void power_shutdown(void) {
+    if (acpi_pm1a && acpi_smi && acpi_enable_val && !(inw(acpi_pm1a) & 1)) {      /* ACPI not enabled yet: ask the firmware (SMI) */
+        outb(acpi_smi, acpi_enable_val);
+        for (int i = 0; i < 300 && !(inw(acpi_pm1a) & 1); i++) for (volatile int d = 0; d < 20000; d++) {}
+    }
     if (acpi_pm1a && acpi_slp_a >= 0) {
         outw(acpi_pm1a, (uint16_t)((acpi_slp_a << 10) | 0x2000));
         if (acpi_pm1b) outw(acpi_pm1b, (uint16_t)(((acpi_slp_b >= 0 ? acpi_slp_b : acpi_slp_a) << 10) | 0x2000));

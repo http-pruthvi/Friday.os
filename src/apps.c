@@ -369,6 +369,7 @@ static void t_exec(term_t *t) {
         if (!kstrcmp(c, "tlsverify off")) tls_verify = false;
         else if (!kstrcmp(c, "tlsverify on")) tls_verify = true;
         t_puts(t, tls_verify ? "HTTPS certificates are checked (tlsverify off disables)\n" : "WARNING: HTTPS certificates are NOT checked\n");
+    } else if (!kstrncmp(c, "reboot ", 7) && c[7] >= '1' && c[7] <= '4') { power_reboot_via(c[7] - '0');      /* test hooks: 1 kbd, 2 ACPI, 3 CF9, 4 triple fault */
     } else if (!kstrcmp(c, "reboot"))   { power_reboot();
     } else if (!kstrcmp(c, "shutdown")) { power_shutdown();
     } else {
