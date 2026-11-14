@@ -82,6 +82,10 @@ run: image
 	  -drive format=raw,file=build/friday.img \
 	  -serial stdio
 
+# automated tests: boots the image in QEMU and checks Terminal output (see tests/run_tests.py)
+test: image
+	python3 tests/run_tests.py
+
 clean:
 	rm -rf build
 

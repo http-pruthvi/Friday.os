@@ -30,13 +30,18 @@ static void t_newline(term_t *t) {
     for (int c = 0; c < t->cols; c++) t->buf[t->rows - 1][c] = ' ';
 }
 
+static term_t *cur_term;                      /* terminal that is running `selftest` */
+static void st_out(const char *m);
+static bool term_mirror;                      /* `serial on`: copy everything the Terminal prints to the serial port (used by make test) */
 static void t_putc(term_t *t, char c) {
+    if (term_mirror) { char b[2] = { c, 0 }; serial_puts(b); }
     if (c == '\n') { t_newline(t); return; }
     if (t->col >= t->cols) t_newline(t);
     t->buf[t->row][t->col++] = c;
 }
 
 static void t_puts(term_t *t, const char *s) { while (*s) t_putc(t, *s++); }
+static void st_out(const char *m) { if (cur_term) t_puts(cur_term, m); }
 
 static void t_prompt(term_t *t) { t_puts(t, PROMPT); t->len = 0; }
 
@@ -144,6 +149,8 @@ static void t_exec(term_t *t) {
       if (n > 0 && c[n - 1] == '&') { bg = true; c[--n] = 0; while (n > 0 && c[n - 1] == ' ') c[--n] = 0; } }
 
     if (!*c) {
+    } else if (!kstrcmp(c, "serial on") || !kstrcmp(c, "serial off")) { term_mirror = c[7] == 'o' && c[8] == 'n'; t_puts(t, term_mirror ? "serial mirror on\n" : "serial mirror off\n");
+    } else if (!kstrcmp(c, "selftest")) { cur_term = t; selftest_run(st_out);
     } else if (!kstrcmp(c, "jobs")) { job_list(t);
     } else if (!kstrncmp(c, "fg", 2) && (c[2] == 0 || c[2] == ' ')) {
         job_fg(t, c + 2);

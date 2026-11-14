@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Friday OS automated tests (make test).
+
+Boots build/friday.img headless in QEMU, types commands into the Terminal through the QEMU monitor, mirrors the
+Terminal output to the serial port (`serial on`) and checks the text. Runs the kernel self-test (`selftest`) and a few
+Linux programs (tests/linux/*.c, prebuilt into disk/BIN) that exercise fork/COW, demand paging, mmap, threads, jobs.
+
+Needs: qemu-system-x86_64, OVMF, mtools. Usage: python3 tests/run_tests.py [--keep] [name ...]
+Exit code 0 = everything passed.
+"""
+import os, re, shutil, socket, subprocess, sys, tempfile, time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+IMG = os.path.join(ROOT, "build", "friday.img")
+OFFSET = 1048576
+CODE = next((p for p in ("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/ovmf/OVMF.fd") if os.path.exists(p)), None)
+VARS = next((p for p in ("/usr/share/OVMF/OVMF_VARS_4M.fd", "/usr/share/OVMF/OVMF_VARS.fd") if os.path.exists(p)), None)
+
+KEYS = {'|': 'shift-backslash', '$': 'shift-4', '&': 'shift-7', '%': 'shift-5', ';': 'semicolon', "'": 'apostrophe', '=': 'equal',
+        '(': 'shift-9', ')': 'shift-0', ':': 'shift-semicolon', '+': 'shift-equal', '*': 'shift-8', '/': 'slash', '.': 'dot',
+        ',': 'comma', '>': 'shift-dot', '"': 'shift-apostrophe', '^': 'shift-6', ' ': 'spc', '-': 'minus', '_': 'shift-minus'}
+
+class Vm:
+    def __init__(self, tmp):
+        self.tmp = tmp
+        img = os.path.join(tmp, "test.img")
+        shutil.copy(IMG, img)
+        cfg = os.path.join(tmp, "SYSTEM.CFG")
+        open(cfg, "w").write("setup=1\n")                    # skip the first-boot wizard
+        subprocess.run(["mcopy", "-o", "-i", f"{img}@@{OFFSET}", cfg, "::/SYSTEM.CFG"], check=True)
+        shutil.copy(VARS, os.path.join(tmp, "vars.fd"))
+        self.serial = os.path.join(tmp, "serial.log")
+        mon = os.path.join(tmp, "mon.sock")
+        cmd = ["qemu-system-x86_64", "-machine", "q35", "-m", "512M", "-display", "none",
+               "-drive", f"if=pflash,format=raw,readonly=on,file={CODE}", "-drive", f"if=pflash,format=raw,file={os.path.join(tmp, 'vars.fd')}",
+               "-drive", f"format=raw,file={img}", "-nic", "user,model=e1000", "-serial", f"file:{self.serial}",
+               "-monitor", f"unix:{mon},server,nowait"]
+        self.p = subprocess.Popen(cmd)
+        for _ in range(100):
+            if os.path.exists(mon): break
+            time.sleep(0.1)
+        self.s = socket.socket(socket.AF_UNIX); self.s.connect(mon); time.sleep(0.3); self.s.recv(65536)
+        self.wait_for("mouse ready", 90)                      # boot messages appear on the serial port
+        time.sleep(3)                                         # desktop + Terminal come up
+
+    def log(self):
+        try: return open(self.serial, errors="ignore").read().replace("\r", "")
+        except OSError: return ""
+
+    def wait_for(self, text, timeout):
+        end = time.time() + timeout
+        while time.time() < end:
+            if re.search(text, self.log()): return True
+            time.sleep(0.5)
+        return False
+
+    def key(self, k):
+        self.s.send((f"sendkey {k}\n").encode()); time.sleep(0.12); self.s.recv(65536)
+
+    def type(self, text):
+        for ch in text:
+            if ch == "\n": self.key("ret")
+            elif ch.isupper(): self.key("shift-" + ch.lower())
+            else: self.key(KEYS.get(ch, ch))
+
+    def run(self, cmd, done, timeout=60):
+        """type a command, return the serial text produced until `done` (regex) shows up after it"""
+        start = len(self.log())
+        self.type(cmd + "\n")
+        ok = self.wait_for(done, timeout) if start == 0 else self._wait_after(start, done, timeout)
+        return ok, self.log()[start:]
+
+    def _wait_after(self, start, done, timeout):
+        end = time.time() + timeout
+        while time.time() < end:
+            if re.search(done, self.log()[start:]): return True
+            time.sleep(0.5)
+        return False
+
+    def close(self):
+        self.p.terminate()
+        try: self.p.wait(10)
+        except subprocess.TimeoutExpired: self.p.kill()
+
+# ---- test cases: (name, command, regex that marks the end of output, [substrings that must appear], timeout s) ----
+PROMPT_DONE = r"\[exit \d+\]"
+CASES = [
+    ("selftest", "selftest", r"SELFTEST: \d+/\d+ passed", [], 60),
+    ("mmap/munmap/mremap/sendfile (memlx)", "memlx", PROMPT_DONE, ["20 x 64MB mmap/munmap ok", "mremap ok", "sendfile 40 bytes"], 90),
+    ("fork + copy-on-write (cowlx)", "cowlx", PROMPT_DONE,
+        ["child: first half own=1, second half shared=1", "first half untouched=1, second half=1", "20 forks ok, parent still intact=1"], 90),
+    ("demand paging (dpglx)", "dpglx", PROMPT_DONE,
+        ["mmap 300 MB: ok", "zero-filled + kept: 1", "read() into untouched page:", "recursion 3 MB deep:", "malloc 40 MB heap: 7", "after hole: 99 98", "fork child exit 3"], 120),
+    ("threads (thrlx)", "thrlx", PROMPT_DONE, ["counter=80000 (expect 80000)", "waiter woke"], 60),
+    ("python", "python3 /BIN/HELLO.PY", PROMPT_DONE, ["Python 3.12", "sqrt(2) = 1.414214", "332833500"], 90),
+    ("lua", "lua /BIN/FIB.LUA", PROMPT_DONE, ["fib(24) = 46368", "sorted: 2 5 8 11 14 16 19 22 25 28"], 60),
+    ("job control", "sleep 2 &", r"Done \(exit 0\)  sleep", ["[1] "], 30),
+]
+
+def main():
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    if not os.path.exists(IMG): sys.exit("build/friday.img missing: run `make image` first")
+    if not CODE or not VARS: sys.exit("OVMF firmware not found (apt install ovmf)")
+    tmp = tempfile.mkdtemp(prefix="friday-test-")
+    vm = Vm(tmp)
+    results = []
+    try:
+        vm.type("serial on\n"); vm.wait_for("serial mirror on", 20)
+        for name, cmd, done, needles, timeout in CASES:
+            if args and not any(a in name for a in args): continue
+            ok, out = vm.run(cmd, done, timeout)
+            problems = [] if ok else ["timeout waiting for end of output"]
+            problems += [f"missing: {n!r}" for n in needles if n not in out]
+            if name == "selftest":
+                m = re.search(r"SELFTEST: (\d+)/(\d+) passed", out)
+                if m and m.group(1) != m.group(2): problems.append("self-test failures: " + ", ".join(re.findall(r"TEST (.*) \.\.\. FAIL", out)))
+            if re.search(r"(kernel panic|PANIC|Exception)", out): problems.append("kernel panic text in output")
+            results.append((name, problems))
+            print(("PASS  " if not problems else "FAIL  ") + name)
+            for p in problems: print("      " + p)
+            if "--verbose" in sys.argv[1:]: print(out)
+    finally:
+        vm.close()
+        if "--keep" in sys.argv[1:]: print("log kept in", tmp)
+        else: shutil.rmtree(tmp, ignore_errors=True)
+    failed = [n for n, p in results if p]
+    print(f"\n{len(results) - len(failed)}/{len(results)} passed")
+    sys.exit(1 if failed else 0)
+
+if __name__ == "__main__":
+    main()

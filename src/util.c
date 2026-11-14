@@ -27,7 +27,7 @@ int ksnprintf(char *buf, size_t n, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
     size_t pos = 0;
-#define PUT(c) do { if (pos + 1 < n) buf[pos] = (c); pos++; } while (0)
+#define PUT(c) do { char pc_ = (c); if (pos + 1 < n) buf[pos] = pc_; pos++; } while (0)     /* (c) must be evaluated even when the buffer is full: PUT(*s++) */
     for (; *fmt; fmt++) {
         if (*fmt != '%') { PUT(*fmt); continue; }
         fmt++;
