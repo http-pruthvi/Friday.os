@@ -355,13 +355,17 @@ bool net_resolve(const char *name, uint32_t *ip) {
 
 /* --------------------------------------------------------------------- TCP */
 #define RBS 32768
-enum { T_CLOSED, T_SYN, T_EST };
+enum { T_CLOSED, T_SYN, T_EST, T_SYNRCVD };
 typedef struct {
     int state; uint32_t rip; uint16_t lport, rport;
     uint32_t snd_nxt, snd_una, rcv_nxt;
     uint8_t *rb; uint32_t rh, rt; bool fin_rx, rst, held;
+    int lis; uint64_t t0;                 /* server side: listener that spawned this connection, time of the SYN */
 } tcp_t;
-#define NCONN 4                      /* slot 0 = kernel API (wget, browser, TLS); slots 1..3 = Linux sockets (tcp_open) */
+#define NCONN 8                      /* slot 0 = kernel API (wget, browser, TLS); slots 1..7 = Linux sockets (tcp_open / tcp_accept) */
+#define NLIS 4
+typedef struct { bool used; uint16_t port; int q[8]; int nq; } lis_t;     /* listening socket: accept queue of established connections */
+static lis_t listeners[NLIS];
 static tcp_t conn[NCONN];
 static uint16_t tcp_next_port = 50000;
 
@@ -395,7 +399,15 @@ static void tcp_rx1(tcp_t *c, uint32_t src, const uint8_t *d, size_t n) {
     uint8_t fl = d[13];
     uint32_t seq = rd32(d + 4), ack = rd32(d + 8);
     const uint8_t *pl = d + hl; size_t pn = n - hl;
+    if (c->state == T_SYNRCVD && (fl & 4)) { c->state = T_CLOSED; c->held = false; return; }
     if (fl & 4) { c->rst = true; c->state = T_CLOSED; return; }
+    if (c->state == T_SYNRCVD) {                                  /* third step of the handshake */
+        if (!((fl & 0x10) && ack == c->snd_nxt)) return;
+        c->snd_una = ack; c->state = T_EST;
+        lis_t *l = &listeners[c->lis];
+        if (l->used && l->nq < 8) l->q[l->nq++] = (int)(c - conn);
+        else { c->state = T_CLOSED; c->held = false; return; }
+    }
     if (c->state == T_SYN) {
         if ((fl & 0x12) == 0x12 && ack == c->snd_nxt) {
             c->rcv_nxt = seq + 1; c->snd_una = ack; c->state = T_EST;
@@ -490,7 +502,40 @@ static void tcp_close_c(tcp_t *c) {
     c->state = T_CLOSED;
 }
 
-static void tcp_rx(uint32_t src, const uint8_t *d, size_t n) { for (int i = 0; i < NCONN; i++) tcp_rx1(&conn[i], src, d, n); }
+/* a SYN for a port somebody listens on: claim a free slot and answer SYN-ACK */
+static void tcp_syn_in(uint32_t src, const uint8_t *d, size_t n) {
+    if (n < 20 || (d[13] & 0x12) != 0x02) return;
+    uint16_t sp = rd16(d), dp = rd16(d + 2);
+    int li = -1;
+    for (int i = 0; i < NLIS; i++) if (listeners[i].used && listeners[i].port == dp) li = i;
+    if (li < 0) return;
+    for (int i = 1; i < NCONN; i++) {
+        tcp_t *c = &conn[i];
+        if (c->state == T_SYNRCVD && ticks - c->t0 > 500) { c->state = T_CLOSED; c->held = false; }          /* stale half-open */
+        if (c->state != T_CLOSED && c->rip == src && c->rport == sp && c->lport == dp) {
+            if (c->state == T_SYNRCVD) { uint32_t keep = c->snd_nxt; c->snd_nxt = c->snd_una; tcp_seg(c, 0x12, NULL, 0, true); c->snd_nxt = keep; }   /* SYN retransmit */
+            return;
+        }
+    }
+    if (listeners[li].nq >= 8) return;
+    tcp_t *c = NULL;
+    for (int i = 1; i < NCONN; i++) if (conn[i].state == T_CLOSED && !conn[i].held) { c = &conn[i]; break; }
+    if (!c) return;
+    if (!c->rb) c->rb = kmalloc(RBS);
+    if (!c->rb) return;
+    c->held = true; c->rip = src; c->rport = sp; c->lport = dp; c->lis = li; c->t0 = ticks;
+    c->rh = c->rt = 0; c->fin_rx = c->rst = false;
+    c->rcv_nxt = rd32(d + 4) + 1;
+    c->snd_una = c->snd_nxt = (uint32_t)(ticks * 7919u + 12345u);
+    c->state = T_SYNRCVD;
+    tcp_seg(c, 0x12, NULL, 0, true);
+    c->snd_nxt = c->snd_una + 1;                                   /* our SYN uses one sequence number */
+}
+
+static void tcp_rx(uint32_t src, const uint8_t *d, size_t n) {
+    tcp_syn_in(src, d, n);
+    for (int i = 0; i < NCONN; i++) tcp_rx1(&conn[i], src, d, n);
+}
 static int rdy(const tcp_t *c) { return (rb_used(c) ? 1 : 0) | ((c->fin_rx || c->rst || c->state == T_CLOSED) ? 2 : 0); }   /* 1 = data, 2 = EOF/reset */
 /* kernel API: one stream at a time (slot 0) */
 bool tcp_connect(uint32_t ip, uint16_t port, int timeout_ms) { return tcp_connect_c(&conn[0], ip, port, timeout_ms); }
@@ -513,6 +558,35 @@ void tcp_hclose(int h) { if (h > 0 && h < NCONN) { tcp_close_c(&conn[h]); conn[h
 int  tcp_hready(int h) { return h > 0 && h < NCONN ? rdy(&conn[h]) : 2; }
 int  tcp_havail(int h) { return h > 0 && h < NCONN ? (int)rb_used(&conn[h]) : 0; }
 uint16_t tcp_hport(int h) { return h > 0 && h < NCONN ? conn[h].lport : 0; }
+/* server sockets */
+int  tcp_listen(uint16_t port) {
+    for (int i = 0; i < NLIS; i++) if (listeners[i].used && listeners[i].port == port) return -1;
+    for (int i = 0; i < NLIS; i++) if (!listeners[i].used) { listeners[i].used = true; listeners[i].port = port; listeners[i].nq = 0; return i; }
+    return -1;
+}
+int  tcp_accept(int lh, uint32_t *ip, uint16_t *port, int timeout_ms) {          /* connection handle, or -1 when nothing arrived in time */
+    if (lh < 0 || lh >= NLIS || !listeners[lh].used) return -1;
+    uint64_t end = ticks + (uint64_t)timeout_ms / 10;
+    for (;;) {
+        net_poll();
+        lis_t *l = &listeners[lh];
+        if (l->nq > 0) {
+            int h = l->q[0];
+            for (int i = 1; i < l->nq; i++) l->q[i - 1] = l->q[i];
+            l->nq--;
+            if (ip) *ip = conn[h].rip;
+            if (port) *port = conn[h].rport;
+            return h;
+        }
+        if (ticks >= end) return -1;
+    }
+}
+int  tcp_lready(int lh) { return lh >= 0 && lh < NLIS && listeners[lh].used && listeners[lh].nq > 0; }
+void tcp_lclose(int lh) {
+    if (lh < 0 || lh >= NLIS || !listeners[lh].used) return;
+    for (int i = 0; i < listeners[lh].nq; i++) { int h = listeners[lh].q[i]; tcp_close_c(&conn[h]); conn[h].held = false; }
+    listeners[lh].nq = 0; listeners[lh].used = false;
+}
 /* legacy names used by tls/wget code paths */
 int  tcp_ready(void) { return rdy(&conn[0]); }
 int  tcp_avail(void) { return (int)rb_used(&conn[0]); }

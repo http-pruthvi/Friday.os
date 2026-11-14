@@ -22,6 +22,7 @@ enum { FD_FREE = 0, FD_OUT, FD_IN, FD_FILE, FD_DIR, FD_WFILE, FD_PIPE_R, FD_PIPE
 typedef struct {                          /* AF_INET socket; shared by dup/fork copies through ref */
     int ref, type, nb, udp;              /* type 1 = stream, 2 = datagram; udp = index in the net.c table */
     bool connected, owns, shut_wr;       /* owns: this socket holds a TCP connection (handle th, see tcp_open) */
+    bool listening; int lh; uint16_t bport;   /* server socket: bound port, listener handle (tcp_listen) */
     int th;
     uint32_t rip; uint16_t rport;
 } lsock_t;
@@ -271,6 +272,7 @@ static int fd_alloc(lproc_t *lp) {
 static void fd_close(lfd_t *f) {
     if (f->type == FD_SOCK) {
         if (--f->sk->ref <= 0) {
+            if (f->sk->listening) tcp_lclose(f->sk->lh);
             if (f->sk->owns) tcp_hclose(f->sk->th);
             if (f->sk->udp >= 0) udp_sock_close(f->sk->udp);
             kfree(f->sk);
@@ -379,8 +381,50 @@ static int virt_kind(const char *p) {
     if (!kstrcmp(p, "/dev/urandom") || !kstrcmp(p, "/dev/random")) return 3;
     if (!kstrcmp(p, "/etc/resolv.conf") || !kstrcmp(p, "/etc/hosts") || !kstrcmp(p, "/etc/hostname") ||
         !kstrcmp(p, "/etc/passwd") || !kstrcmp(p, "/etc/nsswitch.conf") || !kstrcmp(p, "/etc/group")) return 4;
+    if (!kstrcmp(p, "/proc/meminfo") || !kstrcmp(p, "/proc/uptime") || !kstrcmp(p, "/proc/cpuinfo") || !kstrcmp(p, "/proc/version") ||
+        !kstrcmp(p, "/proc/loadavg") || !kstrcmp(p, "/proc/self/status") || !kstrcmp(p, "/proc/self/cmdline") ||
+        !kstrcmp(p, "/proc/sys/kernel/hostname") || !kstrcmp(p, "/proc/sys/kernel/ostype") || !kstrcmp(p, "/proc/sys/kernel/osrelease")) return 5;
     return 0;
 }
+
+/* /proc: generated when opened. Only a few files that real programs read (free, uptime, nproc, python's platform, ps-like tools). */
+static int proc_text(lproc_t *lp, const char *p, char *o, int max) {
+    int n = 0;
+    uint64_t up = ticks;
+    if (!kstrcmp(p, "/proc/meminfo")) {
+        uint64_t tot = mem_total_kb(), fr = mem_free_kb();
+        n = ksnprintf(o, (size_t)max, "MemTotal:       %lu kB\nMemFree:        %lu kB\nMemAvailable:   %lu kB\nBuffers:               0 kB\nCached:                0 kB\nSwapTotal:             0 kB\nSwapFree:              0 kB\n", tot, fr, fr);
+    } else if (!kstrcmp(p, "/proc/uptime")) {
+        n = ksnprintf(o, (size_t)max, "%lu.%02lu %lu.%02lu\n", up / 100, up % 100, up / 100, up % 100);
+    } else if (!kstrcmp(p, "/proc/cpuinfo")) {
+        uint32_t r[12];
+        char brand[49];
+        for (int i = 0; i < 3; i++) {
+            uint32_t a = 0x80000002u + (uint32_t)i, b = 0, c = 0, d = 0;
+            __asm__ volatile ("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+            r[i * 4] = a; r[i * 4 + 1] = b; r[i * 4 + 2] = c; r[i * 4 + 3] = d;
+        }
+        memcpy(brand, r, 48); brand[48] = 0;
+        const char *bn = brand; while (*bn == ' ') bn++;
+        n = ksnprintf(o, (size_t)max, "processor\t: 0\nmodel name\t: %s\ncpu cores\t: 1\nflags\t\t: fpu sse sse2 lm\n", *bn ? bn : "x86_64 CPU");
+    } else if (!kstrcmp(p, "/proc/version")) {
+        n = ksnprintf(o, (size_t)max, "Friday OS 0.5 (x86_64, Linux-compatible syscall layer)\n");
+    } else if (!kstrcmp(p, "/proc/loadavg")) {
+        n = ksnprintf(o, (size_t)max, "0.00 0.00 0.00 1/1 %d\n", lp ? lp->pid : 1);
+    } else if (!kstrcmp(p, "/proc/self/status")) {
+        const char *nm = lp ? lp->exe : "?";
+        for (const char *q = nm; *q; q++) if (*q == '/') nm = q + 1;                 /* basename */
+        n = ksnprintf(o, (size_t)max, "Name:\t%s\nState:\tR (running)\nPid:\t%d\nPPid:\t%d\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\n", nm, lp ? lp->pid : 0, lp ? lp->ppid : 0);
+    } else if (!kstrcmp(p, "/proc/self/cmdline")) {
+        n = ksnprintf(o, (size_t)max, "%s", lp ? lp->exe : "");
+        if (n < max - 1) { o[n++] = 0; }
+    } else if (!kstrcmp(p, "/proc/sys/kernel/hostname")) n = ksnprintf(o, (size_t)max, "friday\n");
+    else if (!kstrcmp(p, "/proc/sys/kernel/ostype")) n = ksnprintf(o, (size_t)max, "Linux\n");
+    else if (!kstrcmp(p, "/proc/sys/kernel/osrelease")) n = ksnprintf(o, (size_t)max, "6.1.0-friday\n");
+    if (n >= max) n = max - 1;
+    return n;
+}
+
 static int virt_text(const char *p, char *o) {
     const char *t = "";
     char b[64];
@@ -410,10 +454,10 @@ static int do_open(lproc_t *lp, const char *path, int flags) {
     memset(f, 0, sizeof *f);
     if (vk) {
         if (vk < 4) { f->type = vk == 1 ? FD_NULL : vk == 2 ? FD_ZERO : FD_RAND; return fd; }
-        char tb[96];
-        int n = virt_text(path, tb);
-        f->data = kmalloc(128); if (!f->data) return -ENOMEM;
-        memcpy(f->data, tb, (size_t)n); f->size = (uint64_t)n; f->cap = 128;
+        char tb[1024];
+        int n = vk == 5 ? proc_text(lp, path, tb, (int)sizeof tb) : virt_text(path, tb);
+        f->data = kmalloc(1024); if (!f->data) return -ENOMEM;
+        memcpy(f->data, tb, (size_t)n); f->size = (uint64_t)n; f->cap = 1024;
         f->type = FD_FILE; f->ino = 0x7000 + (uint64_t)vk;
         return fd;
     }
@@ -536,6 +580,7 @@ static int fd_ready(lproc_t *lp, int fd) {
     case FD_SOCK: {
         lsock_t *sk = f->sk;
         if (sk->type == 2) return (udp_sock_pending(sk->udp) > 0 ? 1 : 0) | 4;
+        if (sk->listening) return tcp_lready(sk->lh) ? 1 : 0;
         if (!sk->owns) return 4 | 0x10;
         int t = tcp_hready(sk->th);
         return ((t & 1) ? 1 : 0) | ((t & 2) ? 0x11 : 0) | (sk->shut_wr ? 0 : 4);
@@ -899,7 +944,7 @@ void lsyscall_c(struct regs *r) {
         uint64_t pp = (no == 262) ? a1 : a0;
         fs_dirent_t e;
         if (!user_str(pp, path, sizeof path)) { ret = -EFAULT; break; }
-        { int vk = virt_kind(path); if (vk) { char tb[96]; fill_stat((uint8_t *)st, vk < 4 ? 0020666 : 0100644, vk == 4 ? (uint64_t)virt_text(path, tb) : 0, 0x7000 + (uint64_t)vk); ret = 0; break; } }
+        { int vk = virt_kind(path); if (vk) { char tb[96]; fill_stat((uint8_t *)st, vk < 4 ? 0020666 : 0100444, vk == 4 ? (uint64_t)virt_text(path, tb) : 0, 0x7000 + (uint64_t)vk); ret = 0; break; } }
         if (lookup(lp, path, &e, NULL, NULL)) { stat_entry((uint8_t *)st, &e); ret = 0; } else ret = -ENOENT;
         break;
     }
@@ -1053,14 +1098,50 @@ void lsyscall_c(struct regs *r) {
         if (!sk) { ret = -88; break; }
         if (!sa_get(a1, a2, &ip, &port)) { ret = -EINVAL; break; }
         if (sk->type == 2 && port) { udp_sock_close(sk->udp); sk->udp = udp_sock_open(port); if (sk->udp < 0) { ret = -98; break; } }
+        if (sk->type == 1) sk->bport = port;
         ret = 0; break;
     }
-    case 50: case 43: case 288: ret = -95; break;                       /* listen, accept, accept4: not supported */
+    case 50: {                                                          /* listen(fd, backlog): TCP server socket */
+        lsock_t *sk = get_sock(lp, (int)a0);
+        if (!sk) { ret = -88; break; }
+        if (sk->type != 1 || sk->owns) { ret = -95; break; }
+        if (sk->listening) { ret = 0; break; }
+        if (!sk->bport) sk->bport = (uint16_t)(49152 + (ticks & 0x3FFF));
+        sk->lh = tcp_listen(sk->bport);
+        if (sk->lh < 0) { ret = -98; break; }                          /* EADDRINUSE */
+        sk->listening = true;
+        ret = 0; break;
+    }
+    case 43: case 288: {                                                /* accept(fd, addr, addrlen) / accept4(.., flags) */
+        lsock_t *sk = get_sock(lp, (int)a0);
+        if (!sk) { ret = -88; break; }
+        if (!sk->listening) { ret = -EINVAL; break; }
+        for (;;) {
+            net_poll();
+            uint32_t ip; uint16_t port;
+            int h = tcp_accept(sk->lh, &ip, &port, 0);
+            if (h >= 0) {
+                int fd = fd_alloc(lp);
+                lsock_t *ns = fd >= 0 ? kzalloc(sizeof *ns) : NULL;
+                if (!ns) { tcp_hclose(h); ret = fd < 0 ? -24 : -ENOMEM; break; }
+                ns->ref = 1; ns->type = 1; ns->udp = -1; ns->th = h; ns->owns = true; ns->connected = true; ns->rip = ip; ns->rport = port;
+                ns->nb = (no == 288 && (a3 & 0x800)) ? 1 : 0;
+                memset(&lp->fd[fd], 0, sizeof lp->fd[fd]);
+                lp->fd[fd].type = FD_SOCK; lp->fd[fd].sk = ns;
+                sa_put(a1, a2, ip, port);
+                ret = fd; break;
+            }
+            if (sk->nb) { ret = -EAGAIN_; break; }
+            if (sig_wants_handler(lp)) { ret = -4; break; }
+            sched_sleep_ms(2);
+        }
+        break;
+    }
     case 51: case 52: {                                                 /* getsockname, getpeername */
         lsock_t *sk = get_sock(lp, (int)a0);
         if (!sk) { ret = -88; break; }
         if (no == 52) { if (!sk->connected) { ret = -107; break; } sa_put(a1, a2, sk->rip, sk->rport); }
-        else sa_put(a1, a2, net.ip, sk->type == 2 ? udp_sock_port(sk->udp) : (sk->owns ? tcp_hport(sk->th) : 0));
+        else sa_put(a1, a2, net.ip, sk->type == 2 ? udp_sock_port(sk->udp) : (sk->owns ? tcp_hport(sk->th) : sk->bport));
         ret = 0; break;
     }
     case 54: ret = get_sock(lp, (int)a0) ? 0 : -88; break;              /* setsockopt: accepted, ignored */
@@ -1126,6 +1207,17 @@ void lsyscall_c(struct regs *r) {
         ret = -4; break;
     }
 
+    case 99: {                                                          /* sysinfo: free, uptime, htop-style tools */
+        if (!uok(a0, 112)) { ret = -EFAULT; break; }
+        uint64_t *si = (uint64_t *)a0;
+        memset(si, 0, 112);
+        si[0] = ticks / 100;
+        si[4] = mem_total_kb() * 1024; si[5] = mem_free_kb() * 1024;                 /* totalram, freeram (mem_unit = 1) */
+        *(uint16_t *)((uint8_t *)si + 80) = 1;                                       /* procs */
+        *(uint32_t *)((uint8_t *)si + 104) = 1;                                      /* mem_unit */
+        ret = 0;
+        break;
+    }
     case 140: {                                                         /* getpriority: kernel value is 20 - nice */
         int pr = sched_get_pri();
         ret = 20 - (pr > 0 ? -5 : pr < 0 ? 10 : 0);
