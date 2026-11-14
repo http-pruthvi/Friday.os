@@ -8,7 +8,7 @@ Linux programs (tests/linux/*.c, prebuilt into disk/BIN) that exercise fork/COW,
 Needs: qemu-system-x86_64, OVMF, mtools. Usage: python3 tests/run_tests.py [--keep] [name ...]
 Exit code 0 = everything passed.
 """
-import os, re, shutil, socket, subprocess, sys, tempfile, time
+import os, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IMG = os.path.join(ROOT, "build", "friday.img")
@@ -35,6 +35,8 @@ class Vm:
                "-drive", f"if=pflash,format=raw,readonly=on,file={CODE}", "-drive", f"if=pflash,format=raw,file={os.path.join(tmp, 'vars.fd')}",
                "-drive", f"format=raw,file={img}", "-nic", "user,model=e1000", "-serial", f"file:{self.serial}",
                "-monitor", f"unix:{mon},server,nowait"]
+        probe = socket.socket(); probe.bind(("127.0.0.1", 0)); self.fwd = probe.getsockname()[1]; probe.close()   # free host port forwarded to guest port 8080
+        cmd[cmd.index("user,model=e1000")] = f"user,model=e1000,hostfwd=tcp::{self.fwd}-:8080"
         self.p = subprocess.Popen(cmd)
         for _ in range(100):
             if os.path.exists(mon): break
@@ -94,8 +96,42 @@ CASES = [
     ("threads (thrlx)", "thrlx", PROMPT_DONE, ["counter=80000 (expect 80000)", "waiter woke"], 60),
     ("python", "python3 /BIN/HELLO.PY", PROMPT_DONE, ["Python 3.12", "sqrt(2) = 1.414214", "332833500"], 90),
     ("lua", "lua /BIN/FIB.LUA", PROMPT_DONE, ["fib(24) = 46368", "sorted: 2 5 8 11 14 16 19 22 25 28"], 60),
+    ("/proc and sysinfo", "busybox cat /proc/meminfo", PROMPT_DONE, ["MemTotal:", "MemFree:"], 40),
+    ("free (sysinfo syscall)", "busybox free", PROMPT_DONE, ["Mem:", "Swap:"], 40),
     ("job control", "sleep 2 &", r"Done \(exit 0\)  sleep", ["[1] "], 30),
 ]
+
+def host_get(vm, path, timeout=40):
+    return urllib.request.urlopen(f"http://127.0.0.1:{vm.fwd}{path}", timeout=timeout).read()
+
+def test_server_sockets(vm):
+    """srvlx listens on 8080 (listen/accept); the host connects through QEMU's port forward"""
+    problems = []
+    vm.type("srvlx\n")
+    if not vm.wait_for("srvlx: listening on 8080", 30): return ["server did not start"]
+    try:
+        small = host_get(vm, "/")
+        if b"hello from Friday OS" not in small: problems.append(f"unexpected reply {small[:40]!r}")
+        big = host_get(vm, "/big")
+        if big != bytes(ord("A") + (i * 7) % 26 for i in range(100000)): problems.append(f"100 KB response wrong ({len(big)} bytes)")
+        host_get(vm, "/third")
+    except Exception as e:
+        problems.append(f"host request failed: {e}")
+    if not vm.wait_for(r"srvlx: done", 30): problems.append("server did not finish 3 requests")
+    return problems
+
+def test_python_http_server(vm):
+    """Python's own http.server (socketserver + poll + threads) serving the FAT32 disk to the host"""
+    vm.type("python3 -m http.server 8080 &\n")
+    if not vm.wait_for("Serving HTTP on", 90): return ["http.server did not start"]
+    try:
+        page = host_get(vm, "/README.TXT", 60)
+        return [] if b"Welcome to Friday OS" in page else [f"unexpected content {page[:40]!r}"]
+    except Exception as e:
+        return [f"host request failed: {e}"]
+
+FUNC_CASES = [("server sockets (listen/accept, 100 KB reply)", test_server_sockets),
+              ("python http.server serves a file", test_python_http_server)]
 
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
@@ -119,6 +155,12 @@ def main():
             print(("PASS  " if not problems else "FAIL  ") + name)
             for p in problems: print("      " + p)
             if "--verbose" in sys.argv[1:]: print(out)
+        for name, fn in FUNC_CASES:
+            if args and not any(a in name for a in args): continue
+            problems = fn(vm)
+            results.append((name, problems))
+            print(("PASS  " if not problems else "FAIL  ") + name)
+            for p in problems: print("      " + p)
     finally:
         vm.close()
         if "--keep" in sys.argv[1:]: print("log kept in", tmp)

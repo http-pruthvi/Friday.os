@@ -461,7 +461,11 @@ int  tcp_send(const void *data, int len);              /* blocks until acknowled
 int  tcp_recv(void *buf, int max, int timeout_ms);     /* >0 bytes, 0 = peer closed, <0 timeout/reset */
 void tcp_close(void);
 /* handle API (net.c): up to 3 more connections at the same time, used by the Linux socket layer */
-int  tcp_open(uint32_t ip, uint16_t port, int timeout_ms);     /* handle 1..3 or -1 */
+int  tcp_open(uint32_t ip, uint16_t port, int timeout_ms);     /* handle 1..7 or -1 */
+int  tcp_listen(uint16_t port);                                /* listener handle or -1 (port in use / table full) */
+int  tcp_accept(int lh, uint32_t *ip, uint16_t *port, int timeout_ms);   /* connection handle (use tcp_hsend/hrecv/hclose) or -1 */
+int  tcp_lready(int lh);                                       /* a connection is waiting */
+void tcp_lclose(int lh);
 int  tcp_hsend(int h, const void *data, int len);
 int  tcp_hrecv(int h, void *buf, int max, int timeout_ms);
 void tcp_hclose(int h);

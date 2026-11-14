@@ -17,3 +17,6 @@ types commands into the Terminal through the QEMU monitor, mirrors the Terminal 
 The Linux test programs are in `tests/linux/*.c` (build: `gcc -O1 -static -o cowlx cowlx.c`; the binaries are checked in under
 `disk/BIN`). Add a case by appending to `CASES` in `run_tests.py`. Everything runs in QEMU only: this does not replace a
 VirtualBox / real-PC pass.
+
+Server sockets: `python3 -m http.server 8080 &` is also started and queried from the host. `srvlx` (tests/linux/srvlx.c) listens on port 8080 inside the VM; the test forwards a free host port to it
+(`hostfwd`) and fetches `/`, `/big` (100 KB, content checked) and one more page from the host.
