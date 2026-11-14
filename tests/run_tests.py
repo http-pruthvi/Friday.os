@@ -99,6 +99,8 @@ CASES = [
     ("/proc and sysinfo", "busybox cat /proc/meminfo", PROMPT_DONE, ["MemTotal:", "MemFree:"], 40),
     ("free (sysinfo syscall)", "busybox free", PROMPT_DONE, ["Mem:", "Swap:"], 40),
     ("epoll (eplx)", "eplx", PROMPT_DONE, ["idle=0", "ready=1 ev=1 data=abcd1234", "after_del=0", "eplx: PASS"], 40),
+    ("socketpair (unxlx)", "unxlx", PROMPT_DONE, ["epoll=1 got=echo:ping", "eof=0 child=0", "send/recv=3 again=-1", "unxlx: done"], 40),
+    ("python asyncio/socketpair", "python3 /BIN/AIO.PY", PROMPT_DONE, ["asyncio ok: 42"], 90),
     ("job control", "sleep 2 &", r"Done \(exit 0\)  sleep", ["[1] "], 30),
 ]
 
@@ -151,7 +153,7 @@ def main():
             if name == "selftest":
                 m = re.search(r"SELFTEST: (\d+)/(\d+) passed", out)
                 if m and m.group(1) != m.group(2): problems.append("self-test failures: " + ", ".join(re.findall(r"TEST (.*) \.\.\. FAIL", out)))
-            if re.search(r"(kernel panic|PANIC|Exception)", out): problems.append("kernel panic text in output")
+            if re.search(r"(kernel panic|PANIC|Exception #|EXCEPTION)", out): problems.append("kernel panic text in output")
             results.append((name, problems))
             print(("PASS  " if not problems else "FAIL  ") + name)
             for p in problems: print("      " + p)

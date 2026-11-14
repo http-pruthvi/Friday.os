@@ -17,7 +17,7 @@
 #define ERANGE  34
 #define ENOSYS  38
 
-enum { FD_FREE = 0, FD_OUT, FD_IN, FD_FILE, FD_DIR, FD_WFILE, FD_PIPE_R, FD_PIPE_W, FD_SOCK, FD_NULL, FD_ZERO, FD_RAND, FD_EPOLL };
+enum { FD_FREE = 0, FD_OUT, FD_IN, FD_FILE, FD_DIR, FD_WFILE, FD_PIPE_R, FD_PIPE_W, FD_SOCK, FD_NULL, FD_ZERO, FD_RAND, FD_EPOLL, FD_UPAIR };
 
 typedef struct {                          /* AF_INET socket; shared by dup/fork copies through ref */
     int ref, type, nb, udp;              /* type 1 = stream, 2 = datagram; udp = index in the net.c table */
@@ -32,8 +32,14 @@ typedef struct {                          /* anonymous pipe: ring buffer + refer
     int readers, writers;
 } pipe_t;
 
+typedef struct {                          /* socketpair(AF_UNIX): two ring buffers; ch[s] holds what side s wrote */
+    pipe_t ch[2];
+    int open[2]; bool wshut[2], nb[2];
+} upair_t;
+
 typedef struct {
     int type;
+    upair_t *up; int side;
     int *rc;                             /* shared by dup/fork copies of a file: buffer freed when it reaches 0 */
     pipe_t *pipe;
     uint8_t *data; uint64_t size, pos, cap;
@@ -277,6 +283,8 @@ static void fd_close(lfd_t *f) {
             if (f->sk->udp >= 0) udp_sock_close(f->sk->udp);
             kfree(f->sk);
         }
+    } else if (f->type == FD_UPAIR) {
+        if (--f->up->open[f->side] <= 0 && f->up->open[1 - f->side] <= 0) kfree(f->up);
     } else if (f->fc) {
         f->fc->ref--;
     } else if (f->type == FD_PIPE_R || f->type == FD_PIPE_W) {
@@ -295,6 +303,7 @@ static void fd_close(lfd_t *f) {
 /* dup/fork: a second descriptor for the same open file */
 static void fd_dup(lfd_t *dst, lfd_t *src) {
     if (src->type == FD_SOCK) src->sk->ref++;
+    else if (src->type == FD_UPAIR) src->up->open[src->side]++;
     else if (src->fc) src->fc->ref++;
     else if (src->type == FD_PIPE_R) src->pipe->readers++;
     else if (src->type == FD_PIPE_W) src->pipe->writers++;
@@ -371,6 +380,7 @@ static void stat_fd(uint8_t *st, const lfd_t *f) {
     if (f->type == FD_FILE || f->type == FD_WFILE) fill_stat(st, 0100644, f->size, f->ino);
     else if (f->type == FD_DIR) fill_stat(st, 0040755, 0, 1);
     else if (f->type == FD_PIPE_R || f->type == FD_PIPE_W) fill_stat(st, 0010600, 0, 2);
+    else if (f->type == FD_UPAIR) fill_stat(st, 0140777, 0, 4);
     else fill_stat(st, 0020620, 0, 3);
 }
 
@@ -575,6 +585,12 @@ static int fd_ready(lproc_t *lp, int fd) {
     switch (f->type) {
     case FD_IN: return (lp->tty->it != lp->tty->ih || lp->tty->eof) ? 1 : 0;
     case FD_OUT: return 4;
+    case FD_UPAIR: {
+        upair_t *u = f->up; int me = f->side, pe = 1 - me;
+        bool peer_gone = u->open[pe] <= 0 || u->wshut[pe];
+        return (u->ch[pe].h != u->ch[pe].t ? 1 : 0) | (peer_gone ? 0x10 : 0) |
+               (u->ch[me].h - u->ch[me].t < sizeof u->ch[me].buf ? 4 : 0) | (u->open[pe] <= 0 ? 8 : 0);
+    }
     case FD_PIPE_R: return (f->pipe->h != f->pipe->t ? 1 : 0) | (f->pipe->writers <= 0 ? 0x10 : 0);
     case FD_PIPE_W: return (f->pipe->h - f->pipe->t < sizeof f->pipe->buf ? 4 : 0) | (f->pipe->readers <= 0 ? 8 : 0);
     case FD_SOCK: {
@@ -696,6 +712,20 @@ static int64_t do_read(lproc_t *lp, int fd, uint64_t buf, uint64_t n) {
     if (f->type == FD_NULL) return 0;
     if (f->type == FD_ZERO) { memset((void *)buf, 0, n); return (int64_t)n; }
     if (f->type == FD_RAND) { for (uint64_t i = 0; i < n; i++) ((uint8_t *)buf)[i] = (uint8_t)(rng() >> 24); return (int64_t)n; }
+    if (f->type == FD_UPAIR) {
+        upair_t *u = f->up; int pe = 1 - f->side; pipe_t *p = &u->ch[pe];
+        for (;;) {
+            if (p->h != p->t) {
+                uint64_t i = 0;
+                while (i < n && p->h != p->t) { ((uint8_t *)buf)[i++] = p->buf[p->t % sizeof p->buf]; p->t++; }
+                return (int64_t)i;
+            }
+            if (u->open[pe] <= 0 || u->wshut[pe]) return 0;
+            if (u->nb[f->side]) return -11;                              /* EAGAIN */
+            if (sig_wants_handler(lp)) return -4;
+            sched_sleep_ms(10);
+        }
+    }
     if (f->type == FD_PIPE_R) {
         pipe_t *p = f->pipe;
         for (;;) {
@@ -726,6 +756,22 @@ static int64_t do_write(lproc_t *lp, int fd, uint64_t buf, uint64_t n) {
     if (f->type == FD_OUT) { tty_put(lp->tty, (const char *)buf, n); return (int64_t)n; }
     if (f->type == FD_SOCK) return sock_send(lp, f->sk, buf, n, 0, 0, false);
     if (f->type == FD_NULL || f->type == FD_ZERO || f->type == FD_RAND) return (int64_t)n;
+    if (f->type == FD_UPAIR) {
+        upair_t *u = f->up; int me = f->side; pipe_t *p = &u->ch[me];
+        uint64_t i = 0;
+        if (u->wshut[me]) return -32;
+        while (i < n) {
+            if (u->open[1 - me] <= 0) return i ? (int64_t)i : -32;       /* EPIPE */
+            if (p->h - p->t >= sizeof p->buf) {
+                if (u->nb[me]) return i ? (int64_t)i : -11;
+                if (sig_wants_handler(lp)) return i ? (int64_t)i : -4;
+                sched_sleep_ms(10); continue;
+            }
+            p->buf[p->h % sizeof p->buf] = ((const uint8_t *)buf)[i++];
+            p->h++;
+        }
+        return (int64_t)n;
+    }
     if (f->type == FD_PIPE_W) {
         pipe_t *p = f->pipe;
         uint64_t i = 0;
@@ -1094,7 +1140,26 @@ void lsyscall_c(struct regs *r) {
         sk->th = th; sk->owns = true; sk->connected = true; sk->rip = ip; sk->rport = port;
         ret = 0; break;
     }
+    case 53: {                                                          /* socketpair(domain, type, proto, sv[2]): AF_UNIX, stream semantics */
+        if (a0 != 1) { ret = -97; break; }
+        int ty = (int)(a1 & 0xF);
+        if (ty != 1 && ty != 2 && ty != 5) { ret = -94; break; }
+        if (!uok(a3, 8)) { ret = -EFAULT; break; }
+        int f0 = fd_alloc(lp);
+        if (f0 < 0) { ret = -24; break; }
+        lp->fd[f0].type = FD_UPAIR;                                     /* reserve so fd_alloc finds another */
+        int f1 = fd_alloc(lp);
+        upair_t *u = f1 >= 0 ? kzalloc(sizeof *u) : NULL;
+        if (!u) { lp->fd[f0].type = FD_FREE; ret = f1 < 0 ? -24 : -ENOMEM; break; }
+        u->open[0] = u->open[1] = 1;
+        u->nb[0] = u->nb[1] = (a1 & 0x800) != 0;
+        memset(&lp->fd[f0], 0, sizeof lp->fd[f0]); memset(&lp->fd[f1], 0, sizeof lp->fd[f1]);
+        lp->fd[f0].type = FD_UPAIR; lp->fd[f0].up = u; lp->fd[f0].side = 0;
+        lp->fd[f1].type = FD_UPAIR; lp->fd[f1].up = u; lp->fd[f1].side = 1;
+        ((int *)a3)[0] = f0; ((int *)a3)[1] = f1; ret = 0; break;
+    }
     case 44: {                                                          /* sendto(fd, buf, len, flags, addr, alen) */
+        if (a0 < MAXFD && lp->fd[a0].type == FD_UPAIR) { ret = do_write(lp, (int)a0, a1, a2); break; }
         lsock_t *sk = get_sock(lp, (int)a0);
         if (!sk) { ret = -88; break; }
         uint32_t ip = 0; uint16_t port = 0;
@@ -1102,11 +1167,25 @@ void lsyscall_c(struct regs *r) {
         ret = sock_send(lp, sk, a1, a2, ip, port, ha); break;
     }
     case 45: {                                                          /* recvfrom(fd, buf, len, flags, addr, alenp) */
+        if (a0 < MAXFD && lp->fd[a0].type == FD_UPAIR) {
+            if ((a3 & 0x40) && !(fd_ready(lp, (int)a0) & 0x11)) { ret = -11; break; }       /* MSG_DONTWAIT */
+            ret = do_read(lp, (int)a0, a1, a2); break;
+        }
         lsock_t *sk = get_sock(lp, (int)a0);
         if (!sk) { ret = -88; break; }
         ret = sock_recv(lp, sk, a1, a2, (int)a3, a4, a5); break;
     }
     case 46: case 47: {                                                 /* sendmsg / recvmsg: first iovec only for recv */
+        if (a0 < MAXFD && lp->fd[a0].type == FD_UPAIR) {
+            if (!uok(a1, 56)) { ret = -EFAULT; break; }
+            uint64_t *m = (uint64_t *)a1, iov = m[2], niov = m[3];
+            if (!uok(iov, niov * 16)) { ret = -EFAULT; break; }
+            const uint64_t *v = (const uint64_t *)iov;
+            if (no == 47) { ret = niov ? do_read(lp, (int)a0, v[0], v[1]) : 0; if (ret >= 0) m[5] = 0; break; }
+            int64_t tot = 0;
+            for (uint64_t i = 0; i < niov; i++) { int64_t k = do_write(lp, (int)a0, v[2 * i], v[2 * i + 1]); if (k < 0) { if (!tot) tot = k; break; } tot += k; }
+            ret = tot; break;
+        }
         lsock_t *sk = get_sock(lp, (int)a0);
         if (!sk) { ret = -88; break; }
         if (!uok(a1, 56)) { ret = -EFAULT; break; }
@@ -1140,6 +1219,7 @@ void lsyscall_c(struct regs *r) {
         ret = done; break;
     }
     case 48: {                                                          /* shutdown */
+        if (a0 < MAXFD && lp->fd[a0].type == FD_UPAIR) { if (a1 == 1 || a1 == 2) lp->fd[a0].up->wshut[lp->fd[a0].side] = true; ret = 0; break; }
         lsock_t *sk = get_sock(lp, (int)a0);
         if (!sk) { ret = -88; break; }
         if (a1 == 1 || a1 == 2) sk->shut_wr = true;
@@ -1191,16 +1271,20 @@ void lsyscall_c(struct regs *r) {
         break;
     }
     case 51: case 52: {                                                 /* getsockname, getpeername */
+        if (a0 < MAXFD && lp->fd[a0].type == FD_UPAIR) {                /* unnamed AF_UNIX socket: sockaddr_un with no path */
+            if (a1 && a2 && uok(a2, 4) && uok(a1, 2)) { *(uint16_t *)a1 = 1; *(uint32_t *)a2 = 2; }
+            ret = 0; break;
+        }
         lsock_t *sk = get_sock(lp, (int)a0);
         if (!sk) { ret = -88; break; }
         if (no == 52) { if (!sk->connected) { ret = -107; break; } sa_put(a1, a2, sk->rip, sk->rport); }
         else sa_put(a1, a2, net.ip, sk->type == 2 ? udp_sock_port(sk->udp) : (sk->owns ? tcp_hport(sk->th) : sk->bport));
         ret = 0; break;
     }
-    case 54: ret = get_sock(lp, (int)a0) ? 0 : -88; break;              /* setsockopt: accepted, ignored */
+    case 54: ret = (get_sock(lp, (int)a0) || (a0 < MAXFD && lp->fd[a0].type == FD_UPAIR)) ? 0 : -88; break;              /* setsockopt: accepted, ignored */
     case 55: {                                                          /* getsockopt: everything reads as 0 (SO_ERROR = no error) */
-        if (!get_sock(lp, (int)a0)) { ret = -88; break; }
-        if (a3 && a4 && uok(a4, 4) && uok(a3, 4)) { *(int *)a3 = (a1 == 1 && a2 == 3) ? 65536 : 0; *(uint32_t *)a4 = 4; }
+        if (!get_sock(lp, (int)a0) && !(a0 < MAXFD && lp->fd[a0].type == FD_UPAIR)) { ret = -88; break; }
+        if (a3 && a4 && uok(a4, 4) && uok(a3, 4)) { *(int *)a3 = (a1 == 1 && a2 == 3) ? (a0 < MAXFD && lp->fd[a0].type == FD_UPAIR ? 1 : 65536) : 0; *(uint32_t *)a4 = 4; }
         ret = 0; break;
     }
     case 9: {                                                           /* mmap(addr, len, prot, flags, fd, off) */
@@ -1357,6 +1441,13 @@ void lsyscall_c(struct regs *r) {
         ret = (int64_t)lp->brk; break;
     }
     case 16: {                                                          /* ioctl */
+        if (a0 < MAXFD && lp->fd[a0].type == FD_UPAIR && uok(a2, 4)) {
+            upair_t *u = lp->fd[a0].up; int sd = lp->fd[a0].side;
+            if (a1 == 0x5421) { u->nb[sd] = *(int *)a2 != 0; ret = 0; }
+            else if (a1 == 0x541B) { *(int *)a2 = (int)(u->ch[1 - sd].h - u->ch[1 - sd].t); ret = 0; }
+            else ret = -ENOTTY;
+            break;
+        }
         if (a0 < MAXFD && lp->fd[a0].type == FD_SOCK) {
             lsock_t *sk = lp->fd[a0].sk;
             if (a1 == 0x5421 && uok(a2, 4)) { sk->nb = *(int *)a2 != 0; ret = 0; }
@@ -1402,8 +1493,9 @@ void lsyscall_c(struct regs *r) {
         if (dst != src) { if (lp->fd[dst].type) fd_close(&lp->fd[dst]); fd_dup(&lp->fd[dst], &lp->fd[src]); }
         ret = dst; break;
     }
-    case 72: ret = (a1 == 0 || a1 == 1030) ? ({ int d = fd_alloc(lp); if (d >= 0 && a0 < MAXFD && lp->fd[a0].type) fd_dup(&lp->fd[d], &lp->fd[a0]); d; }) : (a1 == 3 ? 2 | ((a0 < MAXFD && lp->fd[a0].type == FD_SOCK && lp->fd[a0].sk->nb) ? 0x800 : 0) :
-        (a1 == 4 && a0 < MAXFD && lp->fd[a0].type == FD_SOCK) ? ({ lp->fd[a0].sk->nb = (a2 & 0x800) != 0; 0; }) : 0); break;
+    case 72: ret = (a1 == 0 || a1 == 1030) ? ({ int d = fd_alloc(lp); if (d >= 0 && a0 < MAXFD && lp->fd[a0].type) fd_dup(&lp->fd[d], &lp->fd[a0]); d; }) : (a1 == 3 ? 2 | ((a0 < MAXFD && ((lp->fd[a0].type == FD_SOCK && lp->fd[a0].sk->nb) || (lp->fd[a0].type == FD_UPAIR && lp->fd[a0].up->nb[lp->fd[a0].side]))) ? 0x800 : 0) :
+        (a1 == 4 && a0 < MAXFD && lp->fd[a0].type == FD_SOCK) ? ({ lp->fd[a0].sk->nb = (a2 & 0x800) != 0; 0; }) :
+        (a1 == 4 && a0 < MAXFD && lp->fd[a0].type == FD_UPAIR) ? ({ lp->fd[a0].up->nb[lp->fd[a0].side] = (a2 & 0x800) != 0; 0; }) : 0); break;
     case 35: case 230: {                                                /* nanosleep, clock_nanosleep */
         uint64_t req = no == 35 ? a0 : a2;
         if (no == 230 && (a1 & 1)) { ret = 0; break; }                  /* absolute deadlines: not supported, return at once */
@@ -1412,6 +1504,10 @@ void lsyscall_c(struct regs *r) {
             while (ms > 0 && !sig_wants_handler(lp)) { uint64_t st = ms > 10 ? 10 : ms; sched_sleep_ms(st); ms -= st; }
             if (ms > 0) { ret = -4; break; }
         }
+        ret = 0; break;
+    }
+    case 229: {                                                         /* clock_getres: timers tick at 100 Hz */
+        if (a1) { if (!uok(a1, 16)) { ret = -EFAULT; break; } ((uint64_t *)a1)[0] = 0; ((uint64_t *)a1)[1] = 10000000ULL; }
         ret = 0; break;
     }
     case 228: case 96: case 201: {                                      /* clock_gettime, gettimeofday, time */

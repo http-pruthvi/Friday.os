@@ -104,7 +104,7 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | Linux GUI path (syscalls 500-503 + SDK) | [x] | Q | custom, not X11 |
 | Package store (Packages app) | [x] | Q | real package downloads over internet untested |
 | Real job control (setpgid, tcsetpgrp, SIGTSTP) | [~] | Q | Terminal-level job control done (Ctrl+Z, jobs, fg, bg, `&`, kill %N). Not POSIX process groups: ash inside still says "job control turned off" |
-| epoll, timed futex, listen/accept, AF_UNIX, /proc | [~] | Q | listen/accept done, /proc (meminfo, uptime, cpuinfo, version, loadavg, self/status, self/cmdline, sys/kernel/*) + sysinfo done. epoll done (create/ctl/wait, level-triggered, 32 fds per epoll, no EPOLLET/ONESHOT; test eplx). AF_UNIX still missing |
+| epoll, timed futex, listen/accept, AF_UNIX, /proc | [~] | Q | listen/accept done, /proc (meminfo, uptime, cpuinfo, version, loadavg, self/status, self/cmdline, sys/kernel/*) + sysinfo done. epoll done (create/ctl/wait, level-triggered, 32 fds per epoll, no EPOLLET/ONESHOT; test eplx). socketpair(AF_UNIX) done (stream semantics; Python asyncio runs). Named AF_UNIX sockets (bind/connect by path), SCM_RIGHTS and datagram boundaries still missing |
 | X11 / Wayland / SDL backend | [ ] | - | needed for GTK/Qt apps |
 | Chrome / Firefox | [ ] | - | level C |
 | Windows apps (PE loader + Win32 shim) | [ ] | - | level D, research only |
@@ -169,6 +169,9 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-14 - socketpair (AF_UNIX) + clock_getres
+- Done: socketpair (53) with two 16 KiB rings, blocking and non-blocking, EOF/EPIPE when the peer closes, shutdown(WR), dup/fork sharing, poll/select/epoll readiness, sendto/recvfrom/sendmsg/recvmsg on it, FIONBIO/FIONREAD, getsockname, SO_TYPE; clock_getres (229, 10 ms). Python asyncio (event loop self-pipe + streams over a socketpair) now runs. Tests unxlx and AIO.PY added; test runner no longer flags the word "Exception" in program output as a kernel panic. 15/15 pass in QEMU.
+- NOT done/verified: socket(AF_UNIX)+bind/connect/listen by path, datagram message boundaries (SOCK_DGRAM behaves as a stream), SCM_RIGHTS fd passing, VirtualBox.
 ### 2026-11-14 - epoll
 - Done: epoll_create/create1, epoll_ctl (ADD/MOD/DEL), epoll_wait/pwait in lsys.c; level-triggered; reuses fd_ready/wait_ready so pipes, sockets, listeners work. Test eplx added (13/13 tests pass in QEMU).
 - NOT done/verified: EPOLLET/EPOLLONESHOT, nested epoll, more than 32 fds per epoll, VirtualBox.
