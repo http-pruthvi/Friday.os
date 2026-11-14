@@ -98,6 +98,7 @@ CASES = [
     ("lua", "lua /BIN/FIB.LUA", PROMPT_DONE, ["fib(24) = 46368", "sorted: 2 5 8 11 14 16 19 22 25 28"], 60),
     ("/proc and sysinfo", "busybox cat /proc/meminfo", PROMPT_DONE, ["MemTotal:", "MemFree:"], 40),
     ("free (sysinfo syscall)", "busybox free", PROMPT_DONE, ["Mem:", "Swap:"], 40),
+    ("epoll (eplx)", "eplx", PROMPT_DONE, ["idle=0", "ready=1 ev=1 data=abcd1234", "after_del=0", "eplx: PASS"], 40),
     ("job control", "sleep 2 &", r"Done \(exit 0\)  sleep", ["[1] "], 30),
 ]
 

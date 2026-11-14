@@ -17,7 +17,7 @@
 #define ERANGE  34
 #define ENOSYS  38
 
-enum { FD_FREE = 0, FD_OUT, FD_IN, FD_FILE, FD_DIR, FD_WFILE, FD_PIPE_R, FD_PIPE_W, FD_SOCK, FD_NULL, FD_ZERO, FD_RAND };
+enum { FD_FREE = 0, FD_OUT, FD_IN, FD_FILE, FD_DIR, FD_WFILE, FD_PIPE_R, FD_PIPE_W, FD_SOCK, FD_NULL, FD_ZERO, FD_RAND, FD_EPOLL };
 
 typedef struct {                          /* AF_INET socket; shared by dup/fork copies through ref */
     int ref, type, nb, udp;              /* type 1 = stream, 2 = datagram; udp = index in the net.c table */
@@ -633,6 +633,26 @@ static int scan_select(lproc_t *lp, void *ctx) {
     return cnt;
 }
 
+/* ---- epoll: level-triggered. The interest list (32 entries) lives in the epoll fd's data buffer ---- */
+#define EP_MAX 32
+typedef struct { int fd; uint32_t ev; uint64_t data; } epent_t;
+struct epctx { epent_t *e; uint8_t *out; int max; };
+static int scan_epoll(lproc_t *lp, void *ctx) {
+    struct epctx *c = ctx;
+    int cnt = 0;
+    for (int i = 0; i < EP_MAX && cnt < c->max; i++) {
+        if (c->e[i].fd < 0) continue;
+        int r = fd_ready(lp, c->e[i].fd);
+        if (r & 0x20) continue;                                     /* closed behind our back */
+        uint32_t rv = (uint32_t)r & (c->e[i].ev | 0x18);            /* POLLIN/OUT bits equal EPOLLIN/OUT; ERR and HUP are always reported */
+        if (!rv) continue;
+        uint8_t *o = c->out + (size_t)cnt * 12;                     /* struct epoll_event is packed on x86-64: u32 events, u64 data */
+        memcpy(o, &rv, 4); memcpy(o + 4, &c->e[i].data, 8);
+        cnt++;
+    }
+    return cnt;
+}
+
 static int64_t do_poll(lproc_t *lp, uint64_t fds, uint64_t n, int64_t tmo) {
     if (n > 1024 || !uok(fds, n * 8)) return -EFAULT;
     struct { uint8_t *p; uint64_t n; } c = { (uint8_t *)fds, n };
@@ -975,6 +995,39 @@ void lsyscall_c(struct regs *r) {
             if ((uint64_t)k < iov[2 * i + 1]) break;
         }
         ret = tot; break;
+    }
+    case 213: case 291: {                                               /* epoll_create / epoll_create1 */
+        int fd = fd_alloc(lp);
+        if (fd < 0) { ret = -24; break; }
+        epent_t *e = kmalloc(sizeof(epent_t) * EP_MAX);
+        int *rc = kzalloc(sizeof(int));
+        if (!e || !rc) { kfree(e); kfree(rc); ret = -ENOMEM; break; }
+        for (int i = 0; i < EP_MAX; i++) e[i].fd = -1;
+        memset(&lp->fd[fd], 0, sizeof lp->fd[fd]);
+        lp->fd[fd].type = FD_EPOLL; lp->fd[fd].data = (uint8_t *)e; lp->fd[fd].rc = rc; *rc = 1;
+        ret = fd; break;
+    }
+    case 233: {                                                         /* epoll_ctl(epfd, op, fd, event*) */
+        if (a0 >= MAXFD || lp->fd[a0].type != FD_EPOLL) { ret = -EBADF; break; }
+        if (a2 >= MAXFD || !lp->fd[a2].type || a2 == a0) { ret = -EBADF; break; }
+        epent_t *e = (epent_t *)lp->fd[a0].data;
+        int idx = -1, freeslot = -1;
+        for (int i = 0; i < EP_MAX; i++) { if (e[i].fd == (int)a2) idx = i; if (e[i].fd < 0 && freeslot < 0) freeslot = i; }
+        if (a1 == 2) { if (idx < 0) { ret = -ENOENT; break; } e[idx].fd = -1; ret = 0; break; }
+        if (!uok(a3, 12)) { ret = -EFAULT; break; }
+        if (a1 == 1) { if (idx >= 0) { ret = -17; break; } if (freeslot < 0) { ret = -28; break; } idx = freeslot; }       /* EEXIST / ENOSPC */
+        else if (a1 == 3) { if (idx < 0) { ret = -ENOENT; break; } }
+        else { ret = -EINVAL; break; }
+        e[idx].fd = (int)a2; memcpy(&e[idx].ev, (const void *)a3, 4); memcpy(&e[idx].data, (const uint8_t *)a3 + 4, 8);
+        ret = 0; break;
+    }
+    case 232: case 281: {                                               /* epoll_wait / epoll_pwait(epfd, events*, max, timeout_ms) */
+        if (a0 >= MAXFD || lp->fd[a0].type != FD_EPOLL) { ret = -EBADF; break; }
+        int mx = (int)a2;
+        if (mx <= 0 || !uok(a1, (uint64_t)mx * 12)) { ret = mx <= 0 ? -EINVAL : -EFAULT; break; }
+        struct epctx c = { (epent_t *)lp->fd[a0].data, (uint8_t *)a1, mx };
+        ret = wait_ready(lp, (int)a3, scan_epoll, &c);
+        break;
     }
     case 7: ret = do_poll(lp, a0, a1, (int)a2); break;
     case 271: {                                                         /* ppoll(fds, n, timespec*, sigmask) */
