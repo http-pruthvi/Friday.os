@@ -170,6 +170,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-15 - HTTP keep-alive, Music resize
+- Done: the kernel HTTP client now speaks HTTP/1.1 and keeps the connection (also TLS) open for the next request to the same host:port within 10 s; it only reuses when the reply length is known (Content-Length or chunked) and the server did not send Connection: close; stale connections fall back to a fresh one. Terminal wget prints "(kept-alive connection)". Test: a host HTTP/1.1 server counts TCP connections: 5 requests (plain, plain, chunked, Connection: close, plain) use exactly 2. Music window is resizable (visualiser, progress bar, volume slider and track list follow; verified by dragging the corner in QEMU). Paint already had resize. 18/18 tests pass in QEMU.
+- NOT verified: keep-alive over TLS against a real server, the Browser app fetching many resources through it (uses the same function, not separately exercised), VirtualBox.
+
 ### 2026-11-15 - Files: search across subfolders; TLS verification test
 - Done: typing in Files now searches the current folder and every subfolder (depth <= 4, 64 folders, 128 hits); hits show "in <folder>"; Open/Enter/Delete act on the hit's real folder (files open in their app with the right directory, folders navigate there). QEMU-tested: "adam" finds PICS/ADAM7.PNG and Enter opens it in Photos (screenshot checked). New test: TLS verification ON against a private CA (RSA + ECDSA leaves, SHA-384 suites, wrong-name cert refused), 17/17 pass.
 - NOT verified: deleting a hit inside a subfolder, entering a folder hit that is nested two levels deep (code path written, not exercised), VirtualBox.

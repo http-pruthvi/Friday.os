@@ -615,26 +615,79 @@ int http_get(const char *host, uint16_t port, const char *path, char *body, int 
     return http_get_ex(host, port, path, body, max, status, false);
 }
 
-int http_get_ex(const char *host, uint16_t port, const char *path, char *body, int max, int *status, bool tls) {
-    uint32_t ip;
-    *status = 0; http_location[0] = 0;
-    if (!net_resolve(host, &ip)) return -1;
-    if (!tcp_connect(ip, port, 4000)) return -2;
-    char req[400];
-    ksnprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: FridayOS/0.5\r\nAccept: text/html,*/*\r\nConnection: close\r\n\r\n", path, host);
-    if (tls && !tls_connect(host, 8000)) { tcp_close(); return -5; }
-    if ((tls ? tls_send(req, (int)kstrlen(req)) : tcp_send(req, (int)kstrlen(req))) < 0) { if (tls) tls_close(); tcp_close(); return -3; }
-    int n = 0;
+/* HTTP keep-alive: the connection of the last request stays open (slot 0) and is reused when the next request goes to the same
+ * host:port:scheme within 10 s. A reply is only trusted to leave the connection open when its end is known (Content-Length or
+ * chunked) and the server did not say "Connection: close". */
+static struct { bool open; bool tls; uint16_t port; char host[48]; uint64_t last; } ka;
+static void ka_drop(void) {
+    if (!ka.open) return;
+    if (ka.tls) tls_close();
+    tcp_close();
+    ka.open = false;
+}
+int http_keepalive_reused;                                       /* statistics for tests / the Terminal */
+
+static int find_hdr_end(const char *b, int n) {
+    for (int i = 0; i + 3 < n; i++) if (b[i] == '\r' && b[i + 1] == '\n' && b[i + 2] == '\r' && b[i + 3] == '\n') return i + 4;
+    return -1;
+}
+
+/* Send the request and read one response into body. Returns bytes read (>=0, raw incl. headers) or -3 on a send failure.
+ * *reusable tells whether the connection can serve another request. */
+static int http_exchange(bool tls, const char *req, char *body, int max, bool *reusable) {
+    *reusable = false;
+    if ((tls ? tls_send(req, (int)kstrlen(req)) : tcp_send(req, (int)kstrlen(req))) < 0) return -3;
+    int n = 0, off = -1;
+    long clen = -1; bool chunked = false, closing = false;
     for (;;) {
         int r = tls ? tls_recv(body + n, max - 1 - n, 5000) : tcp_recv(body + n, max - 1 - n, 5000);
         if (r <= 0) break;
         n += r;
         if (n >= max - 1) break;
+        if (off < 0 && n >= 12) {
+            body[n] = 0;
+            off = find_hdr_end(body, n);
+            if (off >= 0) {
+                char val[40];
+                int st = (body[9] - '0') * 100 + (body[10] - '0') * 10 + (body[11] - '0');
+                if (hdr_has(body, off, "content-length", val, sizeof val)) { clen = 0; for (int i = 0; val[i] >= '0' && val[i] <= '9'; i++) clen = clen * 10 + (val[i] - '0'); }
+                chunked = hdr_has(body, off, "transfer-encoding", val, sizeof val) && val[0] && (val[0] | 32) == 'c';
+                closing = hdr_has(body, off, "connection", val, sizeof val) && (val[0] | 32) == 'c';
+                if (body[7] == '0' && !hdr_has(body, off, "connection", val, sizeof val)) closing = true;          /* HTTP/1.0 without keep-alive */
+                if (st == 204 || st == 304 || (st >= 100 && st < 200)) clen = 0;
+            }
+        }
+        if (off >= 0) {                                              /* is the message complete? */
+            if (chunked) { if (n - off >= 5 && !kstrncmp(body + n - 5, "0\r\n\r\n", 5)) { *reusable = !closing; break; } }
+            else if (clen >= 0 && n - off >= clen) { *reusable = !closing; break; }
+        }
     }
-    if (tls) tls_close();
-    tcp_close();
+    return n;
+}
+
+int http_get_ex(const char *host, uint16_t port, const char *path, char *body, int max, int *status, bool tls) {
+    uint32_t ip;
+    *status = 0; http_location[0] = 0;
+    char req[400];
+    ksnprintf(req, sizeof req, "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: FridayOS/0.5\r\nAccept: text/html,*/*\r\nConnection: keep-alive\r\n\r\n", path, host);
+    bool reuse = ka.open && ka.tls == tls && ka.port == port && !kstrcmp(ka.host, host) && ticks - ka.last < 1000 && tcp_busy();
+    if (!reuse) ka_drop();
+    int n = -3; bool keep = false;
+    if (reuse) {                                                     /* a stale connection (server timed out) shows up as an empty or failed exchange */
+        n = http_exchange(tls, req, body, max, &keep);
+        if (n <= 0) { ka_drop(); n = -3; reuse = false; } else http_keepalive_reused++;
+    }
+    if (!reuse) {
+        if (!net_resolve(host, &ip)) return -1;
+        if (!tcp_connect(ip, port, 4000)) return -2;
+        if (tls && !tls_connect(host, 8000)) { tcp_close(); return -5; }
+        ka.open = true; ka.tls = tls; ka.port = port; ka.last = ticks; kstrcpy_n(ka.host, host, sizeof ka.host);
+        n = http_exchange(tls, req, body, max, &keep);
+        if (n == -3) { ka_drop(); return -3; }
+    }
+    if (keep) ka.last = ticks; else ka_drop();
     body[n] = 0;
-    if (n < 12 || body[0] != 'H') return -4;
+    if (n < 12 || body[0] != 'H') { ka_drop(); return -4; }
     *status = (body[9] - '0') * 100 + (body[10] - '0') * 10 + (body[11] - '0');
     int off = -1;
     for (int i = 0; i + 3 < n; i++) if (body[i] == '\r' && body[i + 1] == '\n' && body[i + 2] == '\r' && body[i + 3] == '\n') { off = i + 4; break; }

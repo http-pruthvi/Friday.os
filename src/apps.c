@@ -284,10 +284,12 @@ static void t_exec(term_t *t) {
         kstrcpy_n(path, *u ? u : "/", sizeof path);
         int status;
         t_puts(t, "fetching...\n");
+        extern int http_keepalive_reused;
+        int reused0 = http_keepalive_reused;
         int n = http_get_ex(host, port, path, page, sizeof page, &status, use_tls);
         if (n < 0) { ksnprintf(out, sizeof out, "failed (%d)%s%s\n", n, use_tls && tls_err[0] ? ": " : "", use_tls ? tls_err : ""); t_puts(t, out); }
         else {
-            ksnprintf(out, sizeof out, "HTTP %d, %d bytes\n", status, n); t_puts(t, out);
+            ksnprintf(out, sizeof out, "HTTP %d, %d bytes%s\n", status, n, http_keepalive_reused != reused0 ? " (kept-alive connection)" : ""); t_puts(t, out);
             if (fname[0] && fs_ready()) {
                 bool ok = fs_write_file(fs_root(), fname, page, (uint32_t)n);
                 t_puts(t, ok ? "saved to disk\n" : "save failed\n");
