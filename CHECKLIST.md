@@ -35,7 +35,7 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | APIC / IOAPIC / HPET | [ ] | - | needed for multi-core |
 | SMP (multi-core) | [ ] | - | one CPU used |
 | Process priorities, power saving | [~] | Q | Priorities done (Low/Normal/High, weighted scheduler, Tasks click, setpriority). Power saving (idle hlt, CPU freq) still open |
-| Panic screen / crash dumps / kernel debugger | [~] | Q | full-screen panic (exception name, RIP, regs, stack, R = restart) done 2026-11-13; kernel debugger and crash dump to disk still missing |
+| Panic screen / crash dumps / kernel debugger | [~] | Q | full-screen panic (exception name, RIP, regs, stack, R = restart) done 2026-11-13; crash report with backtrace + function names (KSYMS.TXT), S saves /CRASH.TXT, Terminal `crashlog`/`ksym` done 2026-11-15; interactive kernel debugger still missing |
 | BIOS (legacy) boot | [ ] | - | UEFI only |
 
 ## 2. Storage / filesystem
@@ -170,6 +170,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-15 - Crash dump + backtrace
+- Done: panic screen shows reason, kernel text range, rbp-chain backtrace; report also to serial; S saves /CRASH.TXT; build makes /KSYMS.TXT (nm); Terminal `ksym ADDR` and `crashlog [full|clear]` resolve names.
+- Verified (QEMU): `crash pf` and `crash msg`, backtrace matches addr2line, CRASH.TXT saved and read back, ksym output; make test 18/18.
+- NOT verified: saving when the disk driver itself is the crash source, user-mode/SMP crashes, VirtualBox. No general-register dump in the file; no interactive debugger (breakpoints/step).
 ### 2026-11-15 - Terminal tabs and split view
 - Done: the Terminal window holds up to 4 shells. Tab bar with Shell N tabs, x to close, + to add, Split/Merge button; split shows two shells side by side (click a pane to focus). Keyboard: Ctrl+Shift+T new tab, W close, D split/merge, N next tab or pane. Each shell has its own jobs, running program and size (columns/rows follow its pane); background tabs keep running and polling. Closing the last tab closes the window. Verified in QEMU with screenshots (split, typing in both panes, closing a tab, keyboard shortcuts). 18/18 tests + host JPEG test pass.
 - NOT verified: window resize/maximize with tabs open (layout code runs, not looked at), a long-running program in a hidden tab, drag-to-reorder tabs (not implemented), tab titles show Shell N only, VirtualBox.

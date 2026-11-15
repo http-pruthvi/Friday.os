@@ -163,13 +163,45 @@ static void t_exec(term_t *t) {
         else if (!kstrcmp(k, "pf")) { volatile uint64_t *bad = (volatile uint64_t *)0xFFFF900000000000ULL; *bad = 1; }
         else if (!kstrcmp(k, "div")) __asm__ volatile ("xor %%ecx, %%ecx; mov $1, %%eax; xor %%edx, %%edx; div %%ecx" ::: "eax", "ecx", "edx");
         else __asm__ volatile ("ud2");
+    } else if (!kstrncmp(c, "ksym ", 5)) {                           /* ksym ADDR: which kernel function is that address in */
+        uint64_t v; char sy[96];
+        if (!ksym_parse(c + 5, &v)) t_puts(t, "usage: ksym 0xADDRESS\n");
+        else if (ksym_lookup(v, sy, sizeof sy)) { t_puts(t, sy); t_putc(t, '\n'); }
+        else t_puts(t, "no symbol (is /KSYMS.TXT on the disk?)\n");
+    } else if (!kstrcmp(c, "crashlog") || !kstrcmp(c, "crashlog clear") || !kstrcmp(c, "crashlog full")) {   /* the report the panic screen saved (S key), with function names */
+        fs_dirent_t e;
+        if (!fs_ready() || !fs_find(fs_root(), "CRASH.TXT", &e) || e.is_dir) t_puts(t, "no crash report (the panic screen saves one when you press S)\n");
+        else if (c[9] == 'c') { t_puts(t, fs_delete(fs_root(), "CRASH.TXT") ? "CRASH.TXT deleted\n" : "could not delete CRASH.TXT\n"); }
+        else {
+            char *rp = kmalloc(e.size + 1);
+            if (rp) {
+                int n = fs_read_file(e.cluster, e.size, rp, e.size);
+                if (n < 0) n = 0;
+                rp[n] = 0;
+                char ln[150]; int k = 0;
+                for (int i = 0; i <= n; i++) {
+                    if (i == n || rp[i] == '\n' || k >= (int)sizeof ln - 80) {
+                        ln[k] = 0;
+                        if (c[9] != 'f' && !kstrncmp(ln, "kernel log tail", 15)) { t_puts(t, "(kernel log tail left out: crashlog full)\n"); break; }
+                        const char *h = NULL;
+                        for (int q = 0; ln[q]; q++) if (ln[q] == '0' && ln[q + 1] == 'x' && ((ln[0] == ' ' && ln[1] == ' ' && (ln[2] == '#' || ln[2] == '?')) || !kstrncmp(ln, "rip ", 4))) { h = ln + q; break; }
+                        uint64_t v; char sy[80];
+                        if (h && ksym_parse(h, &v) && ksym_lookup(v, sy, sizeof sy)) { int l = (int)kstrlen(ln); ksnprintf(ln + l, sizeof ln - (size_t)l, "  %s", sy); }
+                        t_puts(t, ln); t_putc(t, '\n'); k = 0;
+                        if (i < n && rp[i] != '\n') ln[k++] = rp[i];
+                    } else ln[k++] = rp[i];
+                }
+                kfree(rp);
+            }
+        }
     } else if (!kstrcmp(c, "cache")) {
         unsigned h, m; disk_cache_stats(&h, &m);
         ksnprintf(out, sizeof out, "block cache: %u hits, %u misses (4 MiB, write-through)\n", h, m); t_puts(t, out);
     } else if (!kstrcmp(c, "help")) {
         t_puts(t, "Commands:\n");
         t_puts(t, "  cache     block cache statistics\n");
-        t_puts(t, "  crash [ud|pf|div|msg]   test the panic screen (stops the OS!)\n");
+        t_puts(t, "  crash [ud|pf|div|msg]   test the panic screen (stops the OS!); there press S to save /CRASH.TXT\n");
+        t_puts(t, "  crashlog [full|clear]   show the saved crash report with function names;  ksym 0xADDR   name an address\n");
         t_puts(t, "  jobs|fg|bg|kill %N   job control (Ctrl+Z stops a program, NAME & runs it in the background)\n");
         t_puts(t, "  tabs: Ctrl+Shift+T new, W close, D split/merge, N next (or click the tab bar)\n");
         t_puts(t, "  help      this list\n");

@@ -14,7 +14,9 @@ SECTIONS
     . = 0xffffffff80000000;
 
     .text : {
+        __ktext_start = .;
         *(.text .text.*)
+        __ktext_end = .;
     } :text
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));

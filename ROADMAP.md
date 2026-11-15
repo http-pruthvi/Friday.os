@@ -108,7 +108,7 @@ Drivers: keyboard, PS/2 mouse, e1000, AC97, framebuffer (done); USB, Wi-Fi, Blue
 Networking: TCP/IP, DNS, DHCP, TLS client (done); IPv6, firewall, listen/accept server sockets, Wi-Fi: missing.
 User space: GUI, text browser, terminal, Linux compat (done); installer, package manager UI, accounts/login, clipboard, drag and drop, accessibility: missing.
 Apps: JavaScript-capable browser (biggest item), office/PDF viewer, video player, mail, calendar: missing.
-Dev/reliability: serial log (done); panic screen/crash dumps, kernel debugger, automatic tests/CI, BIOS boot, secure boot: missing.
+Dev/reliability: serial log (done); panic screen + crash dump/backtrace (done), kernel debugger (interactive: missing), automatic tests/CI, BIOS boot, secure boot: missing.
 Goal-based order: real PC -> USB, ACPI, NVMe first; apps -> sockets, GUI path, JavaScript browser; learning/final-year project -> polish, tests, documentation.
 
 Working mode: build the Remaining list above one item at a time, in order.
