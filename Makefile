@@ -5,7 +5,7 @@ NASM    := nasm
 CFLAGS  := -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector \
            -fno-stack-check -fno-lto -fno-PIC -fno-PIE -m64 -march=x86-64 \
            -mno-80387 -mno-mmx -mno-sse -mno-sse2 -mno-red-zone -mgeneral-regs-only \
-           -mcmodel=kernel -Ilimine -Isrc
+           -mcmodel=kernel -fno-omit-frame-pointer -Ilimine -Isrc
 LDFLAGS := -nostdlib -static -z max-page-size=0x1000 -T linker.ld
 
 UPROGS := build/user/hello.elf build/user/counter.elf build/user/spin.elf build/user/crash.elf
@@ -50,7 +50,10 @@ PART_START := 2048
 PART_SECT  := $(shell echo $$(( $(IMG_MB) * 2048 - 2048 - 2048 )))
 OFFSET     := $(shell echo $$(( $(PART_START) * 512 )))
 
-build/friday.img: build/kernel.elf limine.conf $(UPROGS) disk/README.TXT disk/CA.PEM disk/APPS.TXT disk/PKGS.TXT $(wildcard disk/PICS/*) $(wildcard disk/BIN/*) $(wildcard disk/LIB/*) $(shell find disk/PY disk/U -type f 2>/dev/null) $(wildcard disk/MUSIC/*.WAV) tools/mkgpt.py
+build/KSYMS.TXT: build/kernel.elf
+	nm -n build/kernel.elf | awk '$$2 == "T" || $$2 == "t" { print $$1, $$3 }' > $@
+
+build/friday.img: build/KSYMS.TXT build/kernel.elf limine.conf $(UPROGS) disk/README.TXT disk/CA.PEM disk/APPS.TXT disk/PKGS.TXT $(wildcard disk/PICS/*) $(wildcard disk/BIN/*) $(wildcard disk/LIB/*) $(shell find disk/PY disk/U -type f 2>/dev/null) $(wildcard disk/MUSIC/*.WAV) tools/mkgpt.py
 	dd if=/dev/zero of=$@ bs=1M count=$(IMG_MB) status=none
 	python3 tools/mkgpt.py $@ $(PART_START) $(PART_SECT)
 	mkfs.fat -F 32 --offset $(PART_START) $@ $$(( $(PART_SECT) / 2 )) >/dev/null
@@ -58,6 +61,7 @@ build/friday.img: build/kernel.elf limine.conf $(UPROGS) disk/README.TXT disk/CA
 	mcopy -i $@@@$(OFFSET) limine/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
 	mcopy -i $@@@$(OFFSET) limine.conf ::/limine.conf
 	mcopy -i $@@@$(OFFSET) build/kernel.elf ::/boot/kernel.elf
+	mcopy -i $@@@$(OFFSET) build/KSYMS.TXT ::/KSYMS.TXT
 	mcopy -i $@@@$(OFFSET) $(UPROGS) ::/BIN/
 	mcopy -i $@@@$(OFFSET) disk/BIN/* ::/BIN/
 	mcopy -i $@@@$(OFFSET) disk/README.TXT ::/README.TXT

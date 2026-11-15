@@ -118,6 +118,7 @@ void timer_irq_c(void) {
 }
 
 /* ---------------- exceptions ---------------- */
+extern uint64_t pf_rbp;
 struct exc_frame { uint64_t vec, err, rip, cs, rflags, rsp, ss; };
 
 void exception_handler(uint64_t vector, struct exc_frame *f) {
@@ -135,5 +136,6 @@ void exception_handler(uint64_t vector, struct exc_frame *f) {
         sched_exit_current();
     }
 
+    pf_rbp = *(uint64_t *)__builtin_frame_address(0);                  /* the faulting code's rbp, saved by our own prologue */
     panic_exc(vector, f->err, f->rip, f->cs, f->rflags, f->rsp, cr2);
 }
