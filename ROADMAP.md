@@ -35,7 +35,7 @@ media player is the *last* thing on the list, because it needs almost everything
 - [x] PNG + baseline JPEG decoding (Photos, Files); large JPEGs are downscaled while decoding
 - [x] Browser inline images (<img> PNG/JPEG over http/https/file, up to 8 per page, click-through links)
 - [x] Window resize (bottom-right grip) + maximize (green button) for Browser, Notepad, Photos
-- [x] Resize + maximize for Terminal (reflows to the window, TIOCGWINSZ follows) and Files; interlaced (Adam7) PNG; type-to-search filter in Files (done 2026-11-05, QEMU-tested with disk/PICS/ADAM7.PNG). [x] Resize for Paint (already) and Music (2026-11-15), [x] progressive JPEG (2026-11-15). [x] search across subfolders (2026-11-15)
+- [x] Resize + maximize for Terminal (reflows to the window, TIOCGWINSZ follows) and Files; interlaced (Adam7) PNG; type-to-search filter in Files (done 2026-11-05, QEMU-tested with disk/PICS/ADAM7.PNG). [x] Resize for Paint (already) and Music (2026-11-15), [x] progressive JPEG (2026-11-15). [x] search across subfolders (2026-11-15), [x] Terminal tabs + split view (2026-11-15), [x] HTTP keep-alive, TLS ChaCha20/AES-256, epoll, socketpair (2026-11-14/15)
 - USB stack (xHCI) so USB mouse/keyboard work on real PCs
 - Better UI toolkit: buttons, menus, text boxes, scrollbars, anti-aliased TTF fonts
 - Calculator, settings, clock/calendar, screensaver
@@ -73,7 +73,7 @@ media player is the *last* thing on the list, because it needs almost everything
 - [x] stdin/stdout via the Terminal, file read/write/dir listing on FAT32, malloc/time/uname/getrandom
 - [x] `fpkg get URL [NAME]` installs a static Linux program from the internet (http/https) into /BIN
 - [x] fork/execve/pipes/signals/threads (futex, clone), busybox sh
-- [x] real munmap (frees pages), mremap, sendfile (done 2026-11-05; tested bin/memlx: 20 x 64 MB mmap/munmap, mremap keeps data, sendfile to tty). [ ] demand paging (still eager), real POSIX job control (process groups, tcsetpgrp, SIGTSTP; Terminal-level Ctrl+Z/jobs/fg/bg/& done 2026-11-13, ash still says "job control turned off"), timed futex
+- [x] real munmap (frees pages), mremap, sendfile (done 2026-11-05; tested bin/memlx: 20 x 64 MB mmap/munmap, mremap keeps data, sendfile to tty). [x] demand paging (2026-11-13), [ ] real POSIX job control (process groups, tcsetpgrp, SIGTSTP; Terminal-level Ctrl+Z/jobs/fg/bg/& done 2026-11-13, ash still says "job control turned off"), timed futex
 - [x] dynamic linking (PT_INTERP + ld.so), Python 3.12, Lua, C++
 - [x] AF_INET sockets (TCP via the single stack connection, UDP table), real poll/ppoll/select, /dev/null|zero|urandom, /etc/resolv.conf|hosts|hostname|passwd (done 2026-11-04; tested: Python UDP echo + http.client in QEMU; getaddrinfo DNS names, epoll, listen/accept, /proc not yet)
 - [x] Linux GUI path v1 (done 2026-11-04): Friday window syscalls 500-503 (gui_open, gui_present XRGB32 buffer, gui_event key/mouse/close, gui_close) in src/gui.c; tested with bin/guilx in QEMU. SDK: sdk/friday_gui.h (header-only: window, pixels, lines, 8x16 text, events) + sdk/gdraw.c (dynamic glibc drawing app, bin/gdraw, verified in QEMU). Not yet: X11/Wayland protocol (needs AF_UNIX sockets), SDL/GTK backends, resize, shared-memory present
@@ -96,7 +96,7 @@ media player is the *last* thing on the list, because it needs almost everything
 3. ~~Async fpkg + Packages app + launcher icons~~ done (src/pkg.c; catalog /PKGS.TXT, installed registry /APPS.TXT, generated icons; busybox.net URL untested, TLS may fail on P-384 chains)
 4. ~~Speed pass 2~~ done (diff-flip + damage rects for window drags). Left: damage rects for window content updates, per-window blur cache, KVM-speed measurements on VirtualBox
 5. Demand paging (munmap, mremap, sendfile, COW fork done; Terminal job control done; demand paging for anonymous memory done 2026-11-13; POSIX job control still open)
-6. ~~Terminal+Files resize, Adam7 PNG, Files search~~ done; Paint resize done 2026-11-13; left: Music resize, progressive JPEG
+6. ~~Terminal+Files resize, Adam7 PNG, Files search~~ done; Paint resize done 2026-11-13; Music resize, progressive JPEG, subfolder search, Terminal tabs/split all done 2026-11-15
 7. Hardware: Intel HDA done (QEMU-verified only); left: USB (xHCI), APIC/multi-core, real-hardware test
 8. ~~TLS 1.3 / P-384 / PSS~~ done 2026-11-05 (QEMU vs openssl only)
 9. Windows app compatibility (PE loader + Win32 shim, e.g. Wine-style) - research item, very large
