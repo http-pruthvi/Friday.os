@@ -171,6 +171,7 @@ static void t_exec(term_t *t) {
         t_puts(t, "  cache     block cache statistics\n");
         t_puts(t, "  crash [ud|pf|div|msg]   test the panic screen (stops the OS!)\n");
         t_puts(t, "  jobs|fg|bg|kill %N   job control (Ctrl+Z stops a program, NAME & runs it in the background)\n");
+        t_puts(t, "  tabs: Ctrl+Shift+T new, W close, D split/merge, N next (or click the tab bar)\n");
         t_puts(t, "  help      this list\n");
         t_puts(t, "  clear     clear the screen\n");
         t_puts(t, "  ls        list the disk root folder\n");
@@ -574,29 +575,201 @@ static window_t *alloc_window(int x, int y, int w, int h, const char *title) {
     return win;
 }
 
-window_t *app_terminal(int x, int y) {
-    window_t *w = alloc_window(x, y, T_DCOLS * 8 + 2 * T_PAD + 2, T_DROWS * 16 + 2 * T_PAD + TITLE_H + 1, "Terminal");
-    if (!w) return NULL;
+/* ---- tabs and split view: the window owns up to T_TABS terminals; the old single-terminal callbacks are reused by
+ *      pointing w->priv (and a temporary w->w / w->h) at one of them while it draws, reads keys or polls ---- */
+#define T_TABS 4
+#define TB_H   24
+#define TAB_W  96
+typedef struct { term_t *t[T_TABS]; int n, pane[2], focus; bool split; } tabs_t;
+
+static term_t *term_new(void) {
     term_t *t = kzalloc(sizeof *t);
-    if (!t) { kfree(w); return NULL; }
+    if (!t) return NULL;
     t->cols = T_DCOLS; t->rows = T_DROWS;
     for (int r = 0; r < T_MAXR; r++)
         for (int c = 0; c < T_MAXC; c++) t->buf[r][c] = ' ';
-    w->priv = t;
-    w->resize = term_resize; w->minw = 300; w->minh = 160;
-    w->draw = term_draw;
-    w->key = term_key;
-    w->poll = term_poll;
-    w->destroy = term_destroy;
     t_puts(t, "Friday OS 0.5  -  type 'help' for commands\n");
     t_prompt(t);
+    return t;
+}
+
+static term_t *tw_first(window_t *w) { return ((tabs_t *)w->priv)->t[0]; }
+
+static int tw_focus_tab(const tabs_t *s) { return s->pane[s->split ? s->focus : 0]; }
+
+/* pixel rectangle of pane p inside the content area (below the tab bar) */
+static void tw_rect(const window_t *w, const tabs_t *s, int p, int *x, int *y, int *pw, int *ph) {
+    int cw = w->w - 2, ch = w->h - TITLE_H - 1;
+    *y = TB_H; *ph = ch - TB_H;
+    if (!s->split) { *x = 0; *pw = cw; return; }
+    int half = (cw - 2) / 2;
+    *x = p ? cw - half : 0; *pw = half;
+}
+
+static void tw_layout(window_t *w) {                    /* tell every terminal how many columns/rows it gets */
+    tabs_t *s = w->priv;
+    int ow = w->w, oh = w->h;
+    for (int i = 0; i < s->n; i++) {
+        int pw, ph, x, y, p = 0;
+        if (s->split && s->pane[1] == i) p = 1;
+        tw_rect(w, s, p, &x, &y, &pw, &ph);
+        w->priv = s->t[i];
+        term_resize(w, pw, ph);
+    }
+    w->priv = s; w->w = ow; w->h = oh;
+}
+
+static void tw_resize(window_t *w, int cw, int ch) { (void)cw; (void)ch; tw_layout(w); }
+
+static void tw_fix_panes(tabs_t *s) {
+    if (s->pane[0] >= s->n) s->pane[0] = 0;
+    if (!s->split || s->n < 2) { s->split = false; s->focus = 0; return; }
+    if (s->pane[1] >= s->n || s->pane[1] == s->pane[0]) s->pane[1] = (s->pane[0] + 1) % s->n;
+}
+
+static void tw_add(window_t *w) {
+    tabs_t *s = w->priv;
+    if (s->n >= T_TABS) return;
+    term_t *t = term_new();
+    if (!t) return;
+    s->t[s->n] = t;
+    int idx = s->n++;
+    if (s->split) { s->pane[s->focus] = idx; } else s->pane[0] = idx;
+    tw_fix_panes(s);
+    tw_layout(w);
+}
+
+static void tw_free_term(window_t *w, tabs_t *s, term_t *t) {
+    w->priv = t; term_destroy(w); w->priv = s;
+    kfree(t);
+}
+
+static void tw_close(window_t *w, int i) {
+    tabs_t *s = w->priv;
+    if (s->n <= 1) { w->close_req = true; return; }                     /* closing the last tab closes the window */
+    tw_free_term(w, s, s->t[i]);
+    for (int k = i; k + 1 < s->n; k++) s->t[k] = s->t[k + 1];
+    s->n--;
+    for (int p = 0; p < 2; p++) { if (s->pane[p] > i) s->pane[p]--; else if (s->pane[p] == i) s->pane[p] = i < s->n ? i : s->n - 1; }
+    tw_fix_panes(s);
+    tw_layout(w);
+}
+
+static void tw_toggle_split(window_t *w) {
+    tabs_t *s = w->priv;
+    if (s->split) { s->pane[0] = tw_focus_tab(s); s->split = false; s->focus = 0; }
+    else {
+        if (s->n < 2) tw_add(w);
+        if (s->n < 2) return;
+        s->split = true; s->focus = 0;
+        s->pane[1] = (s->pane[0] + 1) % s->n;
+    }
+    tw_fix_panes(s);
+    tw_layout(w);
+}
+
+static void tw_select(window_t *w, int i) {                        /* show tab i in the focused pane */
+    tabs_t *s = w->priv;
+    if (!s->split) { s->pane[0] = i; return; }
+    int f = s->focus;
+    if (s->pane[1 - f] == i) s->pane[1 - f] = s->pane[f];         /* already in the other pane: swap them */
+    s->pane[f] = i;
+    tw_layout(w);
+}
+
+static void tw_draw(window_t *w, int cx, int cy) {
+    tabs_t *s = w->priv;
+    int cw = w->w - 2;
+    gfx_fill_rect(cx, cy, cw, TB_H, 0x00181C25);
+    int shown[T_TABS] = {0};
+    shown[s->pane[0]] = 1; if (s->split) shown[s->pane[1]] = 2;
+    for (int i = 0; i < s->n; i++) {
+        int x = cx + 6 + i * TAB_W;
+        bool foc = i == tw_focus_tab(s);
+        gfx_rrect(x, cy + 3, TAB_W - 4, TB_H - 3, 6, foc ? 0x000F1218 : shown[i] ? 0x00262C38 : 0x00202531, 255);
+        char lb[24]; ksnprintf(lb, sizeof lb, "Shell %d", i + 1);
+        gfx_text(&font_sm, x + 10, cy + 8, lb, foc ? COL_CYAN : 0x00AEB6C4);
+        gfx_text(&font_sm, x + TAB_W - 22, cy + 8, "x", 0x00808896);
+    }
+    if (s->n < T_TABS) gfx_text(&font_ub, cx + 12 + s->n * TAB_W, cy + 5, "+", COL_CYAN);
+    gfx_text(&font_sm, cx + cw - 52, cy + 8, s->split ? "Merge" : "Split", COL_CYAN);
+    int ow = w->w, oh = w->h, rx[2], ry[2], rw[2], rh[2];
+    for (int p = 0; p < 2; p++) tw_rect(w, s, p, &rx[p], &ry[p], &rw[p], &rh[p]);      /* before w->w is temporarily changed */
+    for (int p = 0; p < (s->split ? 2 : 1); p++) {
+        int x = rx[p], y = ry[p], pw = rw[p], ph = rh[p];
+        w->priv = s->t[s->pane[p]]; w->w = pw + 2; w->h = ph + TITLE_H + 1;
+        term_draw(w, cx + x, cy + y);
+        if (s->split && p == s->focus) gfx_fill_rect(cx + x, cy + y, pw, 2, COL_CYAN);       /* focus marker */
+    }
+    w->priv = s; w->w = ow; w->h = oh;
+    if (s->split) { int x, y, pw, ph; tw_rect(w, s, 0, &x, &y, &pw, &ph); gfx_fill_rect(cx + x + pw, cy + TB_H, 2, ph, 0x002A3040); }
+}
+
+static void tw_key(window_t *w, int ch) {
+    tabs_t *s = w->priv;
+    if ((ch & KEY_CTRL) && kbd_shift_down()) {                          /* Ctrl+Shift+T / W / D / N: tab and split control */
+        int l = (ch & 0xFF) | 0x20;
+        if (l == 't') { tw_add(w); return; }
+        if (l == 'w') { tw_close(w, tw_focus_tab(s)); return; }
+        if (l == 'd') { tw_toggle_split(w); return; }
+        if (l == 'n') { if (s->split) s->focus ^= 1; else s->pane[0] = (s->pane[0] + 1) % s->n; return; }
+    }
+    w->priv = s->t[tw_focus_tab(s)];
+    term_key(w, ch);
+    w->priv = s;
+}
+
+static void tw_mouse(window_t *w, int lx, int ly, int buttons, int ev) {
+    tabs_t *s = w->priv;
+    if (ev != 1 || !(buttons & 1)) return;
+    int cw = w->w - 2;
+    if (ly < TB_H) {
+        if (lx >= cw - 60) { tw_toggle_split(w); return; }
+        int i = (lx - 6) / TAB_W;
+        if (lx >= 6 && i < s->n) {
+            if (lx - 6 - i * TAB_W >= TAB_W - 26) tw_close(w, i); else tw_select(w, i);
+        } else if (i == s->n && s->n < T_TABS) tw_add(w);
+        return;
+    }
+    if (s->split) { int x, y, pw, ph; tw_rect(w, s, 0, &x, &y, &pw, &ph); s->focus = lx >= x + pw ? 1 : 0; }
+}
+
+static bool tw_poll(window_t *w) {
+    tabs_t *s = w->priv;
+    bool ch = false;
+    for (int i = 0; i < s->n; i++) { w->priv = s->t[i]; if (term_poll(w)) ch = true; }
+    w->priv = s;
+    return ch;
+}
+
+static void tw_destroy(window_t *w) {
+    tabs_t *s = w->priv;
+    for (int i = 0; i < s->n; i++) tw_free_term(w, s, s->t[i]);
+    s->n = 0;
+}
+
+window_t *app_terminal(int x, int y) {
+    window_t *w = alloc_window(x, y, T_DCOLS * 8 + 2 * T_PAD + 2, T_DROWS * 16 + 2 * T_PAD + TB_H + TITLE_H + 1, "Terminal");
+    if (!w) return NULL;
+    tabs_t *s = kzalloc(sizeof *s);
+    if (!s) { kfree(w); return NULL; }
+    s->t[0] = term_new();
+    if (!s->t[0]) { kfree(s); kfree(w); return NULL; }
+    s->n = 1;
+    w->priv = s;
+    w->resize = tw_resize; w->minw = 300; w->minh = 160 + TB_H;
+    w->draw = tw_draw;
+    w->key = tw_key;
+    w->mouse = tw_mouse;
+    w->poll = tw_poll;
+    w->destroy = tw_destroy;
     return w;
 }
 
 window_t *app_terminal_cmd(int x, int y, const char *cmd) {
     window_t *w = app_terminal(x, y);
     if (!w) return NULL;
-    term_t *t = w->priv;
+    term_t *t = tw_first(w);
     t_puts(t, cmd); t_putc(t, '\n');
     kstrcpy_n(t->line, cmd, sizeof t->line);
     t_exec(t);

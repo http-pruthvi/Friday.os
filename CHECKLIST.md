@@ -170,6 +170,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-15 - Terminal tabs and split view
+- Done: the Terminal window holds up to 4 shells. Tab bar with Shell N tabs, x to close, + to add, Split/Merge button; split shows two shells side by side (click a pane to focus). Keyboard: Ctrl+Shift+T new tab, W close, D split/merge, N next tab or pane. Each shell has its own jobs, running program and size (columns/rows follow its pane); background tabs keep running and polling. Closing the last tab closes the window. Verified in QEMU with screenshots (split, typing in both panes, closing a tab, keyboard shortcuts). 18/18 tests + host JPEG test pass.
+- NOT verified: window resize/maximize with tabs open (layout code runs, not looked at), a long-running program in a hidden tab, drag-to-reorder tabs (not implemented), tab titles show Shell N only, VirtualBox.
+
 ### 2026-11-15 - Progressive JPEG
 - Done: image.c decodes progressive JPEGs (DC/AC first and refinement scans, spectral selection, successive approximation, EOB runs, restart intervals, grayscale and 4:4:4/4:2:2/4:2:0; big ones are box-downscaled like baseline). New host regression test (tests/jpeg: the real image.c compiled on the host, 11 PIL-made files compared with PIL's own decoder; progressive output matches the baseline decoder exactly) runs first in `make test`. PROG.JPG added to disk/PICS and viewed in Photos in QEMU (screenshot checked). 18/18 QEMU tests + host JPEG test pass.
 - NOT done: arithmetic-coded and 12-bit JPEG, CMYK/Adobe, EXIF orientation; progressive images over ~48 MB of coefficients (about 30 megapixels) are refused. VirtualBox not verified.
