@@ -35,7 +35,7 @@ media player is the *last* thing on the list, because it needs almost everything
 - [x] PNG + baseline JPEG decoding (Photos, Files); large JPEGs are downscaled while decoding
 - [x] Browser inline images (<img> PNG/JPEG over http/https/file, up to 8 per page, click-through links)
 - [x] Window resize (bottom-right grip) + maximize (green button) for Browser, Notepad, Photos
-- [x] Resize + maximize for Terminal (reflows to the window, TIOCGWINSZ follows) and Files; interlaced (Adam7) PNG; type-to-search filter in Files (done 2026-11-05, QEMU-tested with disk/PICS/ADAM7.PNG). [x] Resize for Paint (already) and Music (2026-11-15), progressive JPEG. [x] search across subfolders (2026-11-15)
+- [x] Resize + maximize for Terminal (reflows to the window, TIOCGWINSZ follows) and Files; interlaced (Adam7) PNG; type-to-search filter in Files (done 2026-11-05, QEMU-tested with disk/PICS/ADAM7.PNG). [x] Resize for Paint (already) and Music (2026-11-15), [x] progressive JPEG (2026-11-15). [x] search across subfolders (2026-11-15)
 - USB stack (xHCI) so USB mouse/keyboard work on real PCs
 - Better UI toolkit: buttons, menus, text boxes, scrollbars, anti-aliased TTF fonts
 - Calculator, settings, clock/calendar, screensaver

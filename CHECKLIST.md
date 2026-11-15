@@ -170,6 +170,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-15 - Progressive JPEG
+- Done: image.c decodes progressive JPEGs (DC/AC first and refinement scans, spectral selection, successive approximation, EOB runs, restart intervals, grayscale and 4:4:4/4:2:2/4:2:0; big ones are box-downscaled like baseline). New host regression test (tests/jpeg: the real image.c compiled on the host, 11 PIL-made files compared with PIL's own decoder; progressive output matches the baseline decoder exactly) runs first in `make test`. PROG.JPG added to disk/PICS and viewed in Photos in QEMU (screenshot checked). 18/18 QEMU tests + host JPEG test pass.
+- NOT done: arithmetic-coded and 12-bit JPEG, CMYK/Adobe, EXIF orientation; progressive images over ~48 MB of coefficients (about 30 megapixels) are refused. VirtualBox not verified.
+
 ### 2026-11-15 - HTTP keep-alive, Music resize
 - Done: the kernel HTTP client now speaks HTTP/1.1 and keeps the connection (also TLS) open for the next request to the same host:port within 10 s; it only reuses when the reply length is known (Content-Length or chunked) and the server did not send Connection: close; stale connections fall back to a fresh one. Terminal wget prints "(kept-alive connection)". Test: a host HTTP/1.1 server counts TCP connections: 5 requests (plain, plain, chunked, Connection: close, plain) use exactly 2. Music window is resizable (visualiser, progress bar, volume slider and track list follow; verified by dragging the corner in QEMU). Paint already had resize. 18/18 tests pass in QEMU.
 - NOT verified: keep-alive over TLS against a real server, the Browser app fetching many resources through it (uses the same function, not separately exercised), VirtualBox.
