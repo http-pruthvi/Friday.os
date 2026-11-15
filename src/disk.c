@@ -59,6 +59,7 @@ int disk_scan(void) {                                                         /*
 }
 int disk_count(void) { return ndev; }
 int disk_boot_index(void) { return boot_dev; }
+int disk_current(void) { return cur; }
 const char *disk_name(int i) {
     static char n[4][16]; static int k;
     if (i < 0 || i >= ndev) return "?";
