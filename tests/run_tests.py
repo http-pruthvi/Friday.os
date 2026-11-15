@@ -166,7 +166,11 @@ def test_tls_suites(vm):
               ("TLS 1.2 ChaCha20-Poly1305", 14433, ["-tls1_2", "-cipher", "ECDHE-RSA-CHACHA20-POLY1305"]),
               ("TLS 1.3 AES-256-GCM", 14435, ["-tls1_3", "-ciphersuites", "TLS_AES_256_GCM_SHA384"]),
               ("TLS 1.2 AES-256-GCM", 14436, ["-tls1_2", "-cipher", "ECDHE-RSA-AES256-GCM-SHA384"]),
-              ("TLS 1.2 AES-128-GCM", 14434, ["-tls1_2", "-cipher", "ECDHE-RSA-AES128-GCM-SHA256"])]
+              ("TLS 1.2 AES-128-GCM", 14434, ["-tls1_2", "-cipher", "ECDHE-RSA-AES128-GCM-SHA256"]),
+              ("TLS 1.3 HelloRetryRequest -> P-256, AES-128", 14437, ["-tls1_3", "-groups", "P-256", "-ciphersuites", "TLS_AES_128_GCM_SHA256"]),
+              ("TLS 1.3 HelloRetryRequest -> P-256, AES-256 (SHA-384 transcript)", 14438, ["-tls1_3", "-groups", "P-256", "-ciphersuites", "TLS_AES_256_GCM_SHA384"]),
+              ("TLS 1.3 HelloRetryRequest -> P-256, ChaCha20", 14439, ["-tls1_3", "-groups", "P-256", "-ciphersuites", "TLS_CHACHA20_POLY1305_SHA256"]),
+              ("TLS 1.2 ECDHE with P-256 only", 14430, ["-tls1_2", "-groups", "P-256", "-cipher", "ECDHE-RSA-AES128-GCM-SHA256"])]
     problems = []
     vm.type("tlsverify off\n")
     for name, port, args in suites:

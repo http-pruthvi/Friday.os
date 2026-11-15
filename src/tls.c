@@ -207,10 +207,9 @@ static void set_keys(const uint8_t *secret, bool client, uint8_t *iv) {
     expand_label(secret, "iv", 0, 0, iv, 12);
 }
 
-static bool tls13_finish(const char *host, const uint8_t *priv, const uint8_t *spub, int timeout_ms) {
-    uint8_t shared[32], zero[48] = {0}, eh[48], early[48], derived[48], hs[48], chs[48], shs[48], th[48], master[48];
+static bool tls13_finish(const char *host, const uint8_t *shared, int timeout_ms) {
+    uint8_t zero[48] = {0}, eh[48], early[48], derived[48], hs[48], chs[48], shs[48], th[48], master[48];
     pubkey_t leaf; bool have_leaf = false, got_fin = false, got_cv = false;
-    x25519(shared, priv, spub);
     { uint8_t z = 0; for (int i = 0; i < 32; i++) z |= shared[i]; if (!z) return false; }
     if (T.h384) sha384((const uint8_t *)"", 0, eh); else { sha256_t c; sha256_init(&c); sha256_final(&c, eh); }
     hmac_h(zero, zero, (size_t)HL, early);
@@ -309,19 +308,9 @@ static bool tls13_finish(const char *host, const uint8_t *priv, const uint8_t *s
     return true;
 }
 
-bool tls_connect(const char *host, int timeout_ms) {
-    uint8_t cr[32], sr[32], priv[32], pub[32], spub[32], pms[32], ms[48], kb[88];
-    static const uint8_t base[32] = { 9 };
-    bool have_spub = false, have_leaf = false;
-    pubkey_t leaf;
-    tls_err = "";
-    T.txenc = T.rxenc = T.closed = T.t13 = T.chacha = T.a256 = T.h384 = false; T.trn = 0; T.cseq = T.sseq = 0; T.hsn = 0; T.appn = T.appp = 0; T.open = false;
-    sha256_init(&T.hs);
-    rng_bytes(cr, 32); rng_bytes(priv, 32);
-    x25519(pub, priv, base);
-
-    /* ClientHello */
-    uint8_t ch[512]; int p = 4;
+static uint8_t ch_buf[768];                                          /* the ClientHello being sent (kept: HelloRetryRequest hashes the first one) */
+static int build_ch(const uint8_t cr[32], const char *host, int grp, const uint8_t *ks, int kl, const uint8_t *cookie, int ckl) {
+    uint8_t *ch = ch_buf; int p = 4;
     ch[p++] = 3; ch[p++] = 3;
     for (int i = 0; i < 32; i++) ch[p++] = cr[i];
     ch[p++] = 0;                                            /* no session id */
@@ -331,17 +320,37 @@ bool tls_connect(const char *host, int timeout_ms) {
     int hl = (int)kstrlen(host);
     p += put16(ch + p, 0);  p += put16(ch + p, hl + 5); p += put16(ch + p, hl + 3); ch[p++] = 0; p += put16(ch + p, hl);
     for (int i = 0; i < hl; i++) ch[p++] = (uint8_t)host[i];
-    p += put16(ch + p, 10); p += put16(ch + p, 8); p += put16(ch + p, 6); p += put16(ch + p, 0x001d); p += put16(ch + p, 0x0017); p += put16(ch + p, 0x0018);   /* groups: x25519 (used), P-256 (so ECDSA P-256 certs are allowed) */
+    p += put16(ch + p, 10); p += put16(ch + p, 8); p += put16(ch + p, 6); p += put16(ch + p, 0x001d); p += put16(ch + p, 0x0017); p += put16(ch + p, 0x0018);   /* groups: x25519, P-256, P-384 (certificates) */
     p += put16(ch + p, 11); p += put16(ch + p, 2); ch[p++] = 1; ch[p++] = 0;                                   /* point formats */
     p += put16(ch + p, 13); p += put16(ch + p, 18); p += put16(ch + p, 16);
     p += put16(ch + p, 0x0804); p += put16(ch + p, 0x0805); p += put16(ch + p, 0x0806); p += put16(ch + p, 0x0403); p += put16(ch + p, 0x0503);
     p += put16(ch + p, 0x0401); p += put16(ch + p, 0x0501); p += put16(ch + p, 0x0601);                                                                              /* sig algs */
     p += put16(ch + p, 43); p += put16(ch + p, 5); ch[p++] = 4; p += put16(ch + p, 0x0304); p += put16(ch + p, 0x0303);                                              /* supported_versions */
-    p += put16(ch + p, 51); p += put16(ch + p, 38); p += put16(ch + p, 36); p += put16(ch + p, 0x001d); p += put16(ch + p, 32);                                       /* key_share x25519 */
-    for (int i = 0; i < 32; i++) ch[p++] = pub[i];
+    p += put16(ch + p, 51); p += put16(ch + p, kl + 6); p += put16(ch + p, kl + 4); p += put16(ch + p, grp); p += put16(ch + p, kl);                                 /* key_share */
+    for (int i = 0; i < kl; i++) ch[p++] = ks[i];
+    if (ckl > 0) { p += put16(ch + p, 44); p += put16(ch + p, ckl + 2); p += put16(ch + p, ckl); for (int i = 0; i < ckl; i++) ch[p++] = cookie[i]; }   /* cookie echoed after HelloRetryRequest */
     put16(ch + ext, p - ext - 2);
     ch[0] = 1; ch[1] = 0; put16(ch + 2, p - 4);
-    if (!send_hs(ch, p)) return false;
+    return p;
+}
+
+bool tls_connect(const char *host, int timeout_ms) {
+    uint8_t cr[32], sr[32], priv[32], pub[32], spub[65], pms[32], ms[48], kb[88];
+    uint8_t ppriv[32], ppub[65];                              /* P-256 key pair (HelloRetryRequest, or a TLS 1.2 server that chose P-256) */
+    int ugrp = 0x001d, hrr_cs = 0, ch1_len = 0; bool hrr_seen = false;
+    static const uint8_t base[32] = { 9 };
+    bool have_spub = false, have_leaf = false;
+    pubkey_t leaf;
+    tls_err = "";
+    T.txenc = T.rxenc = T.closed = T.t13 = T.chacha = T.a256 = T.h384 = false; T.trn = 0; T.cseq = T.sseq = 0; T.hsn = 0; T.appn = T.appp = 0; T.open = false;
+    sha256_init(&T.hs);
+    rng_bytes(cr, 32); rng_bytes(priv, 32);
+    x25519(pub, priv, base);
+
+    /* ClientHello (offers x25519 first; a server that wants P-256 answers with HelloRetryRequest) */
+    int p = build_ch(cr, host, 0x001d, pub, 32, 0, 0);
+    ch1_len = p;
+    if (!send_hs(ch_buf, p)) return false;
 
     /* server flight */
     bool done = false, sh = false, t13 = false;
@@ -352,7 +361,7 @@ bool tls_connect(const char *host, int timeout_ms) {
             int n = read_record(&type, timeout_ms);
             if (n < 0) return false;
             if (type == 21) return false;                    /* alert */
-            if (type == 20) { T.rxenc = true; T.sseq = 0; continue; }
+            if (type == 20) { if (sh && !t13) { T.rxenc = true; T.sseq = 0; } continue; }      /* TLS 1.2: server switches to encryption; 1.3 compat CCS is ignored */
             if (type != 22 || T.hsn + n > HS_MAX) return false;
             for (int i = 0; i < n; i++) T.hsbuf[T.hsn + i] = T.rec[i];
             T.hsn += n;
@@ -366,7 +375,7 @@ bool tls_connect(const char *host, int timeout_ms) {
             int sl = b[34];
             int cs = (b[35 + sl] << 8) | b[36 + sl];
             int eo = 35 + sl + 3;                                       /* extensions (TLS 1.3 detection) */
-            int ver = 0, kgrp = 0, klen = 0; const uint8_t *kptr = 0;
+            int ver = 0, kgrp = 0, klen = 0, hrr_grp = 0, ckl = 0; const uint8_t *kptr = 0, *ck = 0;
             if (eo + 2 <= ml) {
                 int el = (b[eo] << 8) | b[eo + 1]; eo += 2;
                 int ee = eo + el < ml ? eo + el : ml;
@@ -374,6 +383,8 @@ bool tls_connect(const char *host, int timeout_ms) {
                     int et = (b[eo] << 8) | b[eo + 1], xl = (b[eo + 2] << 8) | b[eo + 3];
                     if (eo + 4 + xl > ee) break;
                     if (et == 43 && xl == 2) ver = (b[eo + 4] << 8) | b[eo + 5];
+                    if (et == 51 && xl == 2) hrr_grp = (b[eo + 4] << 8) | b[eo + 5];                          /* HelloRetryRequest: selected group only */
+                    if (et == 44 && xl >= 3) { ckl = (b[eo + 4] << 8) | b[eo + 5]; if (ckl + 2 == xl) ck = b + eo + 6; else ckl = 0; }
                     if (et == 51 && xl >= 4) { kgrp = (b[eo + 4] << 8) | b[eo + 5]; klen = (b[eo + 6] << 8) | b[eo + 7]; kptr = b + eo + 8; if (klen + 4 != xl) kptr = 0; }
                     eo += 4 + xl;
                 }
@@ -381,24 +392,42 @@ bool tls_connect(const char *host, int timeout_ms) {
             if (ver == 0x0304) {
                 static const uint8_t hrr[8] = { 0xCF,0x21,0xAD,0x74,0xE5,0x9A,0x61,0x11 };
                 int same = 1; for (int i = 0; i < 8; i++) if (sr[i] != hrr[i]) same = 0;
-                if (same) { tls_err = "server asked for another key share (unsupported)"; return false; }
-                if ((cs != 0x1301 && cs != 0x1302 && cs != 0x1303) || kgrp != 0x001d || klen != 32 || !kptr) { tls_err = "unsupported TLS 1.3 parameters"; return false; }
-                for (int i = 0; i < 32; i++) spub[i] = kptr[i];
+                if (same) {                                             /* HelloRetryRequest: restart the transcript, send a second ClientHello with a P-256 key share */
+                    if (hrr_seen || hrr_grp != 0x0017 || (cs != 0x1301 && cs != 0x1302 && cs != 0x1303) || ckl > 300) { tls_err = "server asked for a key share this client cannot give"; return false; }
+                    hrr_seen = true; hrr_cs = cs; ugrp = 0x0017;
+                    int hl2 = cs == 0x1302 ? 48 : 32; uint8_t mh[4 + 48];
+                    if (cs == 0x1302) sha384(ch_buf, (size_t)ch1_len, mh + 4); else { sha256_t c; sha256_init(&c); sha256_update(&c, ch_buf, (size_t)ch1_len); sha256_final(&c, mh + 4); }
+                    mh[0] = 254; mh[1] = 0; mh[2] = 0; mh[3] = (uint8_t)hl2;      /* message_hash replaces the first ClientHello in the transcript (RFC 8446 4.4.1) */
+                    T.trn = 0; sha256_init(&T.hs); hs_update(mh, 4 + hl2);
+                    hs_update(T.hsbuf, 4 + ml);
+                    for (int i = 4 + ml; i < T.hsn; i++) T.hsbuf[i - 4 - ml] = T.hsbuf[i];
+                    T.hsn -= 4 + ml;
+                    uint8_t ckcopy[300]; for (int i = 0; i < ckl; i++) ckcopy[i] = ck[i];   /* ck points into hsbuf that was just shifted */
+                    do { rng_bytes(ppriv, 32); } while (!p256_ecdh(ppriv, 0, ppub, pms));
+                    ch1_len = build_ch(cr, host, 0x0017, ppub, 65, ckcopy, ckl);
+                    if (!send_hs(ch_buf, ch1_len)) return false;
+                    continue;
+                }
+                if ((cs != 0x1301 && cs != 0x1302 && cs != 0x1303) || (hrr_seen && cs != hrr_cs) || kgrp != ugrp || klen != (ugrp == 0x0017 ? 65 : 32) || !kptr) { tls_err = "unsupported TLS 1.3 parameters"; return false; }
+                for (int i = 0; i < klen; i++) spub[i] = kptr[i];
                 t13 = true; T.chacha = cs == 0x1303; T.a256 = cs == 0x1302; T.h384 = cs == 0x1302;
             } else if (cs != 0xC02F && cs != 0xC02B && cs != 0xC030 && cs != 0xC02C && cs != 0xCCA8 && cs != 0xCCA9) return false;
             else { T.chacha = cs == 0xCCA8 || cs == 0xCCA9; T.a256 = cs == 0xC030 || cs == 0xC02C; T.h384 = T.a256; }
             sh = true;
         } else if (mt == 12) {                                          /* ServerKeyExchange */
-            if (!sh || ml < 37 || b[0] != 3 || b[1] != 0 || b[2] != 0x1d || b[3] != 32) return false;
-            for (int i = 0; i < 32; i++) spub[i] = b[4 + i];
+            int cv = ml >= 4 ? (b[1] << 8) | b[2] : 0, plen = ml >= 4 ? b[3] : 0;
+            if (!sh || b[0] != 3 || !((cv == 0x001d && plen == 32) || (cv == 0x0017 && plen == 65)) || ml < 4 + plen) return false;
+            ugrp = cv;
+            for (int i = 0; i < plen; i++) spub[i] = b[4 + i];
             have_spub = true;
             if (tls_verify) {                                           /* signature over client_random + server_random + ECDH params */
-                if (!have_leaf || ml < 37 + 4) { tls_err = "server sent no usable certificate"; return false; }
-                int alg = (b[36] << 8) | b[37], sl = (b[38] << 8) | b[39];
-                static uint8_t sd[64 + 36];
+                int po = 4 + plen;
+                if (!have_leaf || ml < po + 4) { tls_err = "server sent no usable certificate"; return false; }
+                int alg = (b[po] << 8) | b[po + 1], sl = (b[po + 2] << 8) | b[po + 3];
+                static uint8_t sd[64 + 4 + 65];
                 for (int i = 0; i < 32; i++) { sd[i] = cr[i]; sd[32 + i] = sr[i]; }
-                for (int i = 0; i < 36; i++) sd[64 + i] = b[i];
-                if (40 + sl > ml || !pki_verify_sig(&leaf, alg, sd, 100, b + 40, sl)) { tls_err = "key-exchange signature is invalid"; return false; }
+                for (int i = 0; i < po; i++) sd[64 + i] = b[i];
+                if (po + 4 + sl > ml || !pki_verify_sig(&leaf, alg, sd, 64 + po, b + po + 4, sl)) { tls_err = "key-exchange signature is invalid"; return false; }
             }
         } else if (mt == 14) {
             done = true;
@@ -416,15 +445,29 @@ bool tls_connect(const char *host, int timeout_ms) {
         T.hsn -= 4 + ml;
         if (t13) break;
     }
-    if (t13) return tls13_finish(host, priv, spub, timeout_ms);
+    if (t13) {
+        uint8_t sh32[32];
+        if (ugrp == 0x0017) { if (!p256_ecdh(ppriv, spub, ppub, sh32)) { tls_err = "server key share is not a valid P-256 point"; return false; } }
+        else x25519(sh32, priv, spub);
+        return tls13_finish(host, sh32, timeout_ms);
+    }
     if (!have_spub) return false;
 
     /* key exchange + key schedule */
-    uint8_t cke[37];
-    cke[0] = 16; cke[1] = 0; cke[2] = 0; cke[3] = 33; cke[4] = 32;
-    for (int i = 0; i < 32; i++) cke[5 + i] = pub[i];
-    if (!send_hs(cke, 37)) return false;
-    x25519(pms, priv, spub);
+    if (ugrp == 0x0017) {                                            /* TLS 1.2 ECDHE with P-256 */
+        uint8_t cke[70];
+        do { rng_bytes(ppriv, 32); } while (!p256_ecdh(ppriv, 0, ppub, pms));
+        cke[0] = 16; cke[1] = 0; cke[2] = 0; cke[3] = 66; cke[4] = 65;
+        for (int i = 0; i < 65; i++) cke[5 + i] = ppub[i];
+        if (!send_hs(cke, 70)) return false;
+        if (!p256_ecdh(ppriv, spub, ppub, pms)) { tls_err = "server key share is not a valid P-256 point"; return false; }
+    } else {
+        uint8_t cke[37];
+        cke[0] = 16; cke[1] = 0; cke[2] = 0; cke[3] = 33; cke[4] = 32;
+        for (int i = 0; i < 32; i++) cke[5 + i] = pub[i];
+        if (!send_hs(cke, 37)) return false;
+        x25519(pms, priv, spub);
+    }
     uint8_t seed[64];
     for (int i = 0; i < 32; i++) { seed[i] = cr[i]; seed[32 + i] = sr[i]; }
     prf12(pms, 32, "master secret", seed, 64, ms, 48);

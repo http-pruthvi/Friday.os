@@ -355,6 +355,55 @@ static bool ecdsa_verify(int curve, const uint8_t *pt, int ptlen, const uint8_t 
     return bn_cmp(xr, r, NK) == 0;
 }
 
+
+/* ECDH on P-256 for TLS key exchange: pub = priv*G (65 bytes, 04||X||Y); if peer is given (65 bytes), shared = X of priv*peer.
+ * Returns false for a private key outside [1, n-1], an invalid peer point (not on the curve) or a point at infinity.
+ * The scalar multiplication is the plain double-and-add used for ECDSA verify: NOT constant time (fine for a hobby OS, not for a real client). */
+static bool ec_affine(const jpt_t *S, uint8_t *x, uint8_t *y) {
+    if (S->inf) return false;
+    uint8_t pm2[48]; for (int i = 0; i < NB; i++) pm2[i] = CP[i];
+    pm2[NB - 1] -= 2;
+    limb zi[EKM], zi2[EKM], zi3[EKM], xa[EKM], ya[EKM], xr[EKM], yr[EKM];
+    mont_exp(&FP, zi, S->z, pm2, NB);
+    f_mul(zi2, zi, zi); f_mul(zi3, zi2, zi);
+    f_mul(xa, S->x, zi2); f_mul(ya, S->y, zi3);
+    from_mont(&FP, xr, xa); from_mont(&FP, yr, ya);
+    bn_to_be(x, NB, xr, NK); if (y) bn_to_be(y, NB, yr, NK);
+    return true;
+}
+
+bool p256_ecdh(const uint8_t priv[32], const uint8_t *peer, uint8_t pub[65], uint8_t shared[32]) {
+    NK = 8; NB = 32; CP = P256_P; CN = P256_N; CB = P256_B; CGX = P256_GX; CGY = P256_GY;
+    if (!mont_init(&FP, CP, NB)) return false;
+    limb k[EKM], n[EKM], one[EKM], gx[EKM], gy[EKM];
+    bn_from_be(k, NK, priv, NB); bn_from_be(n, NK, CN, NB);
+    if (bn_is_zero(k, NK) || bn_cmp(k, n, NK) >= 0) return false;
+    for (int i = 0; i < NK; i++) one[i] = 0;
+    one[0] = 1;
+    jpt_t G, A;
+    bn_from_be(gx, NK, CGX, NB); bn_from_be(gy, NK, CGY, NB);
+    to_mont(&FP, G.x, gx); to_mont(&FP, G.y, gy); to_mont(&FP, G.z, one); G.inf = false;
+    j_mul(&A, &G, priv);
+    pub[0] = 4;
+    if (!ec_affine(&A, pub + 1, pub + 33)) return false;
+    if (!peer) return true;
+    if (peer[0] != 4) return false;
+    limb xq[EKM], yq[EKM], t1[EKM], t2[EKM], x3[EKM], bb[EKM];
+    bn_from_be(xq, NK, peer + 1, NB); bn_from_be(yq, NK, peer + 33, NB);
+    if (bn_cmp(xq, FP.n, NK) >= 0 || bn_cmp(yq, FP.n, NK) >= 0) return false;
+    jpt_t Q, B;
+    to_mont(&FP, Q.x, xq); to_mont(&FP, Q.y, yq); to_mont(&FP, Q.z, one); Q.inf = false;
+    f_mul(t1, Q.y, Q.y);                                               /* on-curve check: y^2 = x^3 - 3x + b */
+    f_mul(t2, Q.x, Q.x); f_mul(t2, t2, Q.x);
+    f_add(x3, Q.x, Q.x); f_add(x3, x3, Q.x);
+    f_sub(t2, t2, x3);
+    bn_from_be(bb, NK, CB, NB); to_mont(&FP, bb, bb);
+    f_add(t2, t2, bb);
+    if (bn_cmp(t1, t2, NK) != 0) return false;
+    j_mul(&B, &Q, priv);
+    return ec_affine(&B, shared, 0);
+}
+
 /* ======================================================= DER / X.509 */
 typedef struct { const uint8_t *p; int n; } sl_t;
 
