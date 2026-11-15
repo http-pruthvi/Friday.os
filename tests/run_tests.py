@@ -38,7 +38,7 @@ def make_test_pki(tmp):
 class Vm:
     def __init__(self, tmp):
         self.tmp = tmp
-        img = os.path.join(tmp, "test.img")
+        img = os.path.join(tmp, "test.img"); self.p_img = img
         shutil.copy(IMG, img)
         cfg = os.path.join(tmp, "SYSTEM.CFG")
         open(cfg, "w").write("setup=1\n")                    # skip the first-boot wizard
@@ -47,12 +47,20 @@ class Vm:
         ca = os.path.join(tmp, "CA.PEM")
         open(ca, "wb").write(open(os.path.join(ROOT, "disk", "CA.PEM"), "rb").read() + b"\n" + open(self.pki + "/ca.pem", "rb").read())
         subprocess.run(["mcopy", "-o", "-i", f"{img}@@{OFFSET}", ca, "::/CA.PEM"], check=True)
+        self.img2 = os.path.join(tmp, "disk2.img")            # second disk (bare FAT32) for the dls/dcat/dcp tests
+        subprocess.run(["truncate", "-s", "64M", self.img2], check=True)
+        subprocess.run(["mkfs.fat", "-F", "32", self.img2], check=True, capture_output=True)
+        self.blob = os.path.join(tmp, "BIG.BIN"); open(self.blob, "wb").write(os.urandom(100000))
+        note = os.path.join(tmp, "NOTE.TXT"); open(note, "w").write("hello from the second disk\n")
+        subprocess.run(["mmd", "-i", self.img2, "::DOCS"], check=True)
+        subprocess.run(["mcopy", "-i", self.img2, note, self.blob, "::/"], check=True)
+        subprocess.run(["mcopy", "-i", self.img2, note, "::/DOCS/"], check=True)
         shutil.copy(VARS, os.path.join(tmp, "vars.fd"))
         self.serial = os.path.join(tmp, "serial.log")
         mon = os.path.join(tmp, "mon.sock")
         cmd = ["qemu-system-x86_64", "-machine", "q35", "-m", "512M", "-display", "none",
                "-drive", f"if=pflash,format=raw,readonly=on,file={CODE}", "-drive", f"if=pflash,format=raw,file={os.path.join(tmp, 'vars.fd')}",
-               "-drive", f"format=raw,file={img}", "-nic", "user,model=e1000", "-serial", f"file:{self.serial}",
+               "-drive", f"format=raw,file={img}", "-drive", f"format=raw,file={self.img2}", "-nic", "user,model=e1000", "-serial", f"file:{self.serial}",
                "-monitor", f"unix:{mon},server,nowait"]
         probe = socket.socket(); probe.bind(("127.0.0.1", 0)); self.fwd = probe.getsockname()[1]; probe.close()   # free host port forwarded to guest port 8080
         cmd[cmd.index("user,model=e1000")] = f"user,model=e1000,hostfwd=tcp::{self.fwd}-:8080"
@@ -120,6 +128,10 @@ CASES = [
     ("epoll (eplx)", "eplx", PROMPT_DONE, ["idle=0", "ready=1 ev=1 data=abcd1234", "after_del=0", "eplx: PASS"], 40),
     ("socketpair (unxlx)", "unxlx", PROMPT_DONE, ["epoll=1 got=echo:ping", "eof=0 child=0", "send/recv=3 again=-1", "unxlx: done"], 40),
     ("python asyncio/socketpair", "python3 /BIN/AIO.PY", PROMPT_DONE, ["asyncio ok: 42"], 90),
+    ("second disk: disks + dls", "disks", r"SATA 1\s+64 MB", ["SATA 0", "(running from this one)"], 30),
+    ("second disk: dls /DOCS and dcat", "dls 1 /DOCS", r"NOTE\.TXT\s+27", ["../"], 30),
+    ("second disk: dcat", "dcat 1 /NOTE.TXT", r"hello from the second disk", [], 30),
+    ("second disk: errors", "dls 7", r"no such disk", [], 30),
     ("job control", "sleep 2 &", r"Done \(exit 0\)  sleep", ["[1] "], 30),
 ]
 
@@ -239,7 +251,25 @@ def test_python_http_server(vm):
     except Exception as e:
         return [f"host request failed: {e}"]
 
-FUNC_CASES = [("HTTP keep-alive (connection count on the host)", test_http_keepalive),
+def test_second_disk_copy(vm):
+    """dcp copies a 100 KB file from disk 1 to the system disk byte for byte; the system volume still works afterwards;
+    while a Linux program runs the other disk is refused"""
+    problems = []
+    ok, out = vm.run("dcp 1 /BIG.BIN GOT.BIN", r"copied 100000 bytes to /GOT\.BIN|could not|no such|not found", 40)
+    if "copied 100000 bytes" not in out: return ["dcp did not finish: " + out[-200:].replace("\n", " | ")]
+    ok, out = vm.run("busybox cat /README.TXT", r"Welcome to Friday OS", 30)
+    if not ok: problems.append("system disk not readable after visiting disk 1")
+    vm.run("sleep 7 &", r"\[\d\] \d+", 10)
+    ok, out = vm.run("dls 1", r"a program is running|DOCS/", 20)
+    if "a program is running" not in out: problems.append("disk 1 was not refused while a program runs: " + out[-120:].replace("\n", " | "))
+    time.sleep(8)                                          # let the background sleep finish
+    got = os.path.join(vm.tmp, "GOT.BIN")
+    r = subprocess.run(["mcopy", "-o", "-i", f"{vm.p_img}@@{OFFSET}", "::/GOT.BIN", got], capture_output=True)
+    if r.returncode or open(got, "rb").read() != open(vm.blob, "rb").read(): problems.append("copied file differs from the original (checked on the host)")
+    return problems
+
+FUNC_CASES = [("second disk: dcp copy, restore, busy refusal", test_second_disk_copy),
+              ("HTTP keep-alive (connection count on the host)", test_http_keepalive),
               ("TLS cipher suites against host openssl", test_tls_suites),
               ("TLS verification on (private CA, RSA/ECDSA, SHA-384)", test_tls_verify),
               ("server sockets (listen/accept, 100 KB reply)", test_server_sockets),

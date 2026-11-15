@@ -170,6 +170,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-15 - Second disk, read-only (dls / dcat / dcp)
+- Done: Terminal commands `dls N [/folder]`, `dcat N /file`, `dcp N /file NAME` (N from `disks`) read a FAT32 volume on another SATA/NVMe/USB disk. The FAT32 driver still has ONE global volume and no locking, so this is NOT a real mount: each command switches the volume to disk N, reads, restores the system volume (state saved/restored in fat32.c) and only then writes the copy to the system disk. Refused while any Linux program runs. Nothing is ever written to the other disk. src/multidisk.c.
+- Verified (QEMU, 2nd AHCI disk, bare FAT32): list root and subfolder, cat, 100 KB copy identical on the host, system disk still readable afterwards, refusal while `sleep &` runs, bad disk number; make test 23/23 (5 new cases).
+- NOT done: real simultaneous mounts (needs a per-volume fs handle, locking, drive letters / mount points in Files and Linux paths), writing to the other disk, safely removing a USB stick, partitions beyond the first FAT32 found, exFAT/NTFS/ext4. NOT verified: VirtualBox, real USB sticks, a disk that is being used by the Files app in the same moment (Files runs in the same thread, so it cannot interleave, but background kernel threads were not audited).
 ### 2026-11-15 - Crash dump + backtrace
 - Done: panic screen shows reason, kernel text range, rbp-chain backtrace; report also to serial; S saves /CRASH.TXT; build makes /KSYMS.TXT (nm); Terminal `ksym ADDR` and `crashlog [full|clear]` resolve names.
 - Verified (QEMU): `crash pf` and `crash msg`, backtrace matches addr2line, CRASH.TXT saved and read back, ksym output; make test 18/18.

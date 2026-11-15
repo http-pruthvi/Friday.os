@@ -200,6 +200,14 @@ const char *disk_name(int i);                  /* "SATA 0", "NVMe 0", "USB 1" */
 uint64_t disk_sectors(int i);
 int      disk_boot_index(void);                /* the device the running system lives on (-1 unknown) */
 bool     disk_select(int i);
+int      disk_current(void);
+/* multidisk.c: read-only look at another disk (temporary switch of the one global FAT32 volume; refused while Linux programs run) */
+int      md_list(int dev, const char *path, char *out, int max);                  /* text listing; <0 error */
+int      md_read(int dev, const char *path, void **buf, uint32_t max);          /* kmalloc'ed file; bytes, <0 error; caller kfree()s */
+const char *md_error(void);
+void     fs_state_get(void *out);
+void     fs_state_put(const void *in);
+size_t   fs_state_size(void);
 uint64_t nvme_sectors(void);
 uint64_t usb_storage_sectors(int i);
 

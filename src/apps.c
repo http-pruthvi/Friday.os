@@ -163,6 +163,33 @@ static void t_exec(term_t *t) {
         else if (!kstrcmp(k, "pf")) { volatile uint64_t *bad = (volatile uint64_t *)0xFFFF900000000000ULL; *bad = 1; }
         else if (!kstrcmp(k, "div")) __asm__ volatile ("xor %%ecx, %%ecx; mov $1, %%eax; xor %%edx, %%edx; div %%ecx" ::: "eax", "ecx", "edx");
         else __asm__ volatile ("ud2");
+    } else if (!kstrncmp(c, "dls ", 4) || !kstrncmp(c, "dcat ", 5) || !kstrncmp(c, "dcp ", 4)) {   /* read-only look at another disk: dls N [/path], dcat N /path, dcp N /path NAME */
+        bool ls = c[1] == 'l', cat = c[1] == 'c' && c[2] == 'a';
+        const char *a = c + (ls ? 4 : cat ? 5 : 4);
+        int dev = 0; bool dig = false;
+        while (*a >= '0' && *a <= '9') { dev = dev * 10 + (*a++ - '0'); dig = true; if (dev > 99) break; }
+        while (*a == ' ') a++;
+        char path[96]; int pl = 0;
+        while (*a && *a != ' ' && pl < 95) path[pl++] = *a++;
+        path[pl] = 0;
+        while (*a == ' ') a++;
+        if (!dig || (!ls && !path[0]) || (!ls && !cat && !*a)) t_puts(t, "usage: dls N [/folder]   dcat N /file   dcp N /file NAME   (N from: disks)\n");
+        else if (ls) {
+            char *lb = kmalloc(8192);
+            if (!lb) t_puts(t, "out of memory\n");
+            else { int n = md_list(dev, path[0] ? path : "/", lb, 8192); if (n < 0) { t_puts(t, md_error()); t_putc(t, '\n'); } else if (!n) t_puts(t, "(empty)\n"); else t_puts(t, lb); kfree(lb); }
+        } else {
+            void *fb = NULL; int n = md_read(dev, path, &fb, cat ? 8192 : 16u << 20);
+            if (n < 0) { t_puts(t, md_error()); t_putc(t, '\n'); }
+            else if (cat) { char *p = fb; for (int i = 0; i < n; i++) { char ch = p[i]; if (ch == '\n' || ch == '\t' || (ch >= 32 && ch < 127)) t_putc(t, ch); else t_putc(t, '.'); } t_putc(t, '\n'); }
+            else {
+                bool ok = fs_ready() && fs_write_file(fs_root(), a, fb, (uint32_t)n);
+                if (ok) ksnprintf(out, sizeof out, "copied %d bytes to /%s\n", n, a);
+                else ksnprintf(out, sizeof out, "could not write /%s\n", a);
+                t_puts(t, out);
+            }
+            kfree(fb);
+        }
     } else if (!kstrncmp(c, "ksym ", 5)) {                           /* ksym ADDR: which kernel function is that address in */
         uint64_t v; char sy[96];
         if (!ksym_parse(c + 5, &v)) t_puts(t, "usage: ksym 0xADDRESS\n");
@@ -202,6 +229,7 @@ static void t_exec(term_t *t) {
         t_puts(t, "  cache     block cache statistics\n");
         t_puts(t, "  crash [ud|pf|div|msg]   test the panic screen (stops the OS!); there press S to save /CRASH.TXT\n");
         t_puts(t, "  crashlog [full|clear]   show the saved crash report with function names;  ksym 0xADDR   name an address\n");
+        t_puts(t, "  dls|dcat|dcp N ...  look at another disk read-only (list with: disks)\n");
         t_puts(t, "  jobs|fg|bg|kill %N   job control (Ctrl+Z stops a program, NAME & runs it in the background)\n");
         t_puts(t, "  tabs: Ctrl+Shift+T new, W close, D split/merge, N next (or click the tab bar)\n");
         t_puts(t, "  help      this list\n");

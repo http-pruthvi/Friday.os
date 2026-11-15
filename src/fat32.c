@@ -12,6 +12,11 @@ static struct {
     uint32_t spc, nfats, fatsz, root, nclusters, hint;
 } fs;
 
+/* snapshot / restore of the mounted-volume state, so multidisk.c can look at another disk and come back without re-reading anything */
+void fs_state_get(void *out) { memcpy(out, &fs, sizeof fs); }
+void fs_state_put(const void *in) { memcpy(&fs, in, sizeof fs); }
+size_t fs_state_size(void) { return sizeof fs; }
+
 static inline uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 static inline uint32_t le32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
 static inline void put16(uint8_t *p, uint16_t v) { p[0] = v & 0xFF; p[1] = v >> 8; }
