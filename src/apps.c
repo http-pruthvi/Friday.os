@@ -274,8 +274,9 @@ static void t_exec(term_t *t) {
         kstrcpy_n(url, c + 5, sizeof url);
         fname[0] = 0;
         for (char *sp = url; *sp; sp++) if (*sp == ' ') { *sp = 0; kstrcpy_n(fname, sp + 1, sizeof fname); break; }
-        const char *u = url; uint16_t port = 80;
+        const char *u = url; uint16_t port = 80; bool use_tls = false;
         if (!kstrncmp(u, "http://", 7)) u += 7;
+        else if (!kstrncmp(u, "https://", 8)) { u += 8; port = 443; use_tls = true; }
         int hn = 0;
         while (*u && *u != '/' && *u != ':' && hn < 47) host[hn++] = *u++;
         host[hn] = 0;
@@ -283,8 +284,8 @@ static void t_exec(term_t *t) {
         kstrcpy_n(path, *u ? u : "/", sizeof path);
         int status;
         t_puts(t, "fetching...\n");
-        int n = http_get(host, port, path, page, sizeof page, &status);
-        if (n < 0) { ksnprintf(out, sizeof out, "failed (%d)\n", n); t_puts(t, out); }
+        int n = http_get_ex(host, port, path, page, sizeof page, &status, use_tls);
+        if (n < 0) { ksnprintf(out, sizeof out, "failed (%d)%s%s\n", n, use_tls && tls_err[0] ? ": " : "", use_tls ? tls_err : ""); t_puts(t, out); }
         else {
             ksnprintf(out, sizeof out, "HTTP %d, %d bytes\n", status, n); t_puts(t, out);
             if (fname[0] && fs_ready()) {
