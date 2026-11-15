@@ -35,7 +35,7 @@ media player is the *last* thing on the list, because it needs almost everything
 - [x] PNG + baseline JPEG decoding (Photos, Files); large JPEGs are downscaled while decoding
 - [x] Browser inline images (<img> PNG/JPEG over http/https/file, up to 8 per page, click-through links)
 - [x] Window resize (bottom-right grip) + maximize (green button) for Browser, Notepad, Photos
-- [x] Resize + maximize for Terminal (reflows to the window, TIOCGWINSZ follows) and Files; interlaced (Adam7) PNG; type-to-search filter in Files (done 2026-11-05, QEMU-tested with disk/PICS/ADAM7.PNG). [ ] Resize for Paint/Music, progressive JPEG. [x] search across subfolders (2026-11-15)
+- [x] Resize + maximize for Terminal (reflows to the window, TIOCGWINSZ follows) and Files; interlaced (Adam7) PNG; type-to-search filter in Files (done 2026-11-05, QEMU-tested with disk/PICS/ADAM7.PNG). [x] Resize for Paint (already) and Music (2026-11-15), progressive JPEG. [x] search across subfolders (2026-11-15)
 - USB stack (xHCI) so USB mouse/keyboard work on real PCs
 - Better UI toolkit: buttons, menus, text boxes, scrollbars, anti-aliased TTF fonts
 - Calculator, settings, clock/calendar, screensaver
@@ -53,7 +53,7 @@ media player is the *last* thing on the list, because it needs almost everything
 - [x] TLS: ChaCha20-Poly1305 / AES-256-GCM suites (done 2026-11-15)
 - [ ] TLS: P-256 key share, session resumption, HelloRetryRequest, client certs, revocation, real-internet test
 - [x] HTTP: chunked encoding, redirects; async fetch so the UI never blocks
-- [x] async fpkg download (done 2026-11-04: Packages app installs on a worker thread). [ ] HTTP keep-alive still open
+- [x] async fpkg download (done 2026-11-04: Packages app installs on a worker thread). [x] HTTP keep-alive (done 2026-11-15)
 - [x] Intel HDA audio (src/hda.c, done 2026-11-05: controller reset, CORB/RIRB, generic codec path search pin->mixer->DAC, 48 kHz 16-bit stream; used when no AC97 is present; verified in QEMU intel-hda + hda-duplex with a wav capture, AC97 re-verified). [ ] MP3/OGG decoding, USB (xHCI)
 
 ## Phase 7: media (months)

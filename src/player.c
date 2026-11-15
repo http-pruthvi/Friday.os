@@ -1,8 +1,8 @@
 #include "kernel.h"
 
 /* Media Player: chiptune tunes built into the kernel + 16-bit PCM .WAV files from /MUSIC. */
-#define PW 440
-#define PH 400
+#define DEF_PW 440                       /* default content size */
+#define DEF_PH 400
 #define LIST_Y 222
 #define ROW 22
 #define MAXI 10
@@ -11,6 +11,7 @@ typedef struct {
     uint32_t dir;
     struct { bool tune; int idx; char name[16]; } it[MAXI];
     int n, sel, drag;
+    int cw, ch;                       /* content size (the window is resizable) */
 } pl_t;
 
 static void play_item(pl_t *p, int i) {
@@ -45,8 +46,14 @@ static void fmt_time(char *o, int ms) { ksnprintf(o, 12, "%d:%02d", ms / 60000, 
 
 static void circle_btn(int cx, int cy, int r, uint32_t col) { gfx_circle(cx, cy, r, col, 255); }
 
+static void pl_resize(window_t *w, int cw, int ch) {
+    pl_t *p = w->priv;
+    p->cw = cw; p->ch = ch;
+}
+
 static void pl_draw(window_t *w, int cx, int cy) {
     pl_t *p = w->priv;
+    const int PW = p->cw, PH = p->ch, vx = PW - 170;           /* vx = left end of the volume slider */
     w->animate = audio_playing();
     if (audio_ended()) play_item(p, (p->sel + 1) % p->n);
     gfx_fill_rect(cx, cy, PW, PH, COL_WIN);
@@ -89,17 +96,18 @@ static void pl_draw(window_t *w, int cx, int cy) {
     gfx_text_c(&font_ub, mx + 57, my - 8, ">>", COL_INK);
 
     /* volume */
-    gfx_text(&font_sm, cx + 270, cy + 168, "Volume", COL_INK2);
-    gfx_rrect(cx + 270, cy + 190, 150, 6, 3, 0x00DCDEE3, 255);
+    gfx_text(&font_sm, cx + vx, cy + 168, "Volume", COL_INK2);
+    gfx_rrect(cx + vx, cy + 190, 150, 6, 3, 0x00DCDEE3, 255);
     int vw = 150 * audio_volume() / 100; if (vw < 6) vw = 6;
-    gfx_rrect(cx + 270, cy + 190, vw, 6, 3, COL_ACC, 255);
-    gfx_circle(cx + 270 + vw - 3, cy + 193, 8, 0x00FFFFFF, 255);
-    gfx_rrect_border(cx + 270 + vw - 11, cy + 185, 16, 16, 8, 0x00000000, 40);
+    gfx_rrect(cx + vx, cy + 190, vw, 6, 3, COL_ACC, 255);
+    gfx_circle(cx + vx + vw - 3, cy + 193, 8, 0x00FFFFFF, 255);
+    gfx_rrect_border(cx + vx + vw - 11, cy + 185, 16, 16, 8, 0x00000000, 40);
 
     /* list */
     gfx_fill_rect(cx, cy + LIST_Y - 10, PW, 1, COL_LINE);
     for (int i = 0; i < p->n; i++) {
         int y = cy + LIST_Y + i * ROW;
+        if (y + ROW > cy + PH) break;                          /* clipped by the window height */
         bool cur = (i == p->sel);
         if (cur) gfx_rrect(cx + 8, y, PW - 16, ROW - 2, 7, COL_PILL, 255);
         const char *nm = p->it[i].tune ? tune_name(p->it[i].idx) : p->it[i].name;
@@ -109,14 +117,14 @@ static void pl_draw(window_t *w, int cx, int cy) {
     }
 }
 
-static void set_vol(int lx) { audio_set_volume((lx - 270) * 100 / 150); }
+static void set_vol(pl_t *p, int lx) { audio_set_volume((lx - (p->cw - 170)) * 100 / 150); }
 
 static void pl_mouse(window_t *w, int lx, int ly, int buttons, int ev) {
     pl_t *p = w->priv; (void)buttons;
-    if (p->drag) { set_vol(lx); if (ev == 2) p->drag = 0; return; }
+    if (p->drag) { set_vol(p, lx); if (ev == 2) p->drag = 0; return; }
     if (ev != 1) return;
     int mx = 130, my = 188 - 0;
-    if (ly >= 176 && ly < 204 && lx >= 262) { p->drag = 1; set_vol(lx); return; }
+    if (ly >= 176 && ly < 204 && lx >= p->cw - 178) { p->drag = 1; set_vol(p, lx); return; }
     int dx = lx - mx, dy = ly - my;
     if (dx * dx + dy * dy <= 22 * 22) {                       /* play / pause */
         if (!audio_playing() && audio_pos_ms() == 0 && !audio_paused()) play_item(p, p->sel);
@@ -127,7 +135,7 @@ static void pl_mouse(window_t *w, int lx, int ly, int buttons, int ev) {
     if (dx * dx + dy * dy <= 16 * 16) { play_item(p, (p->sel + p->n - 1) % p->n); return; }
     dx = lx - (mx + 56);
     if (dx * dx + dy * dy <= 16 * 16) { play_item(p, (p->sel + 1) % p->n); return; }
-    if (ly >= LIST_Y) { int i = (ly - LIST_Y) / ROW; if (i < p->n) play_item(p, i); }
+    if (ly >= LIST_Y && ly < p->ch) { int i = (ly - LIST_Y) / ROW; if (i < p->n) play_item(p, i); }
 }
 
 static void pl_key(window_t *w, int ch) {
@@ -151,7 +159,9 @@ window_t *app_player(int x, int y, uint32_t dir, const char *name) {
     }
     scan(p);
     if (name) for (int i = 0; i < p->n; i++) if (!p->it[i].tune && !kstrcmp(p->it[i].name, name)) { play_item(p, i); break; }
-    w->x = x; w->y = y; w->w = PW + 2; w->h = PH + TITLE_H + 1;
+    p->cw = DEF_PW; p->ch = DEF_PH;
+    w->x = x; w->y = y; w->w = DEF_PW + 2; w->h = DEF_PH + TITLE_H + 1;
+    w->resize = pl_resize; w->minw = 400; w->minh = LIST_Y + 2 * ROW;
     kstrcpy_n(w->title, "Music", sizeof w->title);
     w->draw = pl_draw; w->mouse = pl_mouse; w->key = pl_key; w->priv = p;
     return w;

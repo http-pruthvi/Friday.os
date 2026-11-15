@@ -191,6 +191,44 @@ def test_tls_verify(vm):
             srv.kill()
     return problems
 
+def test_http_keepalive(vm):
+    """HTTP/1.1 keep-alive: the host server counts TCP connections while the guest fetches several pages from it"""
+    import http.server, threading
+    conns = []
+    class H(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        def setup(self): conns.append(1); super().setup()
+        def log_message(self, *a): pass
+        def do_GET(self):
+            if self.path == "/chunk":
+                self.send_response(200); self.send_header("Transfer-Encoding", "chunked"); self.end_headers()
+                for part in (b"hello ", b"chunked ", b"world"): self.wfile.write(b"%x\r\n%s\r\n" % (len(part), part))
+                self.wfile.write(b"0\r\n\r\n"); return
+            body = b"page " + self.path.encode() + b" " + b"x" * 3000
+            self.send_response(200); self.send_header("Content-Length", str(len(body)))
+            if self.path == "/close": self.send_header("Connection", "close")
+            self.end_headers(); self.wfile.write(body)
+            if self.path == "/close": self.close_connection = True
+    srv = http.server.ThreadingHTTPServer(("0.0.0.0", 14455), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    problems = []
+    try:
+        res = {}
+        for path in ("/a", "/b", "/chunk", "/close", "/a"):
+            ok, out = vm.run(f"wget http://10.0.2.2:14455{path}", r"HTTP \d+, \d+ bytes|failed \(", 40)
+            res[path + str(len(res))] = out
+            if "HTTP 200" not in out: problems.append(f"{path}: {out.strip()[-100:]!r}")
+        outs = list(res.values())
+        if "kept-alive" in outs[0]: problems.append("first request cannot reuse a connection")
+        if "kept-alive" not in outs[1]: problems.append("second request did not reuse the connection")
+        if "hello chunked world" not in outs[2] or "kept-alive" not in outs[2]: problems.append(f"chunked reply: {outs[2].strip()[-100:]!r}")
+        if "kept-alive" not in outs[3]: problems.append("/close request itself should still reuse the open connection")
+        if "kept-alive" in outs[4]: problems.append("request after 'Connection: close' must open a new connection")
+        if len(conns) != 2: problems.append(f"host saw {len(conns)} TCP connections, expected 2")
+    finally:
+        srv.shutdown()
+    return problems
+
 def test_python_http_server(vm):
     """Python's own http.server (socketserver + poll + threads) serving the FAT32 disk to the host"""
     vm.type("python3 -m http.server 8080 &\n")
@@ -201,7 +239,8 @@ def test_python_http_server(vm):
     except Exception as e:
         return [f"host request failed: {e}"]
 
-FUNC_CASES = [("TLS cipher suites against host openssl", test_tls_suites),
+FUNC_CASES = [("HTTP keep-alive (connection count on the host)", test_http_keepalive),
+              ("TLS cipher suites against host openssl", test_tls_suites),
               ("TLS verification on (private CA, RSA/ECDSA, SHA-384)", test_tls_verify),
               ("server sockets (listen/accept, 100 KB reply)", test_server_sockets),
               ("python http.server serves a file", test_python_http_server)]
