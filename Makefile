@@ -84,6 +84,7 @@ run: image
 
 # automated tests: boots the image in QEMU and checks Terminal output (see tests/run_tests.py)
 test: image
+	gcc -O1 -o /tmp/friday-jpeg-host tests/jpeg/host_decode.c src/image.c && python3 tests/jpeg/compare.py
 	python3 tests/run_tests.py
 
 clean:

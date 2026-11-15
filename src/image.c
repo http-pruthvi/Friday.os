@@ -234,11 +234,91 @@ static void jidct(const int *in, uint8_t *out, int stride) {
         }
 }
 
+/* ---- progressive JPEG: every scan refines the coefficient arrays (kept in natural order, not yet dequantised) ---- */
+typedef struct { int id, hs, vs, tq, dc, ac, pred; int16_t *co; int bw, bh; } jcomp_t;
+
+static void prog_block(jbits_t *br, int16_t *blk, jcomp_t *c, const jh_t *dcT, const jh_t *acT, int ss, int se, int ah, int al, int *eobrun) {
+    if (ss == 0) {                                                 /* DC scan */
+        if (ah == 0) {
+            int t = jdecode(br, dcT);
+            c->pred += jext(br, t & 15);
+            blk[0] = (int16_t)(c->pred * (1 << al));
+        } else if (jbit(br)) blk[0] |= (int16_t)(1 << al);
+        return;
+    }
+    if (ah == 0) {                                                 /* AC, first pass */
+        if (*eobrun > 0) { (*eobrun)--; return; }
+        for (int k = ss; k <= se; ) {
+            int rs = jdecode(br, acT), r = rs >> 4, s = rs & 15;
+            if (!s) {
+                if (r < 15) { *eobrun = (1 << r) - 1; if (r) *eobrun += jbits(br, r); break; }
+                k += 16;
+            } else {
+                k += r;
+                if (k > 63) break;
+                blk[ZZ[k]] = (int16_t)(jext(br, s) * (1 << al));
+                k++;
+            }
+        }
+        return;
+    }
+    int bit = 1 << al;                                             /* AC, refinement pass */
+    if (*eobrun > 0) {
+        (*eobrun)--;
+        for (int k = ss; k <= se; k++) { int16_t *q = &blk[ZZ[k]]; if (*q && jbit(br) && !(*q & bit)) *q = (int16_t)(*q + (*q > 0 ? bit : -bit)); }
+        return;
+    }
+    int k = ss;
+    do {
+        int rs = jdecode(br, acT), r = rs >> 4, s = rs & 15;
+        if (!s) {
+            if (r < 15) { *eobrun = (1 << r) - 1; if (r) *eobrun += jbits(br, r); r = 64; }
+        } else s = jbit(br) ? bit : -bit;
+        while (k <= se) {
+            int16_t *q = &blk[ZZ[k++]];
+            if (*q) { if (jbit(br) && !(*q & bit)) *q = (int16_t)(*q + (*q > 0 ? bit : -bit)); }
+            else { if (r == 0) { *q = (int16_t)s; break; } r--; }
+        }
+    } while (k <= se);
+}
+
+/* one scan: ns components (indices sel[]), spectral band ss..se, successive approximation ah/al */
+static void prog_scan(jbits_t *br, jcomp_t *c, const int *sel, int ns, int ss, int se, int ah, int al, int ri,
+                      const jh_t *dcT, const jh_t *acT, int hmax, int vmax, int mcux, int mcuy, int w, int h) {
+    int eobrun = 0, units = 0;
+    #define PS_RESTART() do { if (ri && units == ri) { br->cnt = 0; br->hit = false; \
+        while (br->p + 1 < br->end && !(br->p[0] == 0xFF && br->p[1] >= 0xD0 && br->p[1] <= 0xD7)) br->p++; \
+        if (br->p + 1 < br->end) br->p += 2; \
+        for (int q = 0; q < ns; q++) { c[sel[q]].pred = 0; } eobrun = 0; units = 0; } units++; } while (0)
+    if (ns > 1) {
+        for (int my = 0; my < mcuy; my++) for (int mx = 0; mx < mcux; mx++) {
+            PS_RESTART();
+            for (int q = 0; q < ns; q++) {
+                jcomp_t *cc = &c[sel[q]];
+                for (int by = 0; by < cc->vs; by++) for (int bx = 0; bx < cc->hs; bx++) {
+                    int16_t *blk = cc->co + ((size_t)(my * cc->vs + by) * cc->bw + (size_t)(mx * cc->hs + bx)) * 64;
+                    prog_block(br, blk, cc, &dcT[cc->dc], &acT[cc->ac], ss, se, ah, al, &eobrun);
+                }
+            }
+        }
+    } else {
+        jcomp_t *cc = &c[sel[0]];
+        int cbw = ((w * cc->hs + hmax - 1) / hmax + 7) / 8, cbh = ((h * cc->vs + vmax - 1) / vmax + 7) / 8;
+        for (int by = 0; by < cbh; by++) for (int bx = 0; bx < cbw; bx++) {
+            PS_RESTART();
+            prog_block(br, cc->co + ((size_t)by * cc->bw + (size_t)bx) * 64, cc, &dcT[cc->dc], &acT[cc->ac], ss, se, ah, al, &eobrun);
+        }
+    }
+    #undef PS_RESTART
+}
+
 static bool jpeg_decode(const uint8_t *f, size_t n, uint32_t **out, int *ow, int *oh) {
     static jh_t dcT[4], acT[4];
     uint16_t qt[4][64];
     int w = 0, h = 0, nc = 0, ri = 0;
-    struct { int id, hs, vs, tq, dc, ac, pred; } c[4];
+    jcomp_t c[4];
+    bool prog = false;
+    int hmax = 1, vmax = 1, mcux = 0, mcuy = 0;
     for (int i = 0; i < 4; i++) { dcT[i].ok = acT[i].ok = false; for (int k = 0; k < 64; k++) qt[i][k] = 1; }
     size_t p = 2;
     if (n < 4 || f[0] != 0xFF || f[1] != 0xD8) return false;
@@ -246,6 +326,7 @@ static bool jpeg_decode(const uint8_t *f, size_t n, uint32_t **out, int *ow, int
         if (f[p] != 0xFF) { p++; continue; }
         int m = f[p + 1];
         if (m == 0xFF) { p++; continue; }
+        if (m == 0xD9) break;
         if (m == 0xD8 || (m >= 0xD0 && m <= 0xD7) || m == 0x01 || m == 0) { p += 2; continue; }
         size_t len = ((size_t)f[p + 2] << 8) | f[p + 3];
         const uint8_t *d = f + p + 4;
@@ -269,15 +350,43 @@ static bool jpeg_decode(const uint8_t *f, size_t n, uint32_t **out, int *ow, int
                 for (int k = 0; k < tot; k++) t->sym[k] = d[i + k];
                 i += (size_t)tot; t->ok = true;
             }
-        } else if (m == 0xC0 || m == 0xC1) {
+        } else if (m == 0xC0 || m == 0xC1 || m == 0xC2) {
+            prog = m == 0xC2;
             if (d[0] != 8) return false;
             h = (d[1] << 8) | d[2]; w = (d[3] << 8) | d[4]; nc = d[5];
             if (nc != 1 && nc != 3) return false;
-            for (int i = 0; i < nc; i++) { c[i].id = d[6 + 3*i]; c[i].hs = d[7 + 3*i] >> 4; c[i].vs = d[7 + 3*i] & 15; c[i].tq = d[8 + 3*i] & 3; c[i].pred = 0; if (!c[i].hs || !c[i].vs || c[i].hs > 4 || c[i].vs > 4) return false; }
-        } else if (m == 0xC2 || (m >= 0xC3 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC)) {
+            for (int i = 0; i < nc; i++) { c[i].id = d[6 + 3*i]; c[i].hs = d[7 + 3*i] >> 4; c[i].vs = d[7 + 3*i] & 15; c[i].tq = d[8 + 3*i] & 3; c[i].pred = 0; c[i].co = NULL; if (!c[i].hs || !c[i].vs || c[i].hs > 4 || c[i].vs > 4) return false; }
+        } else if (m >= 0xC3 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC) {
             return false;                                              /* progressive / lossless / arithmetic */
         } else if (m == 0xDD) {
             ri = (d[0] << 8) | d[1];
+        } else if (m == 0xDA && prog) {
+            int ns = d[0], sel[4];
+            if (!w || !h || ns < 1 || ns > nc || (size_t)(1 + 2 * ns + 3) > len - 2) goto fail;
+            if (!c[0].co) {                                              /* first scan: allocate the coefficient planes */
+                for (int i = 0; i < nc; i++) { if (c[i].hs > hmax) hmax = c[i].hs; if (c[i].vs > vmax) vmax = c[i].vs; }
+                mcux = (w + 8 * hmax - 1) / (8 * hmax); mcuy = (h + 8 * vmax - 1) / (8 * vmax);
+                size_t total = 0;
+                for (int i = 0; i < nc; i++) { c[i].bw = mcux * c[i].hs; c[i].bh = mcuy * c[i].vs; total += (size_t)c[i].bw * c[i].bh * 128; }
+                if (total > (48u << 20)) goto fail;                      /* too large for the heap */
+                for (int i = 0; i < nc; i++) {
+                    c[i].co = kmalloc((size_t)c[i].bw * c[i].bh * 128);
+                    if (!c[i].co) goto fail;
+                    for (size_t k = 0; k < (size_t)c[i].bw * c[i].bh * 64; k++) c[i].co[k] = 0;
+                }
+            }
+            for (int i = 0; i < ns; i++) {
+                sel[i] = -1;
+                for (int k = 0; k < nc; k++) if (c[k].id == d[1 + 2*i]) { sel[i] = k; c[k].dc = d[2 + 2*i] >> 4 & 3; c[k].ac = d[2 + 2*i] & 3; c[k].pred = 0; }
+                if (sel[i] < 0) goto fail;
+            }
+            int ss = d[1 + 2*ns], se = d[2 + 2*ns], ah = d[3 + 2*ns] >> 4, al = d[3 + 2*ns] & 15;
+            if (ss > se || se > 63 || (ss == 0 && se != 0 && false) || (ss > 0 && ns != 1)) goto fail;
+            jbits_t sb = { f + p + 2 + len, f + n, 0, 0, false };
+            prog_scan(&sb, c, sel, ns, ss, se, ah, al, ri, dcT, acT, hmax, vmax, mcux, mcuy, w, h);
+            p = (size_t)(sb.p - f);                                      /* continue at the next marker */
+            while (p + 1 < n && !(f[p] == 0xFF && f[p + 1] != 0 && f[p + 1] != 0xFF && !(f[p + 1] >= 0xD0 && f[p + 1] <= 0xD7))) p++;
+            continue;
         } else if (m == 0xDA) {
             if (!w || !h || d[0] != nc) return false;
             for (int i = 0; i < nc; i++) {
@@ -288,24 +397,23 @@ static bool jpeg_decode(const uint8_t *f, size_t n, uint32_t **out, int *ow, int
         }
         p += 2 + len;
     }
-    if (!w || !h || !nc || p >= n) return false;
-    int hmax = 1, vmax = 1;
+    if (!w || !h || !nc || (prog ? !c[0].co : p >= n)) goto fail;
     for (int i = 0; i < nc; i++) { if (c[i].hs > hmax) hmax = c[i].hs; if (c[i].vs > vmax) vmax = c[i].vs; }
     int sc = 1;
     while (w / sc > IMG_MAXDIM || h / sc > IMG_MAXDIM) sc *= 2;
-    if (sc > 8) return false;
+    if (sc > 8) goto fail;
     int dw = (w + sc - 1) / sc, dh = (h + sc - 1) / sc;
     uint32_t *acc = kmalloc((size_t)dw * dh * 12), *px = kmalloc((size_t)dw * dh * 4);
-    if (!acc || !px) { kfree(acc); kfree(px); return false; }
+    if (!acc || !px) { kfree(acc); kfree(px); goto fail; }
     for (size_t i = 0; i < (size_t)dw * dh * 3; i++) acc[i] = 0;
 
     int mw = 8 * hmax, mh = 8 * vmax;
-    int mcux = (w + mw - 1) / mw, mcuy = (h + mh - 1) / mh;
+    mcux = (w + mw - 1) / mw; mcuy = (h + mh - 1) / mh;
     static uint8_t big[4][32 * 32];
     jbits_t br = { f + p, f + n, 0, 0, false };
     int rstcount = 0;
     for (int my = 0; my < mcuy; my++) for (int mx = 0; mx < mcux; mx++) {
-        if (ri && rstcount == ri) {                                    /* restart: resync at the next RSTn marker */
+        if (!prog && ri && rstcount == ri) {                                    /* restart: resync at the next RSTn marker */
             br.cnt = 0; br.hit = false;
             while (br.p + 1 < br.end && !(br.p[0] == 0xFF && br.p[1] >= 0xD0 && br.p[1] <= 0xD7)) br.p++;
             if (br.p + 1 < br.end) br.p += 2;
@@ -317,6 +425,12 @@ static bool jpeg_decode(const uint8_t *f, size_t n, uint32_t **out, int *ow, int
             int cw = c[ci].hs * 8;
             for (int by = 0; by < c[ci].vs; by++) for (int bx = 0; bx < c[ci].hs; bx++) {
                 int blk[64];
+                if (prog) {
+                    const int16_t *src = c[ci].co + ((size_t)(my * c[ci].vs + by) * c[ci].bw + (size_t)(mx * c[ci].hs + bx)) * 64;
+                    for (int k = 0; k < 64; k++) blk[ZZ[k]] = src[ZZ[k]] * qt[c[ci].tq][k];
+                    jidct(blk, &big[ci][(by * 8) * cw + bx * 8], cw);
+                    continue;
+                }
                 for (int k = 0; k < 64; k++) blk[k] = 0;
                 int tt = jdecode(&br, &dcT[c[ci].dc]);
                 c[ci].pred += jext(&br, tt & 15);
@@ -362,8 +476,12 @@ static bool jpeg_decode(const uint8_t *f, size_t n, uint32_t **out, int *ow, int
         px[(size_t)y * dw + x] = (acc[o] / cnt) << 16 | (acc[o + 1] / cnt) << 8 | (acc[o + 2] / cnt);
     }
     kfree(acc);
+    for (int i = 0; i < nc; i++) kfree(c[i].co);
     *out = px; *ow = dw; *oh = dh;
     return true;
+fail:
+    for (int i = 0; i < 4; i++) if (i < nc) kfree(c[i].co);
+    return false;
 }
 
 bool img_decode(const uint8_t *f, size_t n, uint32_t **px, int *w, int *h) {
