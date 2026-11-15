@@ -46,7 +46,7 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | NVMe | [~] | Q | polled driver, 512-byte sectors only, namespace 1; boots + reads/writes in QEMU. NOT tried on a real SSD |
 | USB mass storage | [~] | Q | xHCI bulk-only SCSI driver exists, see changelog 2026-11-10; NOT tried on real HW |
 | Own FS (journaling, permissions) | [ ] | - | |
-| Mount/unmount, multiple disks | [ ] | - | |
+| Mount/unmount, multiple disks | [~] | Q | read-only look at a second disk from the Terminal (dls/dcat/dcp, switches the one global volume temporarily, refused while programs run) 2026-11-15; real simultaneous mounts / writing / unmount still missing |
 
 ## 3. Hardware drivers
 | PS/2 keyboard + mouse | [x] | Q | |
