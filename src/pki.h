@@ -13,3 +13,5 @@ typedef struct {
 const char *pki_verify_chain(const char *host, const uint8_t *body, int blen, pubkey_t *leaf);
 /* Check a TLS 1.2 SignatureAndHashAlgorithm signature (0x0401 rsa-sha256, 0x0501/0x0601 rsa-sha384/512, 0x0403 ecdsa-p256-sha256). */
 bool pki_verify_sig(const pubkey_t *k, int tls_sigalg, const uint8_t *msg, int mlen, const uint8_t *sig, int siglen);
+/* P-256 ECDH (TLS key exchange): pub = priv*G; with `peer` (65-byte uncompressed point) also shared = x(priv*peer). false = bad key / point. */
+bool p256_ecdh(const uint8_t priv[32], const uint8_t *peer, uint8_t pub[65], uint8_t shared[32]);

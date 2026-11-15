@@ -51,7 +51,7 @@ media player is the *last* thing on the list, because it needs almost everything
 - [x] TLS: ECDSA P-384 (+SHA-384) for certs and key-exchange signatures (2026-11-05; QEMU-tested vs openssl s_server with P-384 chain; also P-256/P-384 mixed chains on host)
 - [x] TLS 1.3 client (2026-11-05): TLS_AES_128_GCM_SHA256 + x25519, HKDF key schedule, CertificateVerify + Finished, KeyUpdate; RSA-PSS (rsa_pss_rsae_sha256/384/512) also in TLS 1.2. QEMU-tested vs openssl s_server (RSA, P-256, P-384 certs, 1.2+PSS)
 - [x] TLS: ChaCha20-Poly1305 / AES-256-GCM suites (done 2026-11-15)
-- [ ] TLS: P-256 key share, session resumption, HelloRetryRequest, client certs, revocation, real-internet test
+- [x] TLS: P-256 key share + HelloRetryRequest (2026-11-15). [ ] session resumption, client certs, revocation, real-internet test
 - [x] HTTP: chunked encoding, redirects; async fetch so the UI never blocks
 - [x] async fpkg download (done 2026-11-04: Packages app installs on a worker thread). [x] HTTP keep-alive (done 2026-11-15)
 - [x] Intel HDA audio (src/hda.c, done 2026-11-05: controller reset, CORB/RIRB, generic codec path search pin->mixer->DAC, 48 kHz 16-bit stream; used when no AC97 is present; verified in QEMU intel-hda + hda-duplex with a wav capture, AC97 re-verified). [ ] MP3/OGG decoding, USB (xHCI)

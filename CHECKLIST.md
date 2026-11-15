@@ -69,7 +69,7 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | TLS cert verification (RSA, ECDSA P-256/P-384, /CA.PEM 122 roots) | [x] | Q | |
 | TLS 1.3 (AES-128-GCM, x25519), RSA-PSS | [x] | Q | vs openssl only; real sites untested |
 | TLS ChaCha20 / AES-256 | [x] | 2026-11-15 | TLS 1.3 + 1.2, SHA-384 suites; tested vs host openssl (QEMU) |
-| TLS HelloRetryRequest / resumption / revocation | [ ] | - | some sites will still fail |
+| TLS HelloRetryRequest / resumption / revocation | [~] | Q | HelloRetryRequest + P-256 key share (TLS 1.3) and P-256 ECDHE (TLS 1.2) done 2026-11-15; resumption, revocation, client certs missing |
 | Listen/accept (server sockets) | [x] | Q | TCP listen/accept (4 listeners, backlog 8, 7 connections), Python http.server and a C server tested from the host through QEMU port forwarding |
 | IPv6, firewall | [ ] | - | |
 | Multiple simultaneous TCP connections | [~] | Q | 3 Linux sockets at once + 1 kernel stream (wget/TLS/browser). Kernel API still one stream |
@@ -170,6 +170,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-15 - TLS: P-256 key exchange + HelloRetryRequest
+- Done: P-256 ECDH (`p256_ecdh` in pki.c, on-curve check of the peer point). TLS 1.3: if the server answers with HelloRetryRequest (it wants P-256, not x25519) the client replaces the first ClientHello by a message_hash in the transcript, echoes the cookie, sends a second ClientHello with a P-256 key share and continues (works for the SHA-256 and SHA-384 suites). TLS 1.2: ServerKeyExchange with curve P-256 (signature input and ClientKeyExchange sized for 65-byte points). ClientHello is now built by one function (`build_ch`). A CCS record before the ServerHello is no longer treated as "server encrypts now".
+- Verified (QEMU vs host openssl 3): selftest has 3 new checks (RFC 5903 public keys, shared secret on both sides, off-curve point rejected; vectors cross-checked with host crypto); new interop cases with `s_server -groups P-256`: 1.3 + AES-128, 1.3 + AES-256 (SHA-384 transcript), 1.3 + ChaCha20, 1.2 ECDHE P-256; the server log showed two ClientHello / two ServerHello (HRR really happened) and the page downloaded. make test 23/23.
+- NOT done: P-384 / x448 key shares, second HelloRetryRequest, session resumption, client certs, revocation. NOT verified: real internet servers, VirtualBox. P-256 scalar multiplication is not constant time (timing side channel; fine for this project, not for a real client) and takes noticeable time under emulation.
 ### 2026-11-15 - Second disk, read-only (dls / dcat / dcp)
 - Done: Terminal commands `dls N [/folder]`, `dcat N /file`, `dcp N /file NAME` (N from `disks`) read a FAT32 volume on another SATA/NVMe/USB disk. The FAT32 driver still has ONE global volume and no locking, so this is NOT a real mount: each command switches the volume to disk N, reads, restores the system volume (state saved/restored in fat32.c) and only then writes the copy to the system disk. Refused while any Linux program runs. Nothing is ever written to the other disk. src/multidisk.c.
 - Verified (QEMU, 2nd AHCI disk, bare FAT32): list root and subfolder, cat, 100 KB copy identical on the host, system disk still readable afterwards, refusal while `sleep &` runs, bad disk number; make test 23/23 (5 new cases).
