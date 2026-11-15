@@ -170,6 +170,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-15 - Files: search across subfolders; TLS verification test
+- Done: typing in Files now searches the current folder and every subfolder (depth <= 4, 64 folders, 128 hits); hits show "in <folder>"; Open/Enter/Delete act on the hit's real folder (files open in their app with the right directory, folders navigate there). QEMU-tested: "adam" finds PICS/ADAM7.PNG and Enter opens it in Photos (screenshot checked). New test: TLS verification ON against a private CA (RSA + ECDSA leaves, SHA-384 suites, wrong-name cert refused), 17/17 pass.
+- NOT verified: deleting a hit inside a subfolder, entering a folder hit that is nested two levels deep (code path written, not exercised), VirtualBox.
+
 ### 2026-11-15 - TLS: ChaCha20-Poly1305, AES-256-GCM, SHA-384 suites; https in terminal wget
 - Done: ChaCha20-Poly1305 (RFC 8439, integer-only, selftest vector), AES-256 key schedule + GCM, SHA-384 transcript/HKDF/HMAC and a SHA-384 TLS 1.2 PRF. Suites now offered: TLS 1.3 0x1301/0x1302/0x1303 and TLS 1.2 0xC02F/C02B/C030/C02C/CCA8/CCA9. Terminal `wget https://...` works. New test: host `openssl s_server` offering one suite at a time (6 cases: 1.3 ChaCha/AES-128/AES-256, 1.2 ChaCha/AES-128/AES-256), a negative control confirmed the test can fail. 16/16 pass in QEMU.
 - NOT verified: certificate verification ON with the SHA-384 suites (tests used `tlsverify off` with a self-signed cert), real internet servers, VirtualBox. NOT done: HelloRetryRequest, session resumption, client certs, revocation, P-256 key share.

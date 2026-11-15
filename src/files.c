@@ -15,6 +15,8 @@ typedef struct {
     uint32_t dir;
     char path[96];
     fs_dirent_t ents[MAX_ENT];
+    uint32_t edir[MAX_ENT];          /* folder that holds each listed entry (differs from dir in search results) */
+    char rel[MAX_ENT][40];           /* that folder relative to the current one ("" = current) */
     int count, sel, scroll;
     int cw, ch, vis;                 /* content size and visible rows (resizable) */
     char query[16]; int qlen;        /* type-to-search filter */
@@ -41,26 +43,62 @@ static bool has_ext(const char *name, const char *ext) {
     return true;
 }
 
+static bool name_hit(const files_t *f, const char *nm) {         /* case-insensitive substring */
+    for (int a = 0; nm[a]; a++) {
+        int b = 0;
+        while (b < f->qlen && nm[a + b]) {
+            char x = nm[a + b], y = f->query[b];
+            if (x >= 'A' && x <= 'Z') x += 32;
+            if (y >= 'A' && y <= 'Z') y += 32;
+            if (x != y) break;
+            b++;
+        }
+        if (b == f->qlen) return true;
+    }
+    return false;
+}
+
+/* Walk the subfolders below `dir` (depth <= 4, at most 64 folders in all) and append matches. */
+static void search_sub(files_t *f, uint32_t dir, const char *rel, int depth, int *k, int *budget) {
+    fs_dirent_t *buf = kmalloc(sizeof(fs_dirent_t) * MAX_ENT);
+    if (!buf) return;
+    int n = fs_list(dir, buf, MAX_ENT);
+    for (int i = 0; i < n && *k < MAX_ENT; i++) {
+        const fs_dirent_t *e = &buf[i];
+        if (!kstrcmp(e->name, ".") || !kstrcmp(e->name, "..")) continue;
+        if (name_hit(f, e->name)) { f->ents[*k] = *e; f->edir[*k] = dir; kstrcpy_n(f->rel[*k], rel, sizeof f->rel[*k]); (*k)++; }
+    }
+    for (int i = 0; i < n && depth < 4 && *budget > 0 && *k < MAX_ENT; i++) {
+        const fs_dirent_t *e = &buf[i];
+        if (!e->is_dir || !e->cluster || !kstrcmp(e->name, ".") || !kstrcmp(e->name, "..")) continue;
+        char sub[40];
+        if (rel[0]) ksnprintf(sub, sizeof sub, "%s/%s", rel, e->name); else kstrcpy_n(sub, e->name, sizeof sub);
+        (*budget)--;
+        search_sub(f, e->cluster, sub, depth + 1, k, budget);
+    }
+    kfree(buf);
+}
+
 static void reload(files_t *f) {
     int n = fs_ready() ? fs_list(f->dir, f->ents, MAX_ENT) : -1;
     f->count = n < 0 ? 0 : n;
-    if (f->qlen) {                                           /* type-to-search: keep names containing the text */
+    for (int i = 0; i < f->count; i++) { f->edir[i] = f->dir; f->rel[i][0] = 0; }
+    if (f->qlen) {                                           /* type-to-search: this folder first, then every subfolder */
         int k = 0;
-        for (int i = 0; i < f->count; i++) {
-            const char *nm = f->ents[i].name;
-            bool hit = false;
-            for (int a = 0; nm[a] && !hit; a++) {
-                int b = 0;
-                while (b < f->qlen && nm[a + b]) {
-                    char x = nm[a + b], y = f->query[b];
-                    if (x >= 'A' && x <= 'Z') x += 32;
-                    if (y >= 'A' && y <= 'Z') y += 32;
-                    if (x != y) break;
-                    b++;
+        for (int i = 0; i < f->count; i++)
+            if (name_hit(f, f->ents[i].name)) { f->ents[k] = f->ents[i]; f->edir[k] = f->dir; f->rel[k][0] = 0; k++; }
+        int budget = 64;
+        if (fs_ready()) {
+            fs_dirent_t *top = kmalloc(sizeof(fs_dirent_t) * MAX_ENT);
+            if (top) {
+                int tn = fs_list(f->dir, top, MAX_ENT);
+                for (int i = 0; i < tn && budget > 0 && k < MAX_ENT; i++) {
+                    if (!top[i].is_dir || !top[i].cluster || !kstrcmp(top[i].name, ".") || !kstrcmp(top[i].name, "..")) continue;
+                    budget--;
+                    search_sub(f, top[i].cluster, top[i].name, 1, &k, &budget);
                 }
-                hit = b == f->qlen;
+                kfree(top);
             }
-            if (hit) f->ents[k++] = f->ents[i];
         }
         f->count = k;
     }
@@ -71,8 +109,15 @@ static void reload(files_t *f) {
 
 static void say(files_t *f, const char *m) { kstrcpy_n(f->msg, m, sizeof f->msg); }
 
-static void go_into(files_t *f, const fs_dirent_t *e) {
+static void go_into(files_t *f, const fs_dirent_t *e, const char *rel) {
     f->qlen = 0; f->query[0] = 0;
+    if (rel && rel[0]) {                                      /* entered from a search result: step down to its parent first */
+        size_t n = kstrlen(f->path);
+        if (n + kstrlen(rel) + 2 < sizeof f->path) {
+            if (n > 1) f->path[n++] = '/';
+            kstrcpy_n(f->path + n, rel, sizeof f->path - n);
+        }
+    }
     if (!kstrcmp(e->name, "..")) {
         char *slash = NULL;
         for (char *p = f->path; *p; p++) if (*p == '/') slash = p;
@@ -92,7 +137,8 @@ static void go_into(files_t *f, const fs_dirent_t *e) {
 static void open_selected(files_t *f) {
     if (f->sel < 0 || f->sel >= f->count) return;
     fs_dirent_t *e = &f->ents[f->sel];
-    if (e->is_dir) { go_into(f, e); return; }
+    if (e->is_dir) { go_into(f, e, f->rel[f->sel]); return; }
+    uint32_t fdir = f->edir[f->sel];
 
     if (has_ext(e->name, ".ELF")) {
         if (e->size == 0 || e->size > (1u << 20)) { say(f, "bad ELF size"); return; }
@@ -116,25 +162,25 @@ static void open_selected(files_t *f) {
         return;
     }
     if (has_ext(e->name, ".WAV")) {
-        window_t *pl = app_player(120, 70, f->dir, e->name);
+        window_t *pl = app_player(120, 70, fdir, e->name);
         if (pl) wm_open(pl); else say(f, "could not open");
         return;
     }
     if (has_ext(e->name, ".BMP") || has_ext(e->name, ".PNG") || has_ext(e->name, ".JPG") || has_ext(e->name, ".JPEG")) {
-        window_t *ph = app_photos(100, 60, f->dir, e->name);
+        window_t *ph = app_photos(100, 60, fdir, e->name);
         if (ph) wm_open(ph); else say(f, "could not open image");
         return;
     }
     {   /* Office documents and code go to their own apps */
         window_t *ow = NULL; const char *nm = e->name;
-        if (has_ext(nm, ".DOCX") || has_ext(nm, ".FWD")) ow = app_writer_file(70, 50, f->dir, nm);
-        else if (has_ext(nm, ".XLSX") || has_ext(nm, ".FSH") || has_ext(nm, ".CSV")) ow = app_sheets_file(70, 50, f->dir, nm);
-        else if (has_ext(nm, ".PPTX") || has_ext(nm, ".FSL")) ow = app_slides_file(60, 40, f->dir, nm);
-        else if (e->size <= 65536 && (has_ext(nm, ".C") || has_ext(nm, ".H") || has_ext(nm, ".CC") || has_ext(nm, ".CPP") || has_ext(nm, ".HPP") || has_ext(nm, ".PY") || has_ext(nm, ".LUA") || has_ext(nm, ".JS") || has_ext(nm, ".ASM") || has_ext(nm, ".S") || has_ext(nm, ".INC") || has_ext(nm, ".JSON") || has_ext(nm, ".MK") || has_ext(nm, ".SH") || !kstrcmp(nm, "Makefile"))) ow = app_code(80, 50, f->dir, nm);
+        if (has_ext(nm, ".DOCX") || has_ext(nm, ".FWD")) ow = app_writer_file(70, 50, fdir, nm);
+        else if (has_ext(nm, ".XLSX") || has_ext(nm, ".FSH") || has_ext(nm, ".CSV")) ow = app_sheets_file(70, 50, fdir, nm);
+        else if (has_ext(nm, ".PPTX") || has_ext(nm, ".FSL")) ow = app_slides_file(60, 40, fdir, nm);
+        else if (e->size <= 65536 && (has_ext(nm, ".C") || has_ext(nm, ".H") || has_ext(nm, ".CC") || has_ext(nm, ".CPP") || has_ext(nm, ".HPP") || has_ext(nm, ".PY") || has_ext(nm, ".LUA") || has_ext(nm, ".JS") || has_ext(nm, ".ASM") || has_ext(nm, ".S") || has_ext(nm, ".INC") || has_ext(nm, ".JSON") || has_ext(nm, ".MK") || has_ext(nm, ".SH") || !kstrcmp(nm, "Makefile"))) ow = app_code(80, 50, fdir, nm);
         if (ow) { wm_open(ow); ow->app = has_ext(nm, ".DOCX") || has_ext(nm, ".FWD") ? APP_WRITER : (has_ext(nm, ".XLSX") || has_ext(nm, ".FSH") || has_ext(nm, ".CSV")) ? APP_SHEETS : (has_ext(nm, ".PPTX") || has_ext(nm, ".FSL")) ? APP_SLIDES : APP_CODE; return; }
     }
     if (e->size > 32768) { say(f, "too big for Notepad (32 KB max)"); return; }
-    window_t *np = app_notepad(80, 50, f->dir, e->name);
+    window_t *np = app_notepad(80, 50, fdir, e->name);
     if (np) wm_open(np); else say(f, "could not open");
 }
 
@@ -143,12 +189,12 @@ static void do_delete(files_t *f) {
     fs_dirent_t *e = &f->ents[f->sel];
     if (!kstrcmp(e->name, "..")) return;
     /* never let a stray click remove the boot files */
-    if (!kstrcmp(e->name, "kernel.elf") || (f->dir == fs_root() &&
+    if (!kstrcmp(e->name, "kernel.elf") || (f->edir[f->sel] == fs_root() &&
         (!kstrcmp(e->name, "EFI") || !kstrcmp(e->name, "boot") || !kstrcmp(e->name, "limine.conf")))) {
         say(f, "protected: needed to boot");
         return;
     }
-    if (fs_delete(f->dir, e->name)) say(f, "deleted");
+    if (fs_delete(f->edir[f->sel], e->name)) say(f, "deleted");
     else if (sysprot_last_denied()) say(f, "protected system file (Terminal: sysprot off)");
     else say(f, e->is_dir ? "folder not empty" : "delete failed");
     reload(f);
@@ -222,7 +268,12 @@ static void files_draw(window_t *w, int cx, int cy) {
             gfx_fill_rect(ix + 5, iy + 5, 6, 1, 0x00A0A6B4);
             gfx_fill_rect(ix + 5, iy + 8, 6, 1, 0x00A0A6B4);
         }
-        gfx_text(&font_ui, cx + 40, y + 3, e->name, COL_INK);
+        int nx = gfx_text(&font_ui, cx + 40, y + 3, e->name, COL_INK);
+        if (f->rel[i][0]) {                                   /* search hit in a subfolder: show where */
+            char where[44]; ksnprintf(where, sizeof where, "in %s", f->rel[i]);
+            int wx = nx + 10;
+            if (wx + gfx_text_w(&font_sm, where) < cx + f->cw - 80) gfx_text(&font_sm, wx, y + 5, where, COL_INK2);
+        }
         if (!e->is_dir) {
             char sz[24];
             if (e->size >= 1024) ksnprintf(sz, sizeof sz, "%lu KB", (unsigned long)((e->size + 1023) / 1024));
@@ -245,7 +296,7 @@ static void files_mouse(window_t *w, int lx, int ly, int buttons, int ev) {
             switch (i) {
             case 0: if (f->qlen) { f->qlen = 0; f->query[0] = 0; reload(f); }
                     for (int k = 0; k < f->count; k++)
-                        if (!kstrcmp(f->ents[k].name, "..")) { go_into(f, &f->ents[k]); break; }
+                        if (!kstrcmp(f->ents[k].name, "..")) { go_into(f, &f->ents[k], NULL); break; }
                     break;
             case 1: open_selected(f); break;
             case 2: do_delete(f); break;
@@ -293,7 +344,7 @@ static void files_key(window_t *w, int ch) {
     else if (ch == KEY_DOWN && f->sel + 1 < f->count) f->sel++;
     else if (ch == '\n') open_selected(f);
     else if (ch == KEY_DEL) do_delete(f);
-    else if (ch == '\b') { for (int k = 0; k < f->count; k++) if (!kstrcmp(f->ents[k].name, "..")) { go_into(f, &f->ents[k]); break; } }
+    else if (ch == '\b') { for (int k = 0; k < f->count; k++) if (!kstrcmp(f->ents[k].name, "..")) { go_into(f, &f->ents[k], NULL); break; } }
     if (f->sel < f->scroll) f->scroll = f->sel < 0 ? 0 : f->sel;
     if (f->sel >= f->scroll + f->vis) f->scroll = f->sel - f->vis + 1;
 }
