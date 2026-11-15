@@ -1,6 +1,7 @@
 /* Kernel self-test: `selftest` in the Terminal. Every check prints "TEST name ... PASS/FAIL"; the last line is
  * "SELFTEST: passed/total". tests/run_tests.py (make test) reads the serial mirror of that output. */
 #include "kernel.h"
+#include "crypto.h"
 
 static int total, passed;
 static void (*out)(const char *);
@@ -99,6 +100,21 @@ static void t_fs(void) {
     kfree(big); kfree(rb);
 }
 
+static void t_crypto(void) {                                  /* RFC 8439 section 2.8.2 vector */
+    uint8_t key[32], nonce[12] = { 7, 0, 0, 0, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47 };
+    static const uint8_t aad[12] = { 0x50, 0x51, 0x52, 0x53, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7 };
+    static const uint8_t pt[] = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+    static const uint8_t c0[8] = { 0xd3, 0x1a, 0x8d, 0x34, 0x64, 0x8e, 0x60, 0xdb };
+    static const uint8_t tg[16] = { 0x1a, 0xe1, 0x0b, 0x59, 0x4f, 0x09, 0xe2, 0x6a, 0x7e, 0x90, 0x2e, 0xcb, 0xd0, 0x60, 0x06, 0x91 };
+    uint8_t ct[sizeof pt], tag[16], back[sizeof pt];
+    for (int i = 0; i < 32; i++) key[i] = (uint8_t)(0x80 + i);
+    chapoly_seal(key, nonce, aad, 12, pt, sizeof pt - 1, ct, tag);
+    check("crypto: ChaCha20-Poly1305 matches RFC 8439 vector", !memcmp(ct, c0, 8) && !memcmp(tag, tg, 16));
+    check("crypto: ChaCha20-Poly1305 open round-trips", chapoly_open(key, nonce, aad, 12, ct, sizeof pt - 1, back, tag) && !memcmp(back, pt, sizeof pt - 1));
+    ct[5] ^= 1;
+    check("crypto: ChaCha20-Poly1305 rejects tampering", !chapoly_open(key, nonce, aad, 12, ct, sizeof pt - 1, back, tag));
+}
+
 static void t_disk(void) {
     unsigned h0, m0, h1, m1;
     static uint8_t a[512], b[512];
@@ -121,7 +137,7 @@ static void t_sched(void) {
 int selftest_run(void (*output)(const char *)) {
     out = output; total = passed = 0;
     out("SELFTEST: start\n");
-    t_strings(); t_memory(); t_time(); t_fs(); t_disk(); t_sched();
+    t_strings(); t_memory(); t_time(); t_fs(); t_crypto(); t_disk(); t_sched();
     char m[64];
     ksnprintf(m, sizeof m, "SELFTEST: %d/%d passed\n", passed, total);
     out(m);

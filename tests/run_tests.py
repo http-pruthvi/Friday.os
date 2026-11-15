@@ -123,6 +123,33 @@ def test_server_sockets(vm):
     if not vm.wait_for(r"srvlx: done", 30): problems.append("server did not finish 3 requests")
     return problems
 
+def test_tls_suites(vm):
+    """host `openssl s_server` offers exactly one cipher suite at a time; the guest must negotiate it (verification off: self-signed)"""
+    import subprocess
+    tmp = tempfile.mkdtemp(prefix="friday-tls-")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", tmp + "/k.pem", "-out", tmp + "/c.pem",
+                    "-subj", "/CN=test", "-days", "2"], check=True, capture_output=True)
+    open(tmp + "/www", "w").write("x")
+    suites = [("TLS 1.3 ChaCha20-Poly1305", 14431, ["-tls1_3", "-ciphersuites", "TLS_CHACHA20_POLY1305_SHA256"]),
+              ("TLS 1.3 AES-128-GCM", 14432, ["-tls1_3", "-ciphersuites", "TLS_AES_128_GCM_SHA256"]),
+              ("TLS 1.2 ChaCha20-Poly1305", 14433, ["-tls1_2", "-cipher", "ECDHE-RSA-CHACHA20-POLY1305"]),
+              ("TLS 1.3 AES-256-GCM", 14435, ["-tls1_3", "-ciphersuites", "TLS_AES_256_GCM_SHA384"]),
+              ("TLS 1.2 AES-256-GCM", 14436, ["-tls1_2", "-cipher", "ECDHE-RSA-AES256-GCM-SHA384"]),
+              ("TLS 1.2 AES-128-GCM", 14434, ["-tls1_2", "-cipher", "ECDHE-RSA-AES128-GCM-SHA256"])]
+    problems = []
+    vm.type("tlsverify off\n")
+    for name, port, args in suites:
+        srv = subprocess.Popen(["openssl", "s_server", "-accept", str(port), "-cert", tmp + "/c.pem", "-key", tmp + "/k.pem", "-www"] + args,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            time.sleep(1)
+            ok, out = vm.run(f"wget https://10.0.2.2:{port}/", r"HTTP \d+, \d+ bytes|failed \(", 40)
+            if not re.search(r"HTTP 200, \d+ bytes", out): problems.append(f"{name}: {out.strip()[-120:]!r}")
+        finally:
+            srv.kill()
+    shutil.rmtree(tmp, ignore_errors=True)
+    return problems
+
 def test_python_http_server(vm):
     """Python's own http.server (socketserver + poll + threads) serving the FAT32 disk to the host"""
     vm.type("python3 -m http.server 8080 &\n")
@@ -133,7 +160,8 @@ def test_python_http_server(vm):
     except Exception as e:
         return [f"host request failed: {e}"]
 
-FUNC_CASES = [("server sockets (listen/accept, 100 KB reply)", test_server_sockets),
+FUNC_CASES = [("TLS cipher suites against host openssl", test_tls_suites),
+              ("server sockets (listen/accept, 100 KB reply)", test_server_sockets),
               ("python http.server serves a file", test_python_http_server)]
 
 def main():

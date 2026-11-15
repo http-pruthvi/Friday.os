@@ -191,6 +191,11 @@ static bool rsa_verify(const uint8_t *n, int nlen, const uint8_t *e, int elen, i
     return d == 0;
 }
 
+void sha384(const uint8_t *msg, size_t n, uint8_t out[48]) {
+    uint8_t o[64]; sha512_any(384, msg, n, o);
+    for (int i = 0; i < 48; i++) out[i] = o[i];
+}
+
 /* RSASSA-PSS (RFC 8017 9.1.2) with MGF1 over the same hash and salt length = hash length (what TLS requires). */
 static int hash_any(int bits, const uint8_t *msg, size_t n, uint8_t *out) {
     if (bits == 256) { sha256_t c; sha256_init(&c); sha256_update(&c, msg, n); sha256_final(&c, out); return 32; }

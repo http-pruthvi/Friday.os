@@ -68,7 +68,8 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | TLS 1.2 (ECDHE x25519, AES-128-GCM) | [x] | Q | |
 | TLS cert verification (RSA, ECDSA P-256/P-384, /CA.PEM 122 roots) | [x] | Q | |
 | TLS 1.3 (AES-128-GCM, x25519), RSA-PSS | [x] | Q | vs openssl only; real sites untested |
-| TLS ChaCha20 / AES-256 / HelloRetryRequest / resumption / revocation | [ ] | - | some sites will fail until added |
+| TLS ChaCha20 / AES-256 | [x] | 2026-11-15 | TLS 1.3 + 1.2, SHA-384 suites; tested vs host openssl (QEMU) |
+| TLS HelloRetryRequest / resumption / revocation | [ ] | - | some sites will still fail |
 | Listen/accept (server sockets) | [x] | Q | TCP listen/accept (4 listeners, backlog 8, 7 connections), Python http.server and a C server tested from the host through QEMU port forwarding |
 | IPv6, firewall | [ ] | - | |
 | Multiple simultaneous TCP connections | [~] | Q | 3 Linux sockets at once + 1 kernel stream (wget/TLS/browser). Kernel API still one stream |
@@ -168,6 +169,10 @@ Risk: ALL tiers will NOT fit in 8 weeks together with the Office suite. Order of
 USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNIX, real job control, demand paging + COW, multi-connection TCP, TLS leftovers (ChaCha20, AES-256, HRR), SDL2 backend, QuickJS, multi-user login, installer.
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
+
+### 2026-11-15 - TLS: ChaCha20-Poly1305, AES-256-GCM, SHA-384 suites; https in terminal wget
+- Done: ChaCha20-Poly1305 (RFC 8439, integer-only, selftest vector), AES-256 key schedule + GCM, SHA-384 transcript/HKDF/HMAC and a SHA-384 TLS 1.2 PRF. Suites now offered: TLS 1.3 0x1301/0x1302/0x1303 and TLS 1.2 0xC02F/C02B/C030/C02C/CCA8/CCA9. Terminal `wget https://...` works. New test: host `openssl s_server` offering one suite at a time (6 cases: 1.3 ChaCha/AES-128/AES-256, 1.2 ChaCha/AES-128/AES-256), a negative control confirmed the test can fail. 16/16 pass in QEMU.
+- NOT verified: certificate verification ON with the SHA-384 suites (tests used `tlsverify off` with a self-signed cert), real internet servers, VirtualBox. NOT done: HelloRetryRequest, session resumption, client certs, revocation, P-256 key share.
 
 ### 2026-11-14 - socketpair (AF_UNIX) + clock_getres
 - Done: socketpair (53) with two 16 KiB rings, blocking and non-blocking, EOF/EPIPE when the peer closes, shutdown(WR), dup/fork sharing, poll/select/epoll readiness, sendto/recvfrom/sendmsg/recvmsg on it, FIONBIO/FIONREAD, getsockname, SO_TYPE; clock_getres (229, 10 ms). Python asyncio (event loop self-pipe + streams over a socketpair) now runs. Tests unxlx and AIO.PY added; test runner no longer flags the word "Exception" in program output as a kernel panic. 15/15 pass in QEMU.
