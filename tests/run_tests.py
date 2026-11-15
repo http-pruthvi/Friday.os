@@ -20,6 +20,21 @@ KEYS = {'|': 'shift-backslash', '$': 'shift-4', '&': 'shift-7', '%': 'shift-5', 
         '(': 'shift-9', ')': 'shift-0', ':': 'shift-semicolon', '+': 'shift-equal', '*': 'shift-8', '/': 'slash', '.': 'dot',
         ',': 'comma', '>': 'shift-dot', '"': 'shift-apostrophe', '^': 'shift-6', ' ': 'spc', '-': 'minus', '_': 'shift-minus'}
 
+def make_test_pki(tmp):
+    """CA + RSA leaf + EC leaf (SAN DNS:10.0.2.2) + a leaf for another name, all short-lived"""
+    d = os.path.join(tmp, "pki"); os.makedirs(d)
+    def sh(*a): subprocess.run(a, cwd=d, check=True, capture_output=True)
+    sh("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-subj", "/CN=FridayTestCA", "-days", "2",
+       "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign")
+    def leaf(name, keyargs, san):
+        if keyargs[0] == "ec": sh("openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", name + ".key")
+        else: sh("openssl", "genrsa", "-out", name + ".key", "2048")
+        sh("openssl", "req", "-new", "-key", name + ".key", "-out", name + ".csr", "-subj", "/CN=" + san)
+        open(d + "/" + name + ".ext", "w").write(f"subjectAltName=DNS:{san}\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n")
+        sh("openssl", "x509", "-req", "-in", name + ".csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-out", name + ".pem", "-days", "2", "-extfile", name + ".ext")
+    leaf("rsa", ["rsa"], "10.0.2.2"); leaf("ec", ["ec"], "10.0.2.2"); leaf("other", ["rsa"], "example.org")
+    return d
+
 class Vm:
     def __init__(self, tmp):
         self.tmp = tmp
@@ -28,6 +43,10 @@ class Vm:
         cfg = os.path.join(tmp, "SYSTEM.CFG")
         open(cfg, "w").write("setup=1\n")                    # skip the first-boot wizard
         subprocess.run(["mcopy", "-o", "-i", f"{img}@@{OFFSET}", cfg, "::/SYSTEM.CFG"], check=True)
+        self.pki = make_test_pki(tmp)                         # private CA appended to the guest trust store (/CA.PEM)
+        ca = os.path.join(tmp, "CA.PEM")
+        open(ca, "wb").write(open(os.path.join(ROOT, "disk", "CA.PEM"), "rb").read() + b"\n" + open(self.pki + "/ca.pem", "rb").read())
+        subprocess.run(["mcopy", "-o", "-i", f"{img}@@{OFFSET}", ca, "::/CA.PEM"], check=True)
         shutil.copy(VARS, os.path.join(tmp, "vars.fd"))
         self.serial = os.path.join(tmp, "serial.log")
         mon = os.path.join(tmp, "mon.sock")
@@ -150,6 +169,28 @@ def test_tls_suites(vm):
     shutil.rmtree(tmp, ignore_errors=True)
     return problems
 
+def test_tls_verify(vm):
+    """certificate verification ON against a private CA: RSA and ECDSA leaves, SHA-384 suites, and a wrong-name certificate that must be refused"""
+    import subprocess
+    cases = [("1.3 AES-256 + RSA cert", 14441, "rsa", ["-tls1_3", "-ciphersuites", "TLS_AES_256_GCM_SHA384"], True),
+             ("1.3 ChaCha + ECDSA cert", 14442, "ec", ["-tls1_3", "-ciphersuites", "TLS_CHACHA20_POLY1305_SHA256"], True),
+             ("1.2 AES-256 + RSA cert", 14443, "rsa", ["-tls1_2", "-cipher", "ECDHE-RSA-AES256-GCM-SHA384"], True),
+             ("1.2 AES-256 + ECDSA cert", 14444, "ec", ["-tls1_2", "-cipher", "ECDHE-ECDSA-AES256-GCM-SHA384"], True),
+             ("wrong site name is refused", 14445, "other", ["-tls1_3"], False)]
+    problems = []
+    vm.type("tlsverify on\n")
+    for name, port, cert, args, good in cases:
+        srv = subprocess.Popen(["openssl", "s_server", "-accept", str(port), "-cert", f"{vm.pki}/{cert}.pem", "-key", f"{vm.pki}/{cert}.key", "-www"] + args,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            time.sleep(1)
+            ok, out = vm.run(f"wget https://10.0.2.2:{port}/", r"HTTP \d+, \d+ bytes|failed \(", 40)
+            got = bool(re.search(r"HTTP 200, \d+ bytes", out))
+            if got != good: problems.append(f"{name}: {out.strip()[-140:]!r}")
+        finally:
+            srv.kill()
+    return problems
+
 def test_python_http_server(vm):
     """Python's own http.server (socketserver + poll + threads) serving the FAT32 disk to the host"""
     vm.type("python3 -m http.server 8080 &\n")
@@ -161,6 +202,7 @@ def test_python_http_server(vm):
         return [f"host request failed: {e}"]
 
 FUNC_CASES = [("TLS cipher suites against host openssl", test_tls_suites),
+              ("TLS verification on (private CA, RSA/ECDSA, SHA-384)", test_tls_verify),
               ("server sockets (listen/accept, 100 KB reply)", test_server_sockets),
               ("python http.server serves a file", test_python_http_server)]
 
