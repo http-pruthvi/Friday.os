@@ -131,6 +131,16 @@ static void t_p256(void) {                                    /* RFC 5903 sectio
     check("p256: point not on the curve is rejected", !p256_ecdh(i_, bad, pa, sa));
 }
 
+static void t_hpet(void) {
+    uint64_t h0 = hpet_mono_ns();
+    if (!h0) { check("hpet: absent on this machine (skipped)", true); return; }
+    uint64_t t0 = ticks; while (ticks < t0 + 11) { __asm__ volatile ("pause"); }      /* 10-11 ticks = 100-110 ms */
+    uint64_t h1 = hpet_mono_ns();
+    check("hpet: counter runs and agrees with the 100 Hz tick (90..160 ms for 10 ticks)", h1 > h0 && h1 - h0 >= 90000000ULL && h1 - h0 <= 160000000ULL);
+    uint64_t a = hpet_mono_ns(), b = hpet_mono_ns(), c = hpet_mono_ns();
+    check("hpet: monotonic, finer than a tick", b >= a && c >= b && c - a < 1000000ULL);
+}
+
 static void t_disk(void) {
     unsigned h0, m0, h1, m1;
     static uint8_t a[512], b[512];
@@ -153,7 +163,7 @@ static void t_sched(void) {
 int selftest_run(void (*output)(const char *)) {
     out = output; total = passed = 0;
     out("SELFTEST: start\n");
-    t_strings(); t_memory(); t_time(); t_fs(); t_crypto(); t_p256(); t_disk(); t_sched();
+    t_strings(); t_memory(); t_time(); t_fs(); t_crypto(); t_p256(); t_hpet(); t_disk(); t_sched();
     char m[64];
     ksnprintf(m, sizeof m, "SELFTEST: %d/%d passed\n", passed, total);
     out(m);

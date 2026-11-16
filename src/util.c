@@ -175,6 +175,30 @@ static void acpi_parse_dsdt(const uint8_t *d) {
     }
 }
 
+static int acpi_ncpu, acpi_nio, acpi_nover; static uint32_t acpi_lapic, acpi_ioapic;
+
+/* HPET: a free-running main counter (period in femtoseconds). Used only as a fine-grained monotonic clock (clock_gettime); the scheduler tick is still the PIT. */
+static volatile uint8_t *hpet_regs; static uint64_t hpet_period, hpet_phys, hpet_base, hpet_boot_ns; static bool hpet_64;
+static void hpet_init(uint64_t phys) {
+    volatile uint8_t *r = vmm_map_mmio(phys, 0x400);
+    if (!r) return;
+    uint64_t cap = *(volatile uint64_t *)r, per = cap >> 32;
+    if (per == 0 || per > 100000000ULL) return;                  /* spec: at most 100 ns per tick */
+    *(volatile uint64_t *)(r + 0x10) |= 1;                        /* ENABLE_CNF: start the main counter */
+    hpet_regs = r; hpet_period = per; hpet_phys = phys; hpet_64 = (cap & (1u << 13)) != 0;
+    hpet_base = hpet_64 ? *(volatile uint64_t *)(r + 0xF0) : *(volatile uint32_t *)(r + 0xF0);
+    hpet_boot_ns = ticks * 10000000ULL;
+}
+/* nanoseconds since boot from the HPET counter, 0 if there is none. */
+uint64_t hpet_mono_ns(void) {
+    if (!hpet_regs) return 0;
+    uint64_t c = hpet_64 ? *(volatile uint64_t *)(hpet_regs + 0xF0) : *(volatile uint32_t *)(hpet_regs + 0xF0);
+    static uint32_t last32; static uint64_t wraps;
+    if (!hpet_64) { if ((uint32_t)c < last32) wraps++; last32 = (uint32_t)c; c = (wraps << 32) | (uint32_t)c; }   /* 32-bit counter: count wraps (needs a call at least every ~5 min) */
+    uint64_t d = c - hpet_base;
+    return hpet_boot_ns + (d / 1000000) * hpet_period + (d % 1000000) * hpet_period / 1000000 + 1;
+}
+
 void acpi_init(uint64_t rsdp_addr) {
     if (!rsdp_addr) return;
     const uint8_t *r = vmm_map_mmio(rsdp_addr >= mem_hhdm() ? rsdp_addr - mem_hhdm() : rsdp_addr, 40);
@@ -185,22 +209,40 @@ void acpi_init(uint64_t rsdp_addr) {
     uint32_t esz = x ? 8 : 4, n = (rd32(root + 4) - 36) / esz;
     for (uint32_t i = 0; i < n && i < 64; i++) {
         const uint8_t *t = acpi_map(x ? rd64(root + 36 + i * 8) : rd32(root + 36 + i * 4));
-        if (!t || kstrncmp((const char *)t, "FACP", 4)) continue;
+        if (!t) continue;
         uint32_t tl = rd32(t + 4);
-        if (tl < 72) return;
-        acpi_pm1a = (uint16_t)rd32(t + 64);
-        acpi_pm1b = (uint16_t)rd32(t + 68);
-        acpi_smi = (uint16_t)rd32(t + 48); acpi_enable_val = t[52];
-        if (tl >= 129 && (rd32(t + 112) & (1u << 10)) && (t[116] == 0 || t[116] == 1)) {    /* RESET_REG_SUP, system memory or I/O */
-            acpi_has_reset = true; acpi_reset_space = t[116]; acpi_reset_addr = rd64(t + 120); acpi_reset_val = t[128];
+        if (!kstrncmp((const char *)t, "APIC", 4) && tl >= 44) {                 /* MADT: processors, I/O APICs, IRQ overrides */
+            acpi_lapic = rd32(t + 36);
+            for (uint32_t o = 44; o + 2 <= tl && t[o + 1] >= 2; o += t[o + 1]) {
+                if (t[o] == 0 && t[o + 1] >= 8 && (rd32(t + o + 4) & 3)) acpi_ncpu++;
+                else if (t[o] == 1 && t[o + 1] >= 12) { if (!acpi_nio) acpi_ioapic = rd32(t + o + 4); acpi_nio++; }
+                else if (t[o] == 2) acpi_nover++;
+            }
+        } else if (!kstrncmp((const char *)t, "HPET", 4) && tl >= 56 && t[40] == 0) {   /* address space 0 = system memory */
+            hpet_init(rd64(t + 44));
+        } else if (!kstrncmp((const char *)t, "FACP", 4) && tl >= 72) {
+            acpi_pm1a = (uint16_t)rd32(t + 64);
+            acpi_pm1b = (uint16_t)rd32(t + 68);
+            acpi_smi = (uint16_t)rd32(t + 48); acpi_enable_val = t[52];
+            if (tl >= 129 && (rd32(t + 112) & (1u << 10)) && (t[116] == 0 || t[116] == 1)) {    /* RESET_REG_SUP, system memory or I/O */
+                acpi_has_reset = true; acpi_reset_space = t[116]; acpi_reset_addr = rd64(t + 120); acpi_reset_val = t[128];
+            }
+            uint64_t dsdt = tl >= 148 ? rd64(t + 140) : 0;
+            if (!dsdt) dsdt = rd32(t + 40);
+            if (dsdt) { const uint8_t *d = acpi_map(dsdt); if (d && !kstrncmp((const char *)d, "DSDT", 4)) acpi_parse_dsdt(d); }
         }
-        uint64_t dsdt = tl >= 148 ? rd64(t + 140) : 0;
-        if (!dsdt) dsdt = rd32(t + 40);
-        if (dsdt) { const uint8_t *d = acpi_map(dsdt); if (d && !kstrncmp((const char *)d, "DSDT", 4)) acpi_parse_dsdt(d); }
-        char m[64]; ksnprintf(m, sizeof m, "acpi: pm1a=0x%x slp=%d reset=%d\n", acpi_pm1a, acpi_slp_a, acpi_has_reset ? 1 : 0);
-        serial_puts(m);
-        return;
     }
+    char m[96]; ksnprintf(m, sizeof m, "acpi: pm1a=0x%x slp=%d reset=%d cpus=%d ioapics=%d hpet=%d\n", acpi_pm1a, acpi_slp_a, acpi_has_reset ? 1 : 0, acpi_ncpu, acpi_nio, hpet_period ? 1 : 0);
+    serial_puts(m);
+}
+
+/* One line for the Terminal command `acpi`. */
+void acpi_describe(char *out, int max) {
+    char h[80];
+    if (hpet_period) ksnprintf(h, sizeof h, "HPET at 0x%x, %u fs/tick (%u kHz), %s counter", (uint32_t)hpet_phys, (uint32_t)hpet_period, (uint32_t)(1000000000000ULL / hpet_period), hpet_64 ? "64-bit" : "32-bit");
+    else ksnprintf(h, sizeof h, "no HPET (clock_gettime uses the 100 Hz tick)");
+    ksnprintf(out, (size_t)max, "ACPI tables: %d processor(s) in MADT, local APIC at 0x%x, %d I/O APIC(s)%s, %d IRQ override(s)\n%s\nInterrupts still go through the 8259 PIC + PIT (APIC/SMP are not used yet).\n",
+              acpi_ncpu, acpi_lapic, acpi_nio, acpi_nio ? "" : " (none listed)", acpi_nover, h);
 }
 
 static void acpi_reset(void) {

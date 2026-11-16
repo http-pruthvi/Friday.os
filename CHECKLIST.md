@@ -32,7 +32,7 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | Demand paging / lazy allocation | [~] | Q | anonymous mmap, brk heap and stack are demand-paged (zero page on first touch, 16-page fault-around). ELF segments, file-backed mmap, mprotect and mmap MAP_FIXED are still eager |
 | Copy-on-write fork | [x] | Q | fork shares pages read-only, copy on first write (vmm.c, page-fault stub in cpu.asm) |
 | Swap | [ ] | - | |
-| APIC / IOAPIC / HPET | [ ] | - | needed for multi-core |
+| APIC / IOAPIC / HPET | [~] | Q | ACPI MADT + HPET tables parsed (`acpi` command), HPET gives clock_gettime nanosecond resolution 2026-11-16; interrupts still on 8259 PIC + PIT, no LAPIC/IOAPIC use, no SMP |
 | SMP (multi-core) | [ ] | - | one CPU used |
 | Process priorities, power saving | [~] | Q | Priorities done (Low/Normal/High, weighted scheduler, Tasks click, setpriority). Power saving (idle hlt, CPU freq) still open |
 | Panic screen / crash dumps / kernel debugger | [~] | Q | full-screen panic (exception name, RIP, regs, stack, R = restart) done 2026-11-13; crash report with backtrace + function names (KSYMS.TXT), S saves /CRASH.TXT, Terminal `crashlog`/`ksym` done 2026-11-15; interactive kernel debugger still missing |
@@ -105,7 +105,7 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | Linux GUI path (syscalls 500-503 + SDK) | [x] | Q | custom, not X11 |
 | Package store (Packages app) | [x] | Q | real package downloads over internet untested |
 | Real job control (setpgid, tcsetpgrp, SIGTSTP) | [~] | Q | Terminal-level job control done (Ctrl+Z, jobs, fg, bg, `&`, kill %N). Not POSIX process groups: ash inside still says "job control turned off" |
-| epoll, timed futex, listen/accept, AF_UNIX, /proc | [~] | Q | listen/accept done, /proc (meminfo, uptime, cpuinfo, version, loadavg, self/status, self/cmdline, sys/kernel/*) + sysinfo done. epoll done (create/ctl/wait, level-triggered, 32 fds per epoll, no EPOLLET/ONESHOT; test eplx). socketpair(AF_UNIX) done (stream semantics; Python asyncio runs). Named AF_UNIX sockets (bind/connect by path), SCM_RIGHTS and datagram boundaries still missing |
+| epoll, timed futex, listen/accept, AF_UNIX, /proc | [~] | Q | listen/accept done, /proc (meminfo, uptime, cpuinfo, version, loadavg, self/status, self/cmdline, sys/kernel/*) + sysinfo done. epoll done (create/ctl/wait, level-triggered, 32 fds per epoll, no EPOLLET/ONESHOT; test eplx). socketpair(AF_UNIX) done (stream semantics; Python asyncio runs). Named AF_UNIX sockets done 2026-11-16 (bind/listen/accept/connect by path and abstract name, epoll, nonblocking; tests unplx + Python asyncio start_unix_server). SCM_RIGHTS, datagram boundaries, names visible in the filesystem (stat/unlink/chmod) still missing |
 | X11 / Wayland / SDL backend | [ ] | - | needed for GTK/Qt apps |
 | Chrome / Firefox | [ ] | - | level C |
 | Windows apps (PE loader + Win32 shim) | [ ] | - | level D, research only |
@@ -170,6 +170,15 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-16 - AF_UNIX named sockets
+- Done: socket(AF_UNIX) now gives a real unconnected socket: bind (path, relative path uses cwd, or abstract name with a leading 0 byte), listen, accept/accept4, connect (becomes the same connected pair as socketpair), getsockname, epoll/poll readiness on the listener, O_NONBLOCK, dup/fork, backlog 8, ECONNREFUSED/ENOENT/EADDRINUSE. 16 names at once.
+- Verified (QEMU): C test `unplx` (errors, name, fork client, epoll, EAGAIN, EOF, abstract socket) and Python asyncio `start_unix_server` + `open_unix_connection`; make test 27/27.
+- NOT done: the socket name does not exist in the filesystem (stat/unlink/chmod on it fail, `ls` does not show it), SCM_RIGHTS fd passing, datagram message boundaries, SO_PEERCRED, getpeername on the server side, more than 16 named sockets. This is the base an X11/Wayland server needs, but no X server exists yet. NOT verified: VirtualBox.
+
+### 2026-11-16 - ACPI MADT + HPET (not APIC interrupts)
+- Done: boot parses the ACPI tables for processors (MADT), local APIC address, I/O APICs, IRQ overrides and the HPET; HPET main counter is started and used by clock_gettime/gettimeofday for nanosecond resolution (monotonic and wall clock; before: 10 ms steps); Terminal command `acpi`; selftest checks the HPET against the 100 Hz tick.
+- Verified (QEMU q35, 1 CPU): `acpi` shows 1 processor, LAPIC 0xfee00000, 1 I/O APIC, 5 overrides, HPET; selftest ok; Python monotonic_ns gives many distinct values.
+- NOT done: interrupt delivery through LAPIC/IOAPIC (everything is still PIC + PIT), LAPIC timer, starting other CPUs (SMP), HPET interrupts, TSC calibration. NOT verified: VirtualBox, real PC, machines with a 32-bit HPET counter (wrap handling untested), CPUs with no HPET (falls back to the tick; only reasoning, not tested).
 ### 2026-11-15 - TLS: P-256 key exchange + HelloRetryRequest
 - Done: P-256 ECDH (`p256_ecdh` in pki.c, on-curve check of the peer point). TLS 1.3: if the server answers with HelloRetryRequest (it wants P-256, not x25519) the client replaces the first ClientHello by a message_hash in the transcript, echoes the cookie, sends a second ClientHello with a P-256 key share and continues (works for the SHA-256 and SHA-384 suites). TLS 1.2: ServerKeyExchange with curve P-256 (signature input and ClientKeyExchange sized for 65-byte points). ClientHello is now built by one function (`build_ch`). A CCS record before the ServerHello is no longer treated as "server encrypts now".
 - Verified (QEMU vs host openssl 3): selftest has 3 new checks (RFC 5903 public keys, shared secret on both sides, off-curve point rejected; vectors cross-checked with host crypto); new interop cases with `s_server -groups P-256`: 1.3 + AES-128, 1.3 + AES-256 (SHA-384 transcript), 1.3 + ChaCha20, 1.2 ECDHE P-256; the server log showed two ClientHello / two ServerHello (HRR really happened) and the page downloaded. make test 23/23.
