@@ -102,7 +102,7 @@ media player is the *last* thing on the list, because it needs almost everything
 9. Windows app compatibility (PE loader + Win32 shim, e.g. Wine-style) - research item, very large
 
 ## What a full OS needs (checklist, 2026-11-04) - status for Friday OS
-Kernel: memory (demand paging, munmap, swap, copy-on-write fork: missing), scheduler (preemptive: done; priorities, SMP/APIC, power saving: missing), interrupts (PIC: done; ACPI tables + HPET clock: done, APIC/IOAPIC interrupts/SMP: missing), security (ring 0/3 + pointer checks: done; users, permissions: missing), IPC (pipes, signals, Unix sockets: done; shared memory, semaphores: missing).
+Kernel: memory (demand paging, munmap, swap, copy-on-write fork: missing), scheduler (preemptive: done; priorities, idle hlt + idle measurement: done; SMP/APIC, frequency scaling: missing), interrupts (PIC: done; ACPI tables + HPET clock: done, APIC/IOAPIC interrupts/SMP: missing), security (ring 0/3 + pointer checks: done; users, permissions: missing), IPC (pipes, signals, Unix sockets: done; shared memory, semaphores: missing).
 Storage: FAT32 (done, with LFN); journaling/own FS, permissions, NVMe, USB storage, block cache: missing.
 Drivers: keyboard, PS/2 mouse, e1000, AC97, framebuffer (done); USB, Wi-Fi, Bluetooth, GPU accel, touchpad, ACPI/battery: missing.
 Networking: TCP/IP, DNS, DHCP, TLS client (done); IPv6, firewall, listen/accept server sockets, Wi-Fi: missing.

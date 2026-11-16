@@ -34,7 +34,7 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | Swap | [ ] | - | |
 | APIC / IOAPIC / HPET | [~] | Q | ACPI MADT + HPET tables parsed (`acpi` command), HPET gives clock_gettime nanosecond resolution 2026-11-16; interrupts still on 8259 PIC + PIT, no LAPIC/IOAPIC use, no SMP |
 | SMP (multi-core) | [ ] | - | one CPU used |
-| Process priorities, power saving | [~] | Q | Priorities done (Low/Normal/High, weighted scheduler, Tasks click, setpriority). Power saving (idle hlt, CPU freq) still open |
+| Process priorities, power saving | [~] | Q | Priorities done (Low/Normal/High, weighted scheduler, Tasks click, setpriority). Power saving: the GUI loop already slept in hlt when idle; now measured (`idle` command, ~90 % idle in QEMU with nothing running, test) 2026-11-16. CPU frequency scaling, deeper C-states, tickless idle still open |
 | Panic screen / crash dumps / kernel debugger | [~] | Q | full-screen panic (exception name, RIP, regs, stack, R = restart) done 2026-11-13; crash report with backtrace + function names (KSYMS.TXT), S saves /CRASH.TXT, Terminal `crashlog`/`ksym` done 2026-11-15; interactive kernel debugger still missing |
 | BIOS (legacy) boot | [ ] | - | UEFI only |
 
@@ -170,6 +170,11 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-16 - Idle measurement + lazy ELF loading
+- Done (power): time spent in `hlt` is counted; Terminal `idle` shows the idle percentage; test requires >= 85 % idle over 5 quiet seconds (QEMU shows ~90 %). The hlt itself was already there.
+- Done (ELF): Linux programs (and their dynamic linker) are no longer copied into memory at exec. Every PT_LOAD segment is mapped lazily: a page gets a frame on first touch and is filled from the shared file cache (several segments sharing one page work; bss stays zero). The program file is read once into the cache, so repeated exec of the same program (shell scripts running BusyBox applets) skips the disk. fork copies the references, exec/exit release them. New Terminal command `fcache` lists the cache slots and users. If the cache cannot give a slot (all in use) the old eager copy is used. `fc_get` now evicts idle cache entries when memory is short (found because Python could not open its stdlib after other programs filled the heap).
+- Verified (QEMU): make test 28/28 (Python 3.12, asyncio, Lua, BusyBox, fork/COW, threads, demand paging all run through the new loader); `fcache` shows 0 users after programs exit (no reference leak in the tested paths).
+- NOT verified / not done: speed and memory gains are NOT measured (only reasoned: no copy of untouched pages, no disk read on the 2nd exec); mmap of files by ld.so/libraries is still eager; munmap/mprotect on an ELF segment is not handled specially; killing a process from the Terminal (Ctrl+C path `sched_kill`) was not checked for leaked cache references; VirtualBox.
 ### 2026-11-16 - AF_UNIX named sockets
 - Done: socket(AF_UNIX) now gives a real unconnected socket: bind (path, relative path uses cwd, or abstract name with a leading 0 byte), listen, accept/accept4, connect (becomes the same connected pair as socketpair), getsockname, epoll/poll readiness on the listener, O_NONBLOCK, dup/fork, backlog 8, ECONNREFUSED/ENOENT/EADDRINUSE. 16 names at once.
 - Verified (QEMU): C test `unplx` (errors, name, fork client, epoll, EAGAIN, EOF, abstract socket) and Python asyncio `start_unix_server` + `open_unix_connection`; make test 27/27.
