@@ -16,7 +16,7 @@ media player is the *last* thing on the list, because it needs almost everything
 - [x] User mode (ring 3), ELF64 loader, int 0x80 syscalls (write, exit, sleep, ticks, yield, getpid)
 - [x] User faults kill only the offending process; memory is freed on exit
 - [x] Tasks app: run/kill programs with the mouse, live process list, console
-- [ ] APIC/IOAPIC, IST stacks (later, needed for multi-core)
+- [ ] APIC/IOAPIC interrupts, IST stacks (later, needed for multi-core); ACPI MADT/HPET parsing + HPET clock done 2026-11-16
 
 ## Phase 4: storage and files  (DONE: AHCI + FAT32 + Files + Notepad)
 - [x] AHCI polled DMA, GPT/MBR, FAT32 read (LFN) + write (8.3), Files and Notepad apps (save verified)
@@ -102,7 +102,7 @@ media player is the *last* thing on the list, because it needs almost everything
 9. Windows app compatibility (PE loader + Win32 shim, e.g. Wine-style) - research item, very large
 
 ## What a full OS needs (checklist, 2026-11-04) - status for Friday OS
-Kernel: memory (demand paging, munmap, swap, copy-on-write fork: missing), scheduler (preemptive: done; priorities, SMP/APIC, power saving: missing), interrupts (PIC: done; APIC/HPET: missing), security (ring 0/3 + pointer checks: done; users, permissions: missing), IPC (pipes, signals: done; shared memory, semaphores, Unix sockets: missing).
+Kernel: memory (demand paging, munmap, swap, copy-on-write fork: missing), scheduler (preemptive: done; priorities, SMP/APIC, power saving: missing), interrupts (PIC: done; ACPI tables + HPET clock: done, APIC/IOAPIC interrupts/SMP: missing), security (ring 0/3 + pointer checks: done; users, permissions: missing), IPC (pipes, signals, Unix sockets: done; shared memory, semaphores: missing).
 Storage: FAT32 (done, with LFN); journaling/own FS, permissions, NVMe, USB storage, block cache: missing.
 Drivers: keyboard, PS/2 mouse, e1000, AC97, framebuffer (done); USB, Wi-Fi, Bluetooth, GPU accel, touchpad, ACPI/battery: missing.
 Networking: TCP/IP, DNS, DHCP, TLS client (done); IPv6, firewall, listen/accept server sockets, Wi-Fi: missing.

@@ -1626,7 +1626,11 @@ void lsyscall_c(struct regs *r) {
     }
     case 228: case 96: case 201: {                                      /* clock_gettime, gettimeofday, time */
         uint64_t sec, ns;
-        if (no == 228 && a0 != 0 && a0 != 5) { sec = ticks / 100; ns = (ticks % 100) * 10000000ULL; }
+        uint64_t hn = hpet_mono_ns();                                   /* fine-grained clock when the machine has an HPET */
+        static uint64_t real_base;                                      /* wall clock = RTC seconds at the first call + HPET time since then */
+        if (hn && !real_base) real_base = epoch_now() * 1000000000ULL - hn;
+        if (no == 228 && a0 != 0 && a0 != 5) { sec = hn ? hn / 1000000000ULL : ticks / 100; ns = hn ? hn % 1000000000ULL : (ticks % 100) * 10000000ULL; }
+        else if (hn) { uint64_t t = real_base + hn; sec = t / 1000000000ULL; ns = t % 1000000000ULL; }
         else { sec = epoch_now(); ns = (ticks % 100) * 10000000ULL; }
         if (no == 201) { if (a0 && uok(a0, 8)) *(uint64_t *)a0 = sec; ret = (int64_t)sec; break; }
         if (!uok(no == 228 ? a1 : a0, 16)) { ret = -EFAULT; break; }

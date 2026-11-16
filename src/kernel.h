@@ -72,6 +72,8 @@ void   power_reboot(void);
 void   power_shutdown(void);
 int    selftest_run(void (*output)(const char *));   /* selftest.c: returns the number of failed checks */
 void   power_reboot_via(int method);    /* 0 all in order, 1 keyboard ctrl, 2 ACPI reset reg, 3 port 0xCF9, 4 triple fault */
+void   acpi_describe(char *out, int max);   /* processors/APICs/HPET found in the ACPI tables */
+uint64_t hpet_mono_ns(void);                /* ns since boot from the HPET main counter; 0 when the machine has no HPET */
 void   acpi_init(uint64_t rsdp);     /* finds the ACPI PM1 control port + S5 sleep type for a real shutdown */
 
 /* ---- graphics (gfx.c, font.c) ---- */

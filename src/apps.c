@@ -190,6 +190,8 @@ static void t_exec(term_t *t) {
             }
             kfree(fb);
         }
+    } else if (!kstrcmp(c, "acpi")) {
+        { char ab[420]; acpi_describe(ab, sizeof ab); t_puts(t, ab); }
     } else if (!kstrncmp(c, "ksym ", 5)) {                           /* ksym ADDR: which kernel function is that address in */
         uint64_t v; char sy[96];
         if (!ksym_parse(c + 5, &v)) t_puts(t, "usage: ksym 0xADDRESS\n");
@@ -229,6 +231,7 @@ static void t_exec(term_t *t) {
         t_puts(t, "  cache     block cache statistics\n");
         t_puts(t, "  crash [ud|pf|div|msg]   test the panic screen (stops the OS!); there press S to save /CRASH.TXT\n");
         t_puts(t, "  crashlog [full|clear]   show the saved crash report with function names;  ksym 0xADDR   name an address\n");
+        t_puts(t, "  acpi                what the ACPI tables say: CPUs, APICs, HPET\n");
         t_puts(t, "  dls|dcat|dcp N ...  look at another disk read-only (list with: disks)\n");
         t_puts(t, "  jobs|fg|bg|kill %N   job control (Ctrl+Z stops a program, NAME & runs it in the background)\n");
         t_puts(t, "  tabs: Ctrl+Shift+T new, W close, D split/merge, N next (or click the tab bar)\n");
