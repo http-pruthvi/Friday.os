@@ -43,6 +43,16 @@ typedef struct { int x, y, h; int total, view, pos; bool drag; int grab; } ui_vs
 void ui_vscroll_draw(const ui_vscroll_t *s);
 bool ui_vscroll_mouse(ui_vscroll_t *s, int lx, int ly, int buttons, int ev);             /* true if the event was used; updates s->pos */
 
+/* horizontal scrollbar (track at x,y,w; 12 px high). Same fields and rules as the vertical one. */
+typedef struct { int x, y, w; int total, view, pos; bool drag; int grab; } ui_hscroll_t;
+void ui_hscroll_draw(const ui_hscroll_t *s);
+bool ui_hscroll_mouse(ui_hscroll_t *s, int lx, int ly, int buttons, int ev);
+
+/* check box with a label: draw it, and test clicks with ui_check_hit (it covers the box and the label) */
+void ui_check_draw(int x, int y, const char *label, bool on, bool hot);
+bool ui_check_hit(int x, int y, const char *label, int px, int py);
+#define UI_CHECK_H 20
+
 /* menu bar with drop-downs */
 typedef struct { const char *label; int id; const char *hint; } ui_menuitem_t;           /* label NULL = separator; hint e.g. "Ctrl+S" */
 typedef struct { const char *title; const ui_menuitem_t *items; int n; } ui_menu_t;

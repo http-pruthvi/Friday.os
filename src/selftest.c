@@ -1,6 +1,7 @@
 /* Kernel self-test: `selftest` in the Terminal. Every check prints "TEST name ... PASS/FAIL"; the last line is
  * "SELFTEST: passed/total". tests/run_tests.py (make test) reads the serial mirror of that output. */
 #include "kernel.h"
+#include "ui.h"
 #include "pki.h"
 #include "crypto.h"
 
@@ -141,6 +142,18 @@ static void t_hpet(void) {
     check("hpet: monotonic, finer than a tick", b >= a && c >= b && c - a < 1000000ULL);
 }
 
+static void t_ui(void) {
+    ui_hscroll_t h = { .x = 10, .y = 100, .w = 300, .total = 600, .view = 300, .pos = 0 };
+    ui_hscroll_mouse(&h, 290, 105, 1, 1);                                 /* press on the track near the right end: thumb jumps there */
+    bool right = h.pos == 300;
+    ui_hscroll_mouse(&h, 10, 105, 1, 0);                                  /* drag to the far left */
+    bool left = h.pos == 0;
+    bool end = ui_hscroll_mouse(&h, 10, 105, 0, 2) && !h.drag;            /* release ends the drag */
+    ui_hscroll_t none = { .x = 0, .y = 0, .w = 300, .total = 100, .view = 300 };
+    check("ui: horizontal scrollbar jumps, drags, releases; ignores content that fits", right && left && end && !ui_hscroll_mouse(&none, 5, 5, 1, 1));
+    check("ui: check box hit area covers box and label", ui_check_hit(10, 10, "Label", 12, 12) && ui_check_hit(10, 10, "Label", 40, 20) && !ui_check_hit(10, 10, "Label", 9, 12) && !ui_check_hit(10, 10, "Label", 12, 31));
+}
+
 static void t_disk(void) {
     unsigned h0, m0, h1, m1;
     static uint8_t a[512], b[512];
@@ -163,7 +176,7 @@ static void t_sched(void) {
 int selftest_run(void (*output)(const char *)) {
     out = output; total = passed = 0;
     out("SELFTEST: start\n");
-    t_strings(); t_memory(); t_time(); t_fs(); t_crypto(); t_p256(); t_hpet(); t_disk(); t_sched();
+    t_strings(); t_memory(); t_time(); t_fs(); t_crypto(); t_p256(); t_hpet(); t_ui(); t_disk(); t_sched();
     char m[64];
     ksnprintf(m, sizeof m, "SELFTEST: %d/%d passed\n", passed, total);
     out(m);

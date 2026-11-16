@@ -94,7 +94,7 @@ media player is the *last* thing on the list, because it needs almost everything
 1. ~~Linux GUI path v1 + sdk/friday_gui.h toolkit + gdraw demo~~ done; X11 server (needs AF_UNIX) and SDL backend left for later, so real GTK/Firefox stay out of reach for now
 2. ~~Linux sockets + /dev, /etc stubs~~ done (epoll, listen/accept, /proc left)
 3. ~~Async fpkg + Packages app + launcher icons~~ done (src/pkg.c; catalog /PKGS.TXT, installed registry /APPS.TXT, generated icons; busybox.net URL untested, TLS may fail on P-384 chains)
-4. ~~Speed pass 2~~ done (diff-flip + damage rects for window drags). Left: damage rects for window content updates, per-window blur cache, KVM-speed measurements on VirtualBox
+4. ~~Speed pass 2~~ done (diff-flip + damage rects for window drags). Typing/caret blink now redraw only the front window (2026-11-16). Left: damage rects for timer/poll updates, per-window blur cache, KVM-speed measurements on VirtualBox
 5. Demand paging (munmap, mremap, sendfile, COW fork done; Terminal job control done; demand paging for anonymous memory done 2026-11-13; POSIX job control still open)
 6. ~~Terminal+Files resize, Adam7 PNG, Files search~~ done; Paint resize done 2026-11-13; Music resize, progressive JPEG, subfolder search, Terminal tabs/split all done 2026-11-15
 7. Hardware: Intel HDA done (QEMU-verified only); left: USB (xHCI), APIC/multi-core, real-hardware test

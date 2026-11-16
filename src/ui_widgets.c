@@ -45,6 +45,49 @@ bool ui_vscroll_mouse(ui_vscroll_t *s, int lx, int ly, int buttons, int ev) {
     return true;
 }
 
+static bool hb_thumb(const ui_hscroll_t *s, int *tx, int *tw) {
+    if (s->total <= s->view || s->w < 20) return false;
+    int t = s->w * s->view / s->total;
+    if (t < 20) t = 20;
+    int range = s->total - s->view;
+    int pos = s->pos < 0 ? 0 : s->pos > range ? range : s->pos;
+    *tw = t; *tx = s->x + (s->w - t) * pos / range;
+    return true;
+}
+void ui_hscroll_draw(const ui_hscroll_t *s) {
+    gfx_fill_rect(s->x, s->y, s->w, SB_W, 0x00F0F1F4);
+    int tx, tw;
+    if (hb_thumb(s, &tx, &tw)) gfx_rrect(tx + 1, s->y + 2, tw - 2, SB_W - 4, 4, s->drag ? 0x00808389 : 0x00B4B7BD, 255);
+}
+bool ui_hscroll_mouse(ui_hscroll_t *s, int lx, int ly, int buttons, int ev) {
+    int tx, tw;
+    if (!hb_thumb(s, &tx, &tw)) return false;
+    int range = s->total - s->view;
+    if (ev == 2 || !(buttons & 1)) { bool was = s->drag; s->drag = false; return was; }
+    if (ev == 1 && ui_hit(s->x, s->y, s->w, SB_W, lx, ly)) {
+        if (lx >= tx && lx < tx + tw) s->grab = lx - tx;
+        else s->grab = tw / 2;                                       /* click on the track: jump there */
+        s->drag = true;
+    }
+    if (!s->drag) return false;
+    int span = s->w - tw;
+    int left = lx - s->grab - s->x;
+    if (span <= 0) return true;
+    if (left < 0) left = 0;
+    if (left > span) left = span;
+    s->pos = (left * range + span / 2) / span;
+    return true;
+}
+
+/* ---- check box ---- */
+void ui_check_draw(int x, int y, const char *label, bool on, bool hot) {
+    gfx_rrect(x, y + 2, 16, 16, 4, on ? COL_ACC : (hot ? 0x00E3E6EB : 0x00FFFFFF), 255);
+    if (!on) gfx_rrect_border(x, y + 2, 16, 16, 4, COL_LINE, 255);
+    else { gfx_line(x + 4, y + 10, x + 7, y + 13, 0x00FFFFFF, 2); gfx_line(x + 7, y + 13, x + 12, y + 6, 0x00FFFFFF, 2); }
+    gfx_text(&font_ui, x + 24, y + 2, label, COL_INK);
+}
+bool ui_check_hit(int x, int y, const char *label, int px, int py) { return ui_hit(x, y, 24 + gfx_text_w(&font_ui, label), UI_CHECK_H, px, py); }
+
 /* ---- menu bar ---- */
 #define ITEM_H 22
 static int menu_x(const ui_menubar_t *b, int i) {
