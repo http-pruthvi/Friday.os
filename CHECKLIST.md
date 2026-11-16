@@ -32,7 +32,7 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | Demand paging / lazy allocation | [~] | Q | anonymous mmap, brk heap and stack are demand-paged (zero page on first touch, 16-page fault-around). ELF segments, file-backed mmap, mprotect and mmap MAP_FIXED are still eager |
 | Copy-on-write fork | [x] | Q | fork shares pages read-only, copy on first write (vmm.c, page-fault stub in cpu.asm) |
 | Swap | [ ] | - | |
-| APIC / IOAPIC / HPET | [~] | Q | ACPI MADT + HPET tables parsed (`acpi` command), HPET gives clock_gettime nanosecond resolution 2026-11-16; interrupts still on 8259 PIC + PIT, no LAPIC/IOAPIC use, no SMP |
+| APIC / IOAPIC / HPET | [~] | Q | ACPI MADT + HPET tables parsed (`acpi` command), HPET gives clock_gettime nanosecond resolution, local APIC id/version/timer frequency probed (masked timer, no interrupts) 2026-11-16; interrupts still on 8259 PIC + PIT, no LAPIC/IOAPIC interrupt delivery, no SMP |
 | SMP (multi-core) | [ ] | - | one CPU used |
 | Process priorities, power saving | [~] | Q | Priorities done (Low/Normal/High, weighted scheduler, Tasks click, setpriority). Power saving: the GUI loop already slept in hlt when idle; now measured (`idle` command, ~90 % idle in QEMU with nothing running, test) 2026-11-16. CPU frequency scaling, deeper C-states, tickless idle still open |
 | Panic screen / crash dumps / kernel debugger | [~] | Q | full-screen panic (exception name, RIP, regs, stack, R = restart) done 2026-11-13; crash report with backtrace + function names (KSYMS.TXT), S saves /CRASH.TXT, Terminal `crashlog`/`ksym` done 2026-11-15; interactive kernel debugger still missing |
@@ -170,6 +170,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-16 - Local APIC probe, kill paths release cache refs
+- Done: boot reads IA32_APIC_BASE, the local APIC id and version, and measures the LAPIC timer frequency against the HPET (timer masked, one-shot, stopped again: it cannot raise an interrupt); `acpi` shows it. Killing a process (Ctrl+C in the Terminal, kill syscall with SIGKILL/SIGSTOP-style force) now also releases its file-cache references.
+- Verified (QEMU): `acpi` shows id 0, version 0x14, timer about 1.0 GHz after the /16 divider (QEMU's 1 GHz bus, plausible); Ctrl+C on `sleep 100` leaves 0 users in `fcache`; make test 28/28 (see below).
+- NOT done on purpose: switching interrupts to LAPIC/IOAPIC, LAPIC timer as scheduler tick, starting other CPUs (SMP). Reason: every one of these changes how keyboard, mouse, disk and network interrupts arrive; a mistake means a black screen on VirtualBox or a real PC, and I can only test QEMU. Plan if wanted: opt-in `apic=1` in SYSTEM.CFG, PIC stays default, Pruthvi tests in VirtualBox first. NOT verified: VirtualBox (does it expose a LAPIC/HPET to the guest?), the background `kill %1` path.
 ### 2026-11-16 - Idle measurement + lazy ELF loading
 - Done (power): time spent in `hlt` is counted; Terminal `idle` shows the idle percentage; test requires >= 85 % idle over 5 quiet seconds (QEMU shows ~90 %). The hlt itself was already there.
 - Done (ELF): Linux programs (and their dynamic linker) are no longer copied into memory at exec. Every PT_LOAD segment is mapped lazily: a page gets a frame on first touch and is filled from the shared file cache (several segments sharing one page work; bss stays zero). The program file is read once into the cache, so repeated exec of the same program (shell scripts running BusyBox applets) skips the disk. fork copies the references, exec/exit release them. New Terminal command `fcache` lists the cache slots and users. If the cache cannot give a slot (all in use) the old eager copy is used. `fc_get` now evicts idle cache entries when memory is short (found because Python could not open its stdlib after other programs filled the heap).

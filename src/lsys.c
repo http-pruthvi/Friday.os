@@ -943,7 +943,7 @@ void lproc_kill(tty_t *t) {
     uint64_t fl = irq_save();
     for (int i = 0; i < MAXP; i++)
         if (ptab[i].state && ptab[i].tty == t) {
-            if (ptab[i].tid >= 0 && ptab[i].state == 1) { sched_kill_priv(ptab[i].lp, -1); sched_kill(ptab[i].tid); }
+            if (ptab[i].tid >= 0 && ptab[i].state == 1) { sched_kill_priv(ptab[i].lp, -1); sched_kill(ptab[i].tid); eseg_release(ptab[i].lp); }   /* killed threads never reach do_exit */
             ptab[i].state = 0;
         }
     irq_restore(fl);
@@ -1697,6 +1697,7 @@ void lsyscall_c(struct regs *r) {
         if (tl == lp) do_exit(lp, 128 + (int)a1);                                                              /* default action: die */
         sched_kill_priv(pe->lp, -1);
         sched_kill(pe->tid);
+        eseg_release(pe->lp);
         pe->status = 128 + (int)a1;
         if (pe->ppid && pt_find(pe->ppid)) pe->state = 2; else pe->state = 0;
         ret = 0; break;

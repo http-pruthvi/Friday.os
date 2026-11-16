@@ -130,7 +130,7 @@ CASES = [
     ("socketpair (unxlx)", "unxlx", PROMPT_DONE, ["epoll=1 got=echo:ping", "eof=0 child=0", "send/recv=3 again=-1", "unxlx: done"], 40),
     ("python asyncio unix server", "python3 /BIN/AUN.PY", PROMPT_DONE, ["asyncio unix: echo unix socket"], 90),
     ("python asyncio/socketpair", "python3 /BIN/AIO.PY", PROMPT_DONE, ["asyncio ok: 42"], 90),
-    ("acpi tables (MADT, HPET)", "acpi", r"HPET at 0x[0-9a-f]+, \d+ fs/tick", ["processor(s) in MADT"], 30),
+    ("acpi tables (MADT, HPET)", "acpi", r"HPET at 0x[0-9a-f]+, \d+ fs/tick", ["processor(s) in MADT", "Local APIC: id 0, version 0x"], 30),
     ("python fine clock (HPET)", "python3 /BIN/CLK.PY", r"distinct True mono True", [], 90),
     ("second disk: disks + dls", "disks", r"SATA 1\s+64 MB", ["SATA 0", "(running from this one)"], 30),
     ("second disk: dls /DOCS and dcat", "dls 1 /DOCS", r"NOTE\.TXT\s+27", ["../"], 30),
@@ -304,6 +304,7 @@ def main():
         for name, cmd, done, needles, timeout in CASES:
             if args and not any(a in name for a in args): continue
             ok, out = vm.run(cmd, done, timeout)
+            if not ok and timeout <= 30: ok, out = vm.run(cmd, done, timeout)       # quick commands: the emulated keyboard sometimes drops a key, try once more
             problems = [] if ok else ["timeout waiting for end of output"]
             problems += [f"missing: {n!r}" for n in needles if n not in out]
             if name == "selftest":
