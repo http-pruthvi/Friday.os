@@ -190,6 +190,8 @@ static void t_exec(term_t *t) {
             }
             kfree(fb);
         }
+    } else if (!kstrcmp(c, "fcache")) {
+        { char fb[700]; lproc_fc_dump(fb, sizeof fb); t_puts(t, fb); }
     } else if (!kstrcmp(c, "idle")) {
         ksnprintf(out, sizeof out, "CPU idle: %d%% (time halted in hlt since the previous `idle`, or since boot)\n", cpu_idle_pct()); t_puts(t, out);
     } else if (!kstrcmp(c, "acpi")) {

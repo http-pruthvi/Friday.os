@@ -58,12 +58,15 @@ typedef struct {
     uint64_t ino;                        /* unique file id (first cluster): ld.so tells libraries apart by it */
 } lfd_t;
 
+struct fcache { uint32_t cluster, size; uint8_t *data; int ref; uint64_t last; };     /* shared read-only file data (see fc_get) */
+typedef struct { uint64_t s, e, filesz, off; struct fcache *fc; } eseg_t;   /* [s,e) in memory, the first filesz bytes come from fc->data + off */
 #define LAZY_N 48
 typedef struct lproc {
     tty_t *tty;
     lfd_t fd[MAXFD];
     uint64_t brk0, brk, mmap_next;
     struct { uint64_t s, e; } lazy[LAZY_N]; int nlazy;   /* demand-paged anonymous mmap ranges (heap and stack are implicit) */
+    eseg_t eseg[12]; int neseg;   /* ELF segments of the program and its dynamic linker: filled from the shared file cache on first touch */
     char cwd[128], exe[96];
     int pid, ppid;
     struct { uint64_t handler, flags, restorer, mask; } sa[65];     /* sigaction table */
@@ -124,6 +127,7 @@ static bool lazy_has(lproc_t *lp, uint64_t va) {
     if (va >= lp->brk0 && va < lp->brk) return true;
     if (va < STACK_TOP && va >= STACK_TOP - STACK_MAX) return true;
     for (int i = 0; i < lp->nlazy; i++) if (va >= lp->lazy[i].s && va < lp->lazy[i].e) return true;
+    for (int i = 0; i < lp->neseg; i++) if ((va & ~0xFFFULL) < lp->eseg[i].e && (va | 0xFFF) >= lp->eseg[i].s) return true;   /* any byte of this page belongs to a segment */
     return false;
 }
 
@@ -148,6 +152,23 @@ static void lazy_remove(lproc_t *lp, uint64_t s, uint64_t e) {
     }
 }
 
+/* A fresh zeroed page for a lazy address; pages that belong to an ELF segment also get their file bytes (several segments can share one page). */
+static bool map_lazy(lproc_t *lp, uint64_t cr3, uint64_t va) {
+    if (vmm_translate(cr3, va)) return true;
+    if (!map_page(cr3, va)) return false;
+    uint8_t *dst = (uint8_t *)(mem_hhdm() + vmm_translate(cr3, va));
+    for (int i = 0; i < lp->neseg; i++) {
+        uint64_t s = lp->eseg[i].s, fe = s + lp->eseg[i].filesz;
+        uint64_t lo = s > va ? s : va, hi = fe < va + 4096 ? fe : va + 4096;
+        if (lo < hi) memcpy(dst + (lo - va), lp->eseg[i].fc->data + lp->eseg[i].off + (lo - s), (size_t)(hi - lo));
+    }
+    return true;
+}
+static void eseg_release(lproc_t *lp) {
+    for (int i = 0; i < lp->neseg; i++) lp->eseg[i].fc->ref--;
+    lp->neseg = 0;
+}
+
 /* page-fault hook (vmm.c pf_try): a not-present page inside a lazy range gets a zeroed frame */
 int lproc_demand_fault(uint64_t va) {
     lproc_t *lp = sched_priv();
@@ -155,10 +176,10 @@ int lproc_demand_fault(uint64_t va) {
     va &= ~0xFFFULL;
     uint64_t cr3 = sched_current_cr3();
     if (!lazy_has(lp, va) || vmm_translate(cr3, va)) return 0;
-    if (!map_page(cr3, va)) return 0;
+    if (!map_lazy(lp, cr3, va)) return 0;
     uint64_t blk = va & ~0xFFFFULL;                              /* fault-around: also map the rest of this 64 KiB block (exceptions are costly) */
     for (uint64_t a = blk; a < blk + 0x10000; a += 4096)
-        if (a != va && lazy_has(lp, a) && !vmm_translate(cr3, a)) map_page(cr3, a);
+        if (a != va && lazy_has(lp, a) && !vmm_translate(cr3, a)) map_lazy(lp, cr3, a);
     return 1;
 }
 
@@ -166,7 +187,7 @@ static bool uok(uint64_t va, uint64_t n) {
     uint64_t cr3 = sched_current_cr3();
     if (va >= USER_TOP || n > USER_TOP || va + n > USER_TOP) return false;
     lproc_t *lp = sched_priv();
-    if (lp && n) for (uint64_t a = va & ~0xFFFULL; a < va + n; a += 4096) if (!vmm_translate(cr3, a) && lazy_has(lp, a)) map_page(cr3, a);
+    if (lp && n) for (uint64_t a = va & ~0xFFFULL; a < va + n; a += 4096) if (!vmm_translate(cr3, a) && lazy_has(lp, a)) map_lazy(lp, cr3, a);
     return vmm_user_ok(cr3, va, n);
 }
 
@@ -247,7 +268,6 @@ static bool lookup(lproc_t *lp, const char *path, fs_dirent_t *e, uint32_t *pare
 }
 
 /* Read-only files are loaded once and shared: Python/ld.so reopen the same big files (stdlib zip, libc) constantly. */
-struct fcache { uint32_t cluster, size; uint8_t *data; int ref; uint64_t last; };
 #define FC_SLOTS 12
 #define FC_MAXBYTES (28u << 20)
 static struct fcache fcs[FC_SLOTS];
@@ -272,10 +292,25 @@ static struct fcache *fc_get(uint32_t cluster, uint32_t size) {
     for (int i = 0; i < FC_SLOTS; i++) if (!fcs[i].data) { slot = i; break; }
     if (slot < 0) return NULL;
     uint8_t *d = kmalloc(size ? size : 1);
-    if (!d) return NULL;
+    while (!d) {                                                    /* memory is short: drop idle cache entries, least recently used first, until it fits */
+        int lru = -1;
+        for (int i = 0; i < FC_SLOTS; i++) if (fcs[i].data && !fcs[i].ref && (lru < 0 || fcs[i].last < fcs[lru].last)) lru = i;
+        if (lru < 0) return NULL;
+        slot = lru; kfree(fcs[lru].data); memset(&fcs[lru], 0, sizeof fcs[lru]);
+        d = kmalloc(size ? size : 1);
+    }
     int got = size ? fs_read_file(cluster, size, d, size) : 0;
     fcs[slot].cluster = cluster; fcs[slot].size = got > 0 ? (uint32_t)got : 0; fcs[slot].data = d; fcs[slot].ref = 1; fcs[slot].last = ++fc_clock;
     return &fcs[slot];
+}
+
+/* Terminal `fcache`: the shared file cache (slot, size, users). */
+int lproc_fc_dump(char *out, int max) {
+    int o = 0;
+    for (int i = 0; i < FC_SLOTS && o < max - 60; i++)
+        if (fcs[i].data) o += ksnprintf(out + o, (size_t)(max - o), "slot %d: cluster %u, %u bytes, %d user(s)\n", i, fcs[i].cluster, fcs[i].size, fcs[i].ref);
+    if (!o) o = ksnprintf(out, (size_t)max, "file cache is empty\n");
+    return o;
 }
 
 static int fd_alloc(lproc_t *lp) {
@@ -363,6 +398,7 @@ static void do_exit(lproc_t *lp, int code) {
     }
     irq_restore(fl);
     if (lp->root) { lp->tty->status = code; lp->tty->running = false; }
+    eseg_release(lp);
     kfree(lp);
     sched_exit_current();
 }
@@ -851,6 +887,7 @@ static int64_t do_fork(lproc_t *lp, struct regs *r, uint64_t stack) {
     if (!pml4 || pi < 0) { if (pml4) vmm_destroy_space(pml4); kfree(c); return -ENOMEM; }
     memcpy(c, lp, sizeof *c);
     for (int i = 0; i < MAXFD; i++) if (lp->fd[i].type) fd_dup(&c->fd[i], &lp->fd[i]);
+    for (int i = 0; i < c->neseg; i++) c->eseg[i].fc->ref++;
     c->pid = ptab[pi].pid; c->ppid = lp->pid; c->root = false;
     struct regs cr = *r;
     cr.rax = 0;
@@ -860,6 +897,7 @@ static int64_t do_fork(lproc_t *lp, struct regs *r, uint64_t stack) {
     int id = sched_spawn_fork(nm, c, pml4, &cr, false, 0, 0);
     if (id < 0) {
         for (int i = 0; i < MAXFD; i++) if (c->fd[i].type) fd_close(&c->fd[i]);
+        eseg_release(c);
         ptab[pi].state = 0; vmm_destroy_space(pml4); kfree(c);
         return -EAGAIN;
     }
@@ -1782,15 +1820,25 @@ static int load_image(lproc_t *lp, const char *path, char **argv, int argc, char
                       uint64_t *pml4o, uint64_t *entryo, uint64_t *spo) {
     fs_dirent_t e;
     if (!lookup(lp, path, &e, NULL, NULL) || e.is_dir || e.size < 64 || e.size > (64u << 20)) return -ENOENT;
-    uint8_t *img = kmalloc(e.size);
-    if (!img) return -ENOMEM;
-    if (fs_read_file(e.cluster, e.size, img, e.size) != (int)e.size) { kfree(img); return -ENOMEM; }
+    struct fcache *mfc = fc_get(e.cluster, e.size);                                   /* shared file cache: repeated exec of the same program reads the disk once */
+    const uint8_t *img = NULL;
+    if (mfc && mfc->size == e.size) img = mfc->data;
+    else {
+        if (mfc) mfc->ref--;
+        mfc = NULL;
+        uint8_t *m = kmalloc(e.size);
+        if (!m) return -ENOMEM;
+        if (fs_read_file(e.cluster, e.size, m, e.size) != (int)e.size) { kfree(m); return -ENOMEM; }
+        img = m;
+    }
+    eseg_t es[12]; int nes = 0;                                                        /* lazily filled segments, committed to lp on success */
+#define IMG_DROP() do { if (mfc) mfc->ref--; else kfree((void *)img); for (int q_ = 0; q_ < nes; q_++) es[q_].fc->ref--; } while (0)
     const ehdr_t *h = (const ehdr_t *)img;
     if (h->ident[0] != 0x7F || h->ident[1] != 'E' || h->ident[2] != 'L' || h->ident[3] != 'F' || h->ident[4] != 2 || h->machine != 62 ||
-        (h->type != 2 && h->type != 3) || h->phoff + (uint64_t)h->phnum * sizeof(phdr_t) > e.size) { kfree(img); return -8; }
+        (h->type != 2 && h->type != 3) || h->phoff + (uint64_t)h->phnum * sizeof(phdr_t) > e.size) { IMG_DROP(); return -8; }
 
     uint64_t pml4 = vmm_new_space();
-    if (!pml4) { kfree(img); return -ENOMEM; }
+    if (!pml4) { IMG_DROP(); return -ENOMEM; }
     uint64_t bias = h->type == 3 ? 0x10000000ULL : 0, maxend = 0, phdr_va = 0, interp_base = 0, interp_entry = 0;
     char interp[64]; interp[0] = 0;
     bool ok = true;
@@ -1805,17 +1853,24 @@ static int load_image(lproc_t *lp, const char *path, char **argv, int argc, char
         if (p->type != 1) continue;
         uint64_t va = p->vaddr + bias;
         if (va < 0x10000 || va + p->memsz >= MMAP_BASE || p->offset + p->filesz > e.size || p->filesz > p->memsz) { ok = false; break; }
-        for (uint64_t a = va & ~0xFFFULL; ok && a < va + p->memsz; a += 4096) ok = map_page(pml4, a);
-        if (!ok) break;
-        copy_in(pml4, va, img + p->offset, p->filesz);
+        if (mfc && nes < 12) { es[nes].s = va; es[nes].e = va + p->memsz; es[nes].filesz = p->filesz; es[nes].off = p->offset; es[nes].fc = mfc; mfc->ref++; nes++; }   /* pages arrive on first touch */
+        else {
+            for (uint64_t a = va & ~0xFFFULL; ok && a < va + p->memsz; a += 4096) ok = map_page(pml4, a);
+            if (!ok) break;
+            copy_in(pml4, va, img + p->offset, p->filesz);
+        }
         if (va + p->memsz > maxend) maxend = va + p->memsz;
         if (p->offset <= h->phoff && h->phoff < p->offset + p->filesz) phdr_va = va + (h->phoff - p->offset);
     }
     if (ok && interp[0]) {                                                            /* load the dynamic linker next to the program */
         fs_dirent_t ie;
-        uint8_t *iimg = NULL;
+        const uint8_t *iimg = NULL; uint8_t *imal = NULL; struct fcache *ifc = NULL;
         ok = lookup(lp, interp, &ie, NULL, NULL) && !ie.is_dir && ie.size >= 64 && ie.size <= (8u << 20);
-        if (ok) { iimg = kmalloc(ie.size); ok = iimg && fs_read_file(ie.cluster, ie.size, iimg, ie.size) == (int)ie.size; }
+        if (ok) {
+            ifc = fc_get(ie.cluster, ie.size);
+            if (ifc && ifc->size == ie.size) iimg = ifc->data;
+            else { if (ifc) ifc->ref--; ifc = NULL; imal = kmalloc(ie.size); ok = imal && fs_read_file(ie.cluster, ie.size, imal, ie.size) == (int)ie.size; iimg = imal; }
+        }
         const ehdr_t *ih = ok ? (const ehdr_t *)iimg : NULL;
         if (ok) ok = ih->ident[0] == 0x7F && ih->ident[1] == 'E' && ih->type == 3 && ih->machine == 62 && ih->phoff + (uint64_t)ih->phnum * sizeof(phdr_t) <= ie.size;
         interp_base = INTERP_BASE;
@@ -1824,16 +1879,20 @@ static int load_image(lproc_t *lp, const char *path, char **argv, int argc, char
             if (p->type != 1) continue;
             uint64_t va = p->vaddr + interp_base;
             if (va + p->memsz >= STACK_TOP - (STACK_PAGES + 1) * 4096ULL || p->offset + p->filesz > ie.size || p->filesz > p->memsz) { ok = false; break; }
-            for (uint64_t a = va & ~0xFFFULL; ok && a < va + p->memsz; a += 4096) ok = map_page(pml4, a);
-            if (!ok) break;
-            copy_in(pml4, va, iimg + p->offset, p->filesz);
+            if (ifc && nes < 12) { es[nes].s = va; es[nes].e = va + p->memsz; es[nes].filesz = p->filesz; es[nes].off = p->offset; es[nes].fc = ifc; ifc->ref++; nes++; }
+            else {
+                for (uint64_t a = va & ~0xFFFULL; ok && a < va + p->memsz; a += 4096) ok = map_page(pml4, a);
+                if (!ok) break;
+                copy_in(pml4, va, iimg + p->offset, p->filesz);
+            }
         }
         if (ok) interp_entry = ih->entry + interp_base;
-        kfree(iimg);
-        if (!ok) { vmm_destroy_space(pml4); kfree(img); return -ENOENT; }
+        if (ifc) ifc->ref--;
+        kfree(imal);
+        if (!ok) { vmm_destroy_space(pml4); IMG_DROP(); return -ENOENT; }
     }
     for (int i = 0; ok && i < STACK_PAGES; i++) ok = map_page(pml4, STACK_TOP - (uint64_t)(i + 1) * 4096);
-    if (!ok) { vmm_destroy_space(pml4); kfree(img); return -8; }
+    if (!ok) { vmm_destroy_space(pml4); IMG_DROP(); return -8; }
 
     /* initial stack: strings, random bytes, then argc/argv/envp/auxv */
     uint64_t sp = STACK_TOP - 64;
@@ -1849,7 +1908,7 @@ static int load_image(lproc_t *lp, const char *path, char **argv, int argc, char
     int words = 1 + argc + 1 + envc + 1 + naux * 2;
     sp = (sp - (uint64_t)words * 8) & ~15ULL;
     uint64_t *w = kmalloc((size_t)words * 8);
-    if (!w) { vmm_destroy_space(pml4); kfree(img); return -ENOMEM; }
+    if (!w) { vmm_destroy_space(pml4); IMG_DROP(); return -ENOMEM; }
     int k = 0;
     w[k++] = (uint64_t)argc;
     for (int i = 0; i < argc; i++) w[k++] = aptr[i];
@@ -1863,10 +1922,14 @@ static int load_image(lproc_t *lp, const char *path, char **argv, int argc, char
     lp->brk0 = lp->brk = (maxend + 0xFFF) & ~0xFFFULL;
     lp->mmap_next = MMAP_BASE;
     lp->nlazy = 0;
+    eseg_release(lp);                                                                  /* the old image's segments (exec) */
+    for (int i = 0; i < nes; i++) lp->eseg[i] = es[i];
+    lp->neseg = nes;
     kstrcpy_n(lp->exe, path, sizeof lp->exe);
     *pml4o = pml4; *entryo = interp_entry ? interp_entry : h->entry + bias; *spo = sp;
-    kfree(img);
+    if (mfc) mfc->ref--; else kfree((void *)img);                                      /* segments hold their own references */
     return 0;
+#undef IMG_DROP
 }
 
 static const char *default_env[] = { "PATH=/BIN:/", "HOME=/", "TERM=xterm", "USER=friday", "LANG=C", "PYTHONHOME=/PY", "PYTHONDONTWRITEBYTECODE=1", "PYTHONUTF8=1" };
