@@ -276,7 +276,16 @@ def test_second_disk_copy(vm):
     if r.returncode or open(got, "rb").read() != open(vm.blob, "rb").read(): problems.append("copied file differs from the original (checked on the host)")
     return problems
 
-FUNC_CASES = [("second disk: dcp copy, restore, busy refusal", test_second_disk_copy),
+def test_idle(vm):
+    """with nothing running the GUI thread must sleep in hlt (power saving): >= 85 % idle over a few quiet seconds"""
+    vm.run("idle", r"CPU idle: \d+%", 30)
+    time.sleep(5)
+    ok, out = vm.run("idle", r"CPU idle: \d+%", 30)
+    m = re.findall(r"CPU idle: (\d+)%", out)
+    return [] if m and int(m[-1]) >= 85 else [f"idle only {m[-1] if m else '?'} %"]
+
+FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
+              ("second disk: dcp copy, restore, busy refusal", test_second_disk_copy),
               ("HTTP keep-alive (connection count on the host)", test_http_keepalive),
               ("TLS cipher suites against host openssl", test_tls_suites),
               ("TLS verification on (private CA, RSA/ECDSA, SHA-384)", test_tls_verify),

@@ -194,6 +194,18 @@ static void prof_frame(uint64_t draw, uint64_t flip) {            /* every 60 fr
     }
 }
 
+uint64_t idle_tsc;                                              /* TSC cycles the GUI thread spent halted */
+/* CPU idle percentage since the previous call, or since boot for the first call (100 = fully idle). Shown by the Terminal command `idle`. */
+int cpu_idle_pct(void) {
+    static uint64_t t_prev, i_prev; static int last = -1;
+    uint64_t now = prof_tsc();
+    uint64_t dt = now - t_prev, di = idle_tsc - i_prev;
+    if (dt < 1000000ULL) return last < 0 ? 0 : last;             /* too short to say anything */
+    last = (int)(di > dt ? 100 : di * 100 / dt);
+    t_prev = now; i_prev = idle_tsc;
+    return last;
+}
+
 void kmain(void) {
     serial_init();
     serial_puts("Friday OS 0.5: booting (x86_64)\n");
@@ -300,7 +312,9 @@ void kmain(void) {
             cursor_hide();
             cursor_show(mx, my);
         } else {
-            __asm__ volatile ("sti; hlt");
+            uint64_t h0 = prof_tsc();
+            __asm__ volatile ("sti; hlt");                      /* nothing to do: sleep until the next interrupt (timer, key, mouse, network) */
+            idle_tsc += prof_tsc() - h0;
         }
     }
 }
