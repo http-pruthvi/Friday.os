@@ -199,6 +199,27 @@ uint64_t hpet_mono_ns(void) {
     return hpet_boot_ns + (d / 1000000) * hpet_period + (d % 1000000) * hpet_period / 1000000 + 1;
 }
 
+
+/* Local APIC probe (no interrupt routing changes): id, version and the timer frequency, measured against the HPET with the timer masked. */
+static uint32_t lapic_id, lapic_ver, lapic_timer_khz; static bool lapic_seen, lapic_x2;
+static void lapic_probe(void) {
+    uint64_t base = rdmsr(0x1B);
+    if (!(base & (1u << 11))) return;                               /* APIC globally disabled */
+    lapic_seen = true;
+    if (base & (1u << 10)) { lapic_x2 = true; return; }             /* x2APIC mode: registers are MSRs, not MMIO */
+    volatile uint32_t *r = vmm_map_mmio(base & 0xFFFFF000ULL, 0x1000);
+    if (!r) return;
+    lapic_id = r[0x20 / 4] >> 24; lapic_ver = r[0x30 / 4] & 0xFF;
+    if (!hpet_regs) return;                                         /* nothing precise to measure against */
+    r[0x3E0 / 4] = 3;                                               /* divide by 16 */
+    r[0x320 / 4] = (1u << 16) | 0xFF;                               /* one-shot, masked: it can never raise an interrupt */
+    r[0x380 / 4] = 0xFFFFFFFFu;
+    uint64_t t0 = hpet_mono_ns(); while (hpet_mono_ns() - t0 < 10000000ULL) { __asm__ volatile ("pause"); }
+    uint32_t left = r[0x390 / 4];
+    r[0x380 / 4] = 0;                                               /* stop */
+    lapic_timer_khz = (uint32_t)(((uint64_t)(0xFFFFFFFFu - left) * 16) / 10);   /* counts in 10 ms, x16 divider -> kHz */
+}
+
 void acpi_init(uint64_t rsdp_addr) {
     if (!rsdp_addr) return;
     const uint8_t *r = vmm_map_mmio(rsdp_addr >= mem_hhdm() ? rsdp_addr - mem_hhdm() : rsdp_addr, 40);
@@ -232,6 +253,7 @@ void acpi_init(uint64_t rsdp_addr) {
             if (dsdt) { const uint8_t *d = acpi_map(dsdt); if (d && !kstrncmp((const char *)d, "DSDT", 4)) acpi_parse_dsdt(d); }
         }
     }
+    lapic_probe();
     char m[96]; ksnprintf(m, sizeof m, "acpi: pm1a=0x%x slp=%d reset=%d cpus=%d ioapics=%d hpet=%d\n", acpi_pm1a, acpi_slp_a, acpi_has_reset ? 1 : 0, acpi_ncpu, acpi_nio, hpet_period ? 1 : 0);
     serial_puts(m);
 }
@@ -241,8 +263,12 @@ void acpi_describe(char *out, int max) {
     char h[80];
     if (hpet_period) ksnprintf(h, sizeof h, "HPET at 0x%x, %u fs/tick (%u kHz), %s counter", (uint32_t)hpet_phys, (uint32_t)hpet_period, (uint32_t)(1000000000000ULL / hpet_period), hpet_64 ? "64-bit" : "32-bit");
     else ksnprintf(h, sizeof h, "no HPET (clock_gettime uses the 100 Hz tick)");
-    ksnprintf(out, (size_t)max, "ACPI tables: %d processor(s) in MADT, local APIC at 0x%x, %d I/O APIC(s)%s, %d IRQ override(s)\n%s\nInterrupts still go through the 8259 PIC + PIT (APIC/SMP are not used yet).\n",
-              acpi_ncpu, acpi_lapic, acpi_nio, acpi_nio ? "" : " (none listed)", acpi_nover, h);
+    char l[120];
+    if (!lapic_seen) ksnprintf(l, sizeof l, "Local APIC: disabled in IA32_APIC_BASE");
+    else if (lapic_x2) ksnprintf(l, sizeof l, "Local APIC: x2APIC mode (not read)");
+    else ksnprintf(l, sizeof l, "Local APIC: id %u, version 0x%x, timer %u kHz (measured against the HPET)", lapic_id, lapic_ver, lapic_timer_khz);
+    ksnprintf(out, (size_t)max, "ACPI tables: %d processor(s) in MADT, local APIC at 0x%x, %d I/O APIC(s)%s, %d IRQ override(s)\n%s\n%s\nInterrupts still go through the 8259 PIC + PIT (LAPIC/IOAPIC/SMP are not used yet).\n",
+              acpi_ncpu, acpi_lapic, acpi_nio, acpi_nio ? "" : " (none listed)", acpi_nover, h, l);
 }
 
 static void acpi_reset(void) {

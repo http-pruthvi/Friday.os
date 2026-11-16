@@ -195,7 +195,7 @@ static void t_exec(term_t *t) {
     } else if (!kstrcmp(c, "idle")) {
         ksnprintf(out, sizeof out, "CPU idle: %d%% (time halted in hlt since the previous `idle`, or since boot)\n", cpu_idle_pct()); t_puts(t, out);
     } else if (!kstrcmp(c, "acpi")) {
-        { char ab[420]; acpi_describe(ab, sizeof ab); t_puts(t, ab); }
+        { char ab[640]; acpi_describe(ab, sizeof ab); t_puts(t, ab); }
     } else if (!kstrncmp(c, "ksym ", 5)) {                           /* ksym ADDR: which kernel function is that address in */
         uint64_t v; char sy[96];
         if (!ksym_parse(c + 5, &v)) t_puts(t, "usage: ksym 0xADDRESS\n");
