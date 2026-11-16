@@ -190,6 +190,10 @@ static void t_exec(term_t *t) {
             }
             kfree(fb);
         }
+    } else if (!kstrcmp(c, "uidemo")) {
+        extern window_t *app_uidemo(int x, int y);
+        window_t *dw = app_uidemo(220, 160);
+        if (dw) { wm_open(dw); t_puts(t, "opened the UI demo window\n"); } else t_puts(t, "out of memory\n");
     } else if (!kstrcmp(c, "fcache")) {
         { char fb[700]; lproc_fc_dump(fb, sizeof fb); t_puts(t, fb); }
     } else if (!kstrcmp(c, "idle")) {

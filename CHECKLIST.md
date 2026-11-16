@@ -136,7 +136,7 @@ Update (2026-11-05 evening): user keeps specs ambitious and will code too from 2
 Writer: [ ] fonts/size/colour [ ] bold/italic/underline [ ] alignment [ ] headings/styles [ ] bullet+numbered lists [ ] simple tables [ ] images [ ] page layout [ ] undo/redo [ ] find/replace [ ] copy/paste [ ] .docx open/save (basic) [ ] PDF export
 Sheets: [ ] grid + cell formatting [ ] formulas SUM/AVERAGE/IF/VLOOKUP/COUNT/MIN/MAX [ ] cell refs + fill-down [ ] sort/filter [ ] basic charts [ ] .xlsx open/save [ ] CSV
 Slides: [ ] slide list [ ] text boxes/shapes/images [ ] themes [ ] present mode [ ] simple transitions [ ] .pptx open/save (basic)
-Shared foundation: [x] single-line text field [x] buttons [x] menu bar + drop-downs [x] vertical scrollbar [ ] horizontal scrollbar [ ] dialogs/file picker [ ] tabs [ ] dropdown/combo [ ] checkbox/radio [ ] rich-text engine [x] clipboard (Notepad Ctrl+C/X/V works; other apps not wired) [x] undo stack (in text engine) [x] zip reader/writer (stored entries only on write) [x] XML DOM parser [x] raw inflate split out (inflate.c)
+Shared foundation: [x] single-line text field [x] buttons [x] menu bar + drop-downs [x] vertical scrollbar [x] horizontal scrollbar (2026-11-16) [ ] dialogs/file picker [ ] tabs [ ] dropdown/combo [x] checkbox (2026-11-16) [ ] radio [ ] rich-text engine [x] clipboard (Notepad Ctrl+C/X/V works; other apps not wired) [x] undo stack (in text engine) [x] zip reader/writer (stored entries only on write) [x] XML DOM parser [x] raw inflate split out (inflate.c)
 
 ### 9c. Student apps (user said: add ALL; tiered so the most useful come first)
 Tier 1 (do first, 1-3 days each):
@@ -170,6 +170,11 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-16 - Typing redraws only the window, horizontal scrollbar, checkbox
+- Done (speed): a key press that leaves the window list, order, geometry and titles unchanged, and the caret blink, now redraw only the front window's area (the damage-rect path that window drags already used) instead of the whole screen. Safety nets: Esc, launcher/modal screens, notifications and anything that changes the window list still do a full redraw, and a full redraw is forced at least once a second. Profiler in QEMU: full redraw 29-57 ms, window-only redraw 5-7 ms. A pixel comparison of the clipped frame against a full redraw of the same screen differed only in about 450 px (mouse pointer / caret).
+- Done (toolkit): `ui_hscroll_t` (+ draw/mouse, same rules as the vertical bar) and `ui_check_draw` / `ui_check_hit` in ui.h; Terminal command `uidemo` opens a window with both scroll bars, two check boxes and a text field (reference for apps, also usable by Pruthvi's apps). Selftest has 2 new checks (scroll jump/drag/release, check box hit area).
+- Verified (QEMU): clicking a check box toggles it, typing in the field shows up immediately through the clipped redraw, horizontal bar jumps on a track click and drags (position 56/300 shown); make test 28/28.
+- NOT done: window-content updates from timers/polls (`gui_pump`, animations) still redraw everything; per-window blur cache; radio buttons, tabs, combo box; no KVM/VirtualBox speed measurement; nothing of this was timed on VirtualBox or a real PC. Risk to watch for in VirtualBox: a stale rectangle left on screen after typing (tell me if you see one; the 1-second full redraw would repair it).
 ### 2026-11-16 - Local APIC probe, kill paths release cache refs
 - Done: boot reads IA32_APIC_BASE, the local APIC id and version, and measures the LAPIC timer frequency against the HPET (timer masked, one-shot, stopped again: it cannot raise an interrupt); `acpi` shows it. Killing a process (Ctrl+C in the Terminal, kill syscall with SIGKILL/SIGSTOP-style force) now also releases its file-cache references.
 - Verified (QEMU): `acpi` shows id 0, version 0x14, timer about 1.0 GHz after the /16 divider (QEMU's 1 GHz bus, plausible); Ctrl+C on `sleep 100` leaves 0 users in `fcache`; make test 28/28 (see below).

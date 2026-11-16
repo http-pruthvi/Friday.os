@@ -207,6 +207,24 @@ static void dm_add(int x0, int y0, int x1, int y1) {
 static void dm_win(window_t *w) { dm_add(w->x - DMG_M, w->y - DMG_M, w->x + w->w + DMG_M, w->y + w->h + DMG_M); }
 static bool overlap(int ax0, int ay0, int ax1, int ay1, int bx0, int by0, int bx1, int by1) { return ax0 < bx1 && bx0 < ax1 && ay0 < by1 && by0 < ay1; }
 
+/* Cheap fingerprint of everything that decides what is on screen besides one window's own content (window list, order, geometry, titles).
+ * If a key press leaves it unchanged, only the front window has to be redrawn. */
+uint32_t wm_state_sig(void) {
+    uint32_t h = 2166136261u + (uint32_t)zn;
+    for (int i = 0; i < zn; i++) {
+        window_t *q = z[i];
+        h = (h ^ (uint32_t)(uintptr_t)q) * 16777619u;
+        h = (h ^ (uint32_t)q->x) * 16777619u; h = (h ^ (uint32_t)q->y) * 16777619u;
+        h = (h ^ (uint32_t)q->w) * 16777619u; h = (h ^ (uint32_t)q->h) * 16777619u;
+        h = (h ^ (q->minimized ? 7u : 3u)) * 16777619u;
+        for (const char *c = q->title; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+    }
+    return h;
+}
+void wm_damage_front(void) { window_t *w = wm_front(); if (w) dm_win(w); else dm_full = true; }
+static uint64_t last_full_tick;
+bool wm_full_recent(void) { return ticks - last_full_tick < 100; }     /* a full redraw happened within the last second */
+
 uint64_t prof_scene, prof_win, prof_shell, prof_clip_n, prof_clip_t, prof_full_n, prof_full_t;
 static inline uint64_t tsc_now(void) { uint32_t lo, hi; __asm__ volatile ("rdtsc" : "=a"(lo), "=d"(hi)); return ((uint64_t)hi << 32) | lo; }
 void wm_draw(void) {
@@ -249,6 +267,7 @@ void wm_draw(void) {
         prof_clip_n++; prof_clip_t += tsc_now() - a;
         return;
     }
+    last_full_tick = ticks;
     uint64_t a = tsc_now();
     desk_draw_scene();
     uint64_t b = tsc_now();

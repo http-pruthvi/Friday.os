@@ -279,7 +279,12 @@ void kmain(void) {
         int k;
         while ((k = kbd_get()) >= 0) {
             last_input_tick = ticks;
-            if (wm_key(k)) { dirty = true; wm_damage_all(); }
+            uint32_t sig0 = wm_state_sig(); bool modal0 = desk_modal();
+            if (wm_key(k)) {
+                dirty = true;
+                if (!modal0 && !desk_modal() && k != 27 && sig0 == wm_state_sig() && !notify_active() && wm_full_recent()) wm_damage_front();   /* typing: only the window changes */
+                else wm_damage_all();
+            }
         }
 
         if (friday_poll()) { dirty = true; wm_damage_all(); }
@@ -293,7 +298,10 @@ void kmain(void) {
         if ((wm_animating() || friday_status()) && ticks >= anim_t + 3) { anim_t = ticks; dirty = true; wm_damage_all(); }
 
         uint64_t blink = ticks / 50;
-        if (blink != last_blink) { last_blink = blink; dirty = true; wm_damage_all(); }
+        if (blink != last_blink) {                                     /* caret blink: only the front window, and a full redraw at least once a second as a safety net */
+            last_blink = blink; dirty = true;
+            if (!desk_modal() && !notify_active() && wm_full_recent()) wm_damage_front(); else wm_damage_all();
+        }
 
         if (dirty) {
             uint64_t t0 = prof_tsc();
