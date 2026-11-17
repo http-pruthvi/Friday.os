@@ -162,6 +162,12 @@ static void t_ui(void) {
     bool closed = r3 == -1 && r4 == -1 && !cb.open && cb.sel == 2;
     bool outside = ui_combo_mouse(&cb, 10, 10, 100, 300, 300, 1, 1) == 0;     /* closed list ignores clicks elsewhere */
     check("ui: combo opens, picks, closes on outside click, ignores clicks when closed", opened && picked && closed && outside);
+    ui_combo_t kc = { .items = cit, .n = 3, .sel = 0, .open = false, .hot = -1 };
+    bool k1 = ui_combo_key(&kc, 'x') == 0 && ui_combo_key(&kc, KEY_DOWN) == -1 && kc.open && kc.hot == 0;
+    ui_combo_key(&kc, KEY_DOWN); ui_combo_key(&kc, KEY_DOWN); ui_combo_key(&kc, KEY_DOWN);           /* stops at the last row */
+    bool k2 = kc.hot == 2 && ui_combo_key(&kc, 10) == 1 && kc.sel == 2 && !kc.open;
+    ui_combo_key(&kc, 10); ui_combo_key(&kc, KEY_UP); bool k3 = kc.hot == 1 && ui_combo_key(&kc, 27) == -1 && !kc.open && kc.sel == 2;
+    check("ui: combo keyboard: open, move (clamped), pick, escape keeps the selection", k1 && k2 && k3);
     check("ui: radio hit area covers button and label", ui_radio_hit(10, 10, "Label", 12, 12) && ui_radio_hit(10, 10, "Label", 40, 20) && !ui_radio_hit(10, 10, "Label", 9, 12));
     check("ui: check box hit area covers box and label", ui_check_hit(10, 10, "Label", 12, 12) && ui_check_hit(10, 10, "Label", 40, 20) && !ui_check_hit(10, 10, "Label", 9, 12) && !ui_check_hit(10, 10, "Label", 12, 31));
 }
