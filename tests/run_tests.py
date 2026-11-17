@@ -129,6 +129,7 @@ CASES = [
     ("epoll ET/ONESHOT + timed futex (epetx)", "epetx", PROMPT_DONE, ["et: first=1 ev=1 again=0 afterdrain=1", "oneshot: first=1 second=0 rearmed=1", "futex wait rel: r=-1 err=110 ok=1", "futex bitset mono: r=-1 ok=1", "futex bitset real: r=-1 ok=1", "futex past: ok=1", "epetx: PASS"], 60),
     ("AF_UNIX datagram/seqpacket boundaries (dgmx)", "dgmx", PROMPT_DONE, ["dgram: 2 a | 2 d | 1 z | -1 eagain=1 | back=4", "seqpacket: 2 a | 2 d | 1 z | -1 eagain=1 | back=4", "dgmx: PASS"], 40),
     ("AF_UNIX SCM_RIGHTS (scmx)", "scmx", PROMPT_DONE, ["pass: sent=1 tag=W newfd=1 wrote=2 read=2 'hi' eof=0", "child: tag=R got 'abc' n=3", "noctrl: r=1 flags_ctrunc=1", "scmx: PASS"], 40),
+    ("AF_UNIX named datagram sockets (dgnx)", "dgnx", PROMPT_DONE, ["send=5,4 poll=0,1 recv=5 'hello' from=/DGC.SOCK len=12", "short=2 'cd' empty=-1 eagain=1", "reply=8 recv=8 're:hello' from=/DGS.SOCK", "unbound sender: recv=4 len=0", "connect=0 send=4 recv=4", "enoent=2 eprototype=91 refused=111 destaddr=107", "dgnx: done"], 40),
     ("nanosleep precision (nsl)", "nsl", PROMPT_DONE, ["ok=1"], 40),
     ("AF_UNIX named sockets (unplx)", "unplx", PROMPT_DONE, ["addrinuse=98 missing=2", "refused=111", "name=/UNP.SOCK len=12", "epoll=1 got=hello child=0 again=11 eof=0", "abstract=1 data=1", "filesock=1 unlink=0 afterunlink=2 rebind=1 exists=1", "unplx: done"], 40),
     ("socketpair (unxlx)", "unxlx", PROMPT_DONE, ["epoll=1 got=echo:ping", "eof=0 child=0", "send/recv=3 again=-1", "unxlx: done"], 40),
