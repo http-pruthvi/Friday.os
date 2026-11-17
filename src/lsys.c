@@ -718,24 +718,43 @@ static int scan_select(lproc_t *lp, void *ctx) {
     return cnt;
 }
 
-/* ---- epoll: level-triggered. The interest list (32 entries) lives in the epoll fd's data buffer ---- */
+static uint64_t real_base;                                              /* wall clock = RTC seconds at the first call + HPET time since then */
+static uint64_t wall_ms(uint64_t hn) { if (hn) { if (!real_base) real_base = epoch_now() * 1000000000ULL - hn; return (real_base + hn) / 1000000; } return epoch_now() * 1000 + (ticks % 100) * 10; }
+
+/* ---- epoll: level-triggered by default; EPOLLET and EPOLLONESHOT supported. Interest list (32 entries) lives in the epoll fd's data buffer.
+ * EPOLLET: report a bit only when it was not set at the previous report/scan (`last`). A read/write/accept syscall on the fd clears the matching
+ * bit of `last` (ep_rearm), so data arriving after the program drained the fd is a new edge even if no scan ran in between. Spurious extra
+ * reports are possible (a partial read re-arms), missed edges are not. EPOLLONESHOT: after one report the entry is disarmed until EPOLL_CTL_MOD. ---- */
 #define EP_MAX 32
-typedef struct { int fd; uint32_t ev; uint64_t data; } epent_t;
+#define EP_ET   0x80000000u
+#define EP_ONE  0x40000000u
+typedef struct { int fd; uint32_t ev; uint64_t data; uint32_t last; uint32_t off; } epent_t;
 struct epctx { epent_t *e; uint8_t *out; int max; };
 static int scan_epoll(lproc_t *lp, void *ctx) {
     struct epctx *c = ctx;
     int cnt = 0;
     for (int i = 0; i < EP_MAX && cnt < c->max; i++) {
-        if (c->e[i].fd < 0) continue;
-        int r = fd_ready(lp, c->e[i].fd);
+        epent_t *x = &c->e[i];
+        if (x->fd < 0 || x->off) continue;
+        int r = fd_ready(lp, x->fd);
         if (r & 0x20) continue;                                     /* closed behind our back */
-        uint32_t rv = (uint32_t)r & (c->e[i].ev | 0x18);            /* POLLIN/OUT bits equal EPOLLIN/OUT; ERR and HUP are always reported */
+        uint32_t cur = (uint32_t)r & (x->ev | 0x18);                /* POLLIN/OUT bits equal EPOLLIN/OUT; ERR and HUP are always reported */
+        uint32_t rv = (x->ev & EP_ET) ? cur & ~x->last : cur;
+        if (x->ev & EP_ET) x->last = cur;
         if (!rv) continue;
         uint8_t *o = c->out + (size_t)cnt * 12;                     /* struct epoll_event is packed on x86-64: u32 events, u64 data */
-        memcpy(o, &rv, 4); memcpy(o + 4, &c->e[i].data, 8);
+        memcpy(o, &rv, 4); memcpy(o + 4, &x->data, 8);
+        if (x->ev & EP_ONE) x->off = 1;
         cnt++;
     }
     return cnt;
+}
+static void ep_rearm(lproc_t *lp, int fd, uint32_t bit) {
+    for (int k = 0; k < MAXFD; k++) {
+        if (lp->fd[k].type != FD_EPOLL) continue;
+        epent_t *e = (epent_t *)lp->fd[k].data;
+        for (int i = 0; i < EP_MAX; i++) if (e[i].fd == fd) e[i].last &= ~bit;
+    }
 }
 
 static int64_t do_poll(lproc_t *lp, uint64_t fds, uint64_t n, int64_t tmo) {
@@ -999,14 +1018,23 @@ static int64_t do_futex(lproc_t *lp, uint64_t uaddr, int op, uint32_t val, uint6
         fw[slot].used = true; fw[slot].woken = false; fw[slot].cr3 = sched_current_cr3(); fw[slot].addr = uaddr; fw[slot].tid = sched_current_id();
         irq_restore(fl);
         int64_t left = -1;
-        if (cmd == 0 && tmo && uok(tmo, 16)) { left = (int64_t)(((uint64_t *)tmo)[0] * 1000 + ((uint64_t *)tmo)[1] / 1000000); if (left < 1) left = 1; }
+        if (tmo && uok(tmo, 16)) {
+            uint64_t ms = ((uint64_t *)tmo)[0] * 1000 + ((uint64_t *)tmo)[1] / 1000000;
+            if (cmd == 0) left = (int64_t)ms;                           /* WAIT: relative timeout */
+            else {                                                      /* WAIT_BITSET: absolute (CLOCK_MONOTONIC, or REALTIME with op bit 256) */
+                uint64_t hn = hpet_mono_ns(), now_ms = hn ? hn / 1000000 : ticks * 10;
+                if (op & 256) now_ms = wall_ms(hn);
+                left = ms > now_ms ? (int64_t)(ms - now_ms) : 0;
+            }
+            if (left < 1 && cmd == 0) left = 1;
+        }
+        uint64_t end = left < 0 ? 0 : ticks + (uint64_t)left / 10 + ((uint64_t)left % 10 ? 1 : 0);   /* deadline in ticks: sleeps may overshoot, a countdown would drift */
         int64_t ret = 0;
         for (int spin = 0; !fw[slot].woken; spin++) {
             if (sig_wants_handler(lp)) { ret = -4; break; }
-            if (left == 0) { ret = -110; break; }                       /* ETIMEDOUT */
+            if (left >= 0 && ticks >= end) { ret = -110; break; }                       /* ETIMEDOUT */
             if (spin < 20) { schedule(); continue; }
             sched_sleep_ms(10);
-            if (left > 0) left = left > 10 ? left - 10 : 0;
         }
         fw[slot].used = false;
         return ret;
@@ -1064,6 +1092,8 @@ void lsyscall_c(struct regs *r) {
         int64_t ret = -ENOSYS;
     char path[200];
     if (!lp) { r->rax = neg(ENOSYS); return; }
+    if (no == 0 || no == 17 || no == 19 || no == 43 || no == 45 || no == 47 || no == 288) ep_rearm(lp, (int)a0, 1);   /* EPOLLET: the program drained the fd */
+    else if (no == 1 || no == 18 || no == 20 || no == 44 || no == 46) ep_rearm(lp, (int)a0, 4);
     switch (no) {
     case 0:  ret = do_read(lp, (int)a0, a1, a2); break;
     case 1:  ret = do_write(lp, (int)a0, a1, a2); break;
@@ -1119,7 +1149,7 @@ void lsyscall_c(struct regs *r) {
         epent_t *e = kmalloc(sizeof(epent_t) * EP_MAX);
         int *rc = kzalloc(sizeof(int));
         if (!e || !rc) { kfree(e); kfree(rc); ret = -ENOMEM; break; }
-        for (int i = 0; i < EP_MAX; i++) e[i].fd = -1;
+        memset(e, 0, sizeof(epent_t) * EP_MAX); for (int i = 0; i < EP_MAX; i++) e[i].fd = -1;
         memset(&lp->fd[fd], 0, sizeof lp->fd[fd]);
         lp->fd[fd].type = FD_EPOLL; lp->fd[fd].data = (uint8_t *)e; lp->fd[fd].rc = rc; *rc = 1;
         ret = fd; break;
@@ -1136,6 +1166,7 @@ void lsyscall_c(struct regs *r) {
         else if (a1 == 3) { if (idx < 0) { ret = -ENOENT; break; } }
         else { ret = -EINVAL; break; }
         e[idx].fd = (int)a2; memcpy(&e[idx].ev, (const void *)a3, 4); memcpy(&e[idx].data, (const uint8_t *)a3 + 4, 8);
+        e[idx].last = 0; e[idx].off = 0;                                /* ADD / MOD re-arm the entry */
         ret = 0; break;
     }
     case 232: case 281: {                                               /* epoll_wait / epoll_pwait(epfd, events*, max, timeout_ms) */
@@ -1653,8 +1684,9 @@ void lsyscall_c(struct regs *r) {
         if (no == 230 && (a1 & 1)) { ret = 0; break; }                  /* absolute deadlines: not supported, return at once */
         if (uok(req, 16)) {
             uint64_t ms = ((uint64_t *)req)[0] * 1000 + ((uint64_t *)req)[1] / 1000000;
-            while (ms > 0 && !sig_wants_handler(lp)) { uint64_t st = ms > 10 ? 10 : ms; sched_sleep_ms(st); ms -= st; }
-            if (ms > 0) { ret = -4; break; }
+            uint64_t end = ticks + ms / 10 + (ms % 10 ? 1 : 0);          /* absolute deadline: a countdown drifts when wake-ups are late */
+            while (ticks < end && !sig_wants_handler(lp)) sched_sleep_ms(10);
+            if (ticks < end) { ret = -4; break; }
         }
         ret = 0; break;
     }
@@ -1665,7 +1697,6 @@ void lsyscall_c(struct regs *r) {
     case 228: case 96: case 201: {                                      /* clock_gettime, gettimeofday, time */
         uint64_t sec, ns;
         uint64_t hn = hpet_mono_ns();                                   /* fine-grained clock when the machine has an HPET */
-        static uint64_t real_base;                                      /* wall clock = RTC seconds at the first call + HPET time since then */
         if (hn && !real_base) real_base = epoch_now() * 1000000000ULL - hn;
         if (no == 228 && a0 != 0 && a0 != 5) { sec = hn ? hn / 1000000000ULL : ticks / 100; ns = hn ? hn % 1000000000ULL : (ticks % 100) * 10000000ULL; }
         else if (hn) { uint64_t t = real_base + hn; sec = t / 1000000000ULL; ns = t % 1000000000ULL; }

@@ -126,6 +126,8 @@ CASES = [
     ("/proc and sysinfo", "busybox cat /proc/meminfo", PROMPT_DONE, ["MemTotal:", "MemFree:"], 40),
     ("free (sysinfo syscall)", "busybox free", PROMPT_DONE, ["Mem:", "Swap:"], 40),
     ("epoll (eplx)", "eplx", PROMPT_DONE, ["idle=0", "ready=1 ev=1 data=abcd1234", "after_del=0", "eplx: PASS"], 40),
+    ("epoll ET/ONESHOT + timed futex (epetx)", "epetx", PROMPT_DONE, ["et: first=1 ev=1 again=0 afterdrain=1", "oneshot: first=1 second=0 rearmed=1", "futex wait rel: r=-1 err=110 ok=1", "futex bitset mono: r=-1 ok=1", "futex bitset real: r=-1 ok=1", "futex past: ok=1", "epetx: PASS"], 60),
+    ("nanosleep precision (nsl)", "nsl", PROMPT_DONE, ["ok=1"], 40),
     ("AF_UNIX named sockets (unplx)", "unplx", PROMPT_DONE, ["addrinuse=98 missing=2", "refused=111", "name=/UNP.SOCK len=12", "epoll=1 got=hello child=0 again=11 eof=0", "abstract=1 data=1", "unplx: done"], 40),
     ("socketpair (unxlx)", "unxlx", PROMPT_DONE, ["epoll=1 got=echo:ping", "eof=0 child=0", "send/recv=3 again=-1", "unxlx: done"], 40),
     ("python asyncio unix server", "python3 /BIN/AUN.PY", PROMPT_DONE, ["asyncio unix: echo unix socket"], 90),
