@@ -34,6 +34,14 @@ static struct {
     uint8_t civ13[12], siv13[12], cap[48], sap[48];
 } T;
 
+/* TLS 1.3 session resumption (RFC 8446 4.6.1 / 2.2, psk_dhe_ke): one cached ticket, for the last host that sent one. The ticket is used once. */
+static struct { char host[64]; uint8_t ticket[640]; int tl; uint8_t psk[48]; uint32_t age_add, life; uint64_t t0; bool h384, valid; } tc;
+static char cur_host[64];
+static uint8_t res_ms[48];                                           /* resumption master secret of the open session */
+static bool res_have, psk_offer;
+int tls_resumed_count;                                              /* sessions that were resumed (shown by Terminal: tlsinfo) */
+bool tls_last_resumed;
+
 /* ---- randomness: TSC + tick counter + MAC folded through SHA-256 (not a certified entropy source) ---- */
 static uint8_t rng_state[32];
 static uint64_t rdtsc(void) { uint32_t lo, hi; __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi)); return ((uint64_t)hi << 32) | lo; }
@@ -207,12 +215,12 @@ static void set_keys(const uint8_t *secret, bool client, uint8_t *iv) {
     expand_label(secret, "iv", 0, 0, iv, 12);
 }
 
-static bool tls13_finish(const char *host, const uint8_t *shared, int timeout_ms) {
+static bool tls13_finish(const char *host, const uint8_t *shared, const uint8_t *psk, int timeout_ms) {
     uint8_t zero[48] = {0}, eh[48], early[48], derived[48], hs[48], chs[48], shs[48], th[48], master[48];
     pubkey_t leaf; bool have_leaf = false, got_fin = false, got_cv = false;
     { uint8_t z = 0; for (int i = 0; i < 32; i++) z |= shared[i]; if (!z) return false; }
     if (T.h384) sha384((const uint8_t *)"", 0, eh); else { sha256_t c; sha256_init(&c); sha256_final(&c, eh); }
-    hmac_h(zero, zero, (size_t)HL, early);
+    hmac_h(zero, psk ? psk : zero, (size_t)HL, early);                      /* early secret: PSK when resuming, else zeros */
     expand_label(early, "derived", eh, HL, derived, HL);
     { uint8_t t[48]; hmac_h(derived, shared, 32, t); for (int i = 0; i < HL; i++) hs[i] = t[i]; }
     hash_now(th);
@@ -277,7 +285,7 @@ static bool tls13_finish(const char *host, const uint8_t *shared, int timeout_ms
             }
             got_cv = true;
         } else if (mt == 20) {                                                /* Finished */
-            if (ml != HL || (tls_verify && !got_cv)) return false;
+            if (ml != HL || (tls_verify && !got_cv && !psk)) return false;
             uint8_t fk[48], exp[48], d = 0;
             expand_label(shs, "finished", 0, 0, fk, HL);
             hash_now(th);
@@ -305,10 +313,12 @@ static bool tls13_finish(const char *host, const uint8_t *shared, int timeout_ms
     set_keys(T.cap, true, T.civ13); T.cseq = 0;
     set_keys(T.sap, false, T.siv13); T.sseq = 0;
     T.open = true;
+    hash_now(th);                                                     /* transcript through the client Finished -> resumption master secret */
+    expand_label(master, "res master", th, HL, res_ms, HL); res_have = true;
     return true;
 }
 
-static uint8_t ch_buf[768];                                          /* the ClientHello being sent (kept: HelloRetryRequest hashes the first one) */
+static uint8_t ch_buf[1280];                                          /* the ClientHello being sent (kept: HelloRetryRequest hashes the first one) */
 static int build_ch(const uint8_t cr[32], const char *host, int grp, const uint8_t *ks, int kl, const uint8_t *cookie, int ckl) {
     uint8_t *ch = ch_buf; int p = 4;
     ch[p++] = 3; ch[p++] = 3;
@@ -329,15 +339,38 @@ static int build_ch(const uint8_t cr[32], const char *host, int grp, const uint8
     p += put16(ch + p, 51); p += put16(ch + p, kl + 6); p += put16(ch + p, kl + 4); p += put16(ch + p, grp); p += put16(ch + p, kl);                                 /* key_share */
     for (int i = 0; i < kl; i++) ch[p++] = ks[i];
     if (ckl > 0) { p += put16(ch + p, 44); p += put16(ch + p, ckl + 2); p += put16(ch + p, ckl); for (int i = 0; i < ckl; i++) ch[p++] = cookie[i]; }   /* cookie echoed after HelloRetryRequest */
+    int bstart = 0, bl = tc.h384 ? 48 : 32;
+    if (psk_offer) {                                                /* psk_key_exchange_modes (psk_dhe_ke) + pre_shared_key, which must be the last extension */
+        p += put16(ch + p, 45); p += put16(ch + p, 2); ch[p++] = 1; ch[p++] = 1;
+        int idl = 2 + tc.tl + 4;
+        p += put16(ch + p, 41); p += put16(ch + p, 2 + idl + 2 + 1 + bl);
+        p += put16(ch + p, idl); p += put16(ch + p, tc.tl);
+        for (int i = 0; i < tc.tl; i++) ch[p++] = tc.ticket[i];
+        uint32_t age = (uint32_t)((ticks - tc.t0) * 10) + tc.age_add;
+        ch[p++] = (uint8_t)(age >> 24); ch[p++] = (uint8_t)(age >> 16); ch[p++] = (uint8_t)(age >> 8); ch[p++] = (uint8_t)age;
+        bstart = p; p += put16(ch + p, 1 + bl); ch[p++] = (uint8_t)bl; for (int i = 0; i < bl; i++) ch[p++] = 0;
+    }
     put16(ch + ext, p - ext - 2);
     ch[0] = 1; ch[1] = 0; put16(ch + 2, p - 4);
+    if (psk_offer) {                                                /* binder = HMAC(finished key of "res binder", hash of the ClientHello up to the binders) */
+        uint8_t zero[48] = {0}, early[48], eh[48], bk[48], fk[48], th[48], bd[48];
+        bool save = T.h384; T.h384 = tc.h384;
+        if (T.h384) sha384((const uint8_t *)"", 0, eh); else { sha256_t c; sha256_init(&c); sha256_final(&c, eh); }
+        hmac_h(zero, tc.psk, (size_t)bl, early);
+        expand_label(early, "res binder", eh, bl, bk, bl);
+        expand_label(bk, "finished", 0, 0, fk, bl);
+        if (T.h384) sha384(ch, (size_t)bstart, th); else { sha256_t c; sha256_init(&c); sha256_update(&c, ch, (size_t)bstart); sha256_final(&c, th); }
+        hmac_h(fk, th, (size_t)bl, bd);
+        T.h384 = save;
+        for (int i = 0; i < bl; i++) ch[bstart + 3 + i] = bd[i];
+    }
     return p;
 }
 
-bool tls_connect(const char *host, int timeout_ms) {
+static bool tls_connect_inner(const char *host, int timeout_ms) {
     uint8_t cr[32], sr[32], priv[32], pub[32], spub[65], pms[32], ms[48], kb[88];
     uint8_t ppriv[32], ppub[65];                              /* P-256 key pair (HelloRetryRequest, or a TLS 1.2 server that chose P-256) */
-    int ugrp = 0x001d, hrr_cs = 0, ch1_len = 0; bool hrr_seen = false;
+    int ugrp = 0x001d, hrr_cs = 0, ch1_len = 0; bool hrr_seen = false, psk_sel = false;
     static const uint8_t base[32] = { 9 };
     bool have_spub = false, have_leaf = false;
     pubkey_t leaf;
@@ -348,6 +381,7 @@ bool tls_connect(const char *host, int timeout_ms) {
     x25519(pub, priv, base);
 
     /* ClientHello (offers x25519 first; a server that wants P-256 answers with HelloRetryRequest) */
+    if (psk_offer) T.h384 = tc.h384;
     int p = build_ch(cr, host, 0x001d, pub, 32, 0, 0);
     ch1_len = p;
     if (!send_hs(ch_buf, p)) return false;
@@ -384,6 +418,7 @@ bool tls_connect(const char *host, int timeout_ms) {
                     if (eo + 4 + xl > ee) break;
                     if (et == 43 && xl == 2) ver = (b[eo + 4] << 8) | b[eo + 5];
                     if (et == 51 && xl == 2) hrr_grp = (b[eo + 4] << 8) | b[eo + 5];                          /* HelloRetryRequest: selected group only */
+                    if (et == 41 && xl == 2 && ((b[eo + 4] << 8) | b[eo + 5]) == 0) psk_sel = true;                  /* server accepted our PSK */
                     if (et == 44 && xl >= 3) { ckl = (b[eo + 4] << 8) | b[eo + 5]; if (ckl + 2 == xl) ck = b + eo + 6; else ckl = 0; }
                     if (et == 51 && xl >= 4) { kgrp = (b[eo + 4] << 8) | b[eo + 5]; klen = (b[eo + 6] << 8) | b[eo + 7]; kptr = b + eo + 8; if (klen + 4 != xl) kptr = 0; }
                     eo += 4 + xl;
@@ -393,6 +428,7 @@ bool tls_connect(const char *host, int timeout_ms) {
                 static const uint8_t hrr[8] = { 0xCF,0x21,0xAD,0x74,0xE5,0x9A,0x61,0x11 };
                 int same = 1; for (int i = 0; i < 8; i++) if (sr[i] != hrr[i]) same = 0;
                 if (same) {                                             /* HelloRetryRequest: restart the transcript, send a second ClientHello with a P-256 key share */
+                    psk_offer = false;                                  /* second ClientHello: full handshake (the ticket was for an x25519 session) */
                     if (hrr_seen || hrr_grp != 0x0017 || (cs != 0x1301 && cs != 0x1302 && cs != 0x1303) || ckl > 300) { tls_err = "server asked for a key share this client cannot give"; return false; }
                     hrr_seen = true; hrr_cs = cs; ugrp = 0x0017;
                     int hl2 = cs == 0x1302 ? 48 : 32; uint8_t mh[4 + 48];
@@ -409,6 +445,7 @@ bool tls_connect(const char *host, int timeout_ms) {
                     continue;
                 }
                 if ((cs != 0x1301 && cs != 0x1302 && cs != 0x1303) || (hrr_seen && cs != hrr_cs) || kgrp != ugrp || klen != (ugrp == 0x0017 ? 65 : 32) || !kptr) { tls_err = "unsupported TLS 1.3 parameters"; return false; }
+                if (psk_sel && (!psk_offer || (cs == 0x1302) != tc.h384)) { tls_err = "server picked a PSK it was not offered"; return false; }
                 for (int i = 0; i < klen; i++) spub[i] = kptr[i];
                 t13 = true; T.chacha = cs == 0x1303; T.a256 = cs == 0x1302; T.h384 = cs == 0x1302;
             } else if (cs != 0xC02F && cs != 0xC02B && cs != 0xC030 && cs != 0xC02C && cs != 0xCCA8 && cs != 0xCCA9) return false;
@@ -449,7 +486,8 @@ bool tls_connect(const char *host, int timeout_ms) {
         uint8_t sh32[32];
         if (ugrp == 0x0017) { if (!p256_ecdh(ppriv, spub, ppub, sh32)) { tls_err = "server key share is not a valid P-256 point"; return false; } }
         else x25519(sh32, priv, spub);
-        return tls13_finish(host, sh32, timeout_ms);
+        tls_last_resumed = psk_sel;
+        return tls13_finish(host, sh32, psk_sel ? tc.psk : 0, timeout_ms);
     }
     if (!have_spub) return false;
 
@@ -509,6 +547,20 @@ bool tls_connect(const char *host, int timeout_ms) {
     return true;
 }
 
+bool tls_connect(const char *host, int timeout_ms) {
+    size_t hl = kstrlen(host);
+    res_have = false; tls_last_resumed = false;
+    psk_offer = tc.valid && hl < sizeof cur_host && !kstrcmp(tc.host, host) && ticks - tc.t0 < (uint64_t)tc.life * 100;
+    if (psk_offer) tc.valid = false;                                  /* a ticket is used once; the new session brings a new one */
+    bool was = psk_offer;
+    kstrcpy_n(cur_host, host, sizeof cur_host);
+    bool ok = tls_connect_inner(host, timeout_ms);
+    if (ok && tls_last_resumed) tls_resumed_count++;
+    if (!ok && was) tls_err = tls_err[0] ? tls_err : "resumed handshake failed (next connect will be a full handshake)";
+    psk_offer = false;
+    return ok;
+}
+
 int tls_send(const void *data, int len) {
     const uint8_t *d = data;
     int sent = 0;
@@ -535,6 +587,18 @@ int tls_recv(void *buf, int max, int timeout_ms) {                /* >0 bytes, 0
             int o = 0;
             while (o + 4 <= n) {
                 int ml = (T.rec[o + 1] << 16) | (T.rec[o + 2] << 8) | T.rec[o + 3];
+                if (T.rec[o] == 4 && res_have && ml >= 13 && o + 4 + ml <= n) {          /* NewSessionTicket */
+                    const uint8_t *q = T.rec + o + 4; int nl = q[8], tl;
+                    tl = nl <= 32 && 9 + nl + 2 <= ml ? (q[9 + nl] << 8) | q[10 + nl] : 0;
+                    uint32_t life = ((uint32_t)q[0] << 24) | (q[1] << 16) | (q[2] << 8) | q[3];
+                    if (tl > 0 && tl <= (int)sizeof tc.ticket && 11 + nl + tl <= ml && life > 0 && kstrlen(cur_host) < sizeof tc.host) {
+                        tc.age_add = ((uint32_t)q[4] << 24) | (q[5] << 16) | (q[6] << 8) | q[7];
+                        tc.life = life > 604800 ? 604800 : life; tc.tl = tl; tc.h384 = T.h384; tc.t0 = ticks;
+                        for (int i = 0; i < tl; i++) tc.ticket[i] = q[11 + nl + i];
+                        expand_label(res_ms, "resumption", q + 9, nl, tc.psk, HL);
+                        kstrcpy_n(tc.host, cur_host, sizeof tc.host); tc.valid = true;
+                    }
+                }
                 if (T.rec[o] == 24 && ml == 1 && o + 5 <= n) {
                     expand_label(T.sap, "traffic upd", 0, 0, T.sap, HL);
                     set_keys(T.sap, false, T.siv13); T.sseq = 0;

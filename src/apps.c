@@ -447,6 +447,9 @@ static void t_exec(term_t *t) {
         else if (!kstrcmp(c, "sysprot on")) sysprot_set(true);
         t_puts(t, sysprot_enabled() ? "system files are protected (boot files, /EFI /boot /LIB /PY, limine.conf, CA.PEM, BUSYBOX, PYTHON3, LUA). 'sysprot off' unlocks until reboot\n"
                                     : "WARNING: system file protection is OFF until reboot ('sysprot on' re-enables)\n");
+    } else if (!kstrcmp(c, "tlsinfo")) {
+        char tb[96]; ksnprintf(tb, sizeof tb, "TLS 1.3 sessions resumed: %d, last connection resumed: %s", tls_resumed_count, tls_last_resumed ? "yes" : "no");
+        t_puts(t, tb); t_puts(t, "\n");
     } else if (!kstrncmp(c, "tlsverify", 9)) {
         if (!kstrcmp(c, "tlsverify off")) tls_verify = false;
         else if (!kstrcmp(c, "tlsverify on")) tls_verify = true;
