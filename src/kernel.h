@@ -54,6 +54,7 @@ void   mem_init(uint64_t hhdm_offset, struct limine_memmap_response *mm);
 void  *pmm_alloc_contig(size_t pages);          /* returns HHDM virtual address */
 void   pmm_free(void *virt, size_t pages);
 uint64_t mem_hhdm(void);
+bool   mem_va_ok(uint64_t va, uint64_t len);     /* all of [va, va+len) is mapped (page-table walk; for debugging reads) */
 uint64_t mem_total_kb(void);
 uint64_t mem_free_kb(void);
 void  *kmalloc(size_t n);

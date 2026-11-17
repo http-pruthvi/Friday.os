@@ -200,6 +200,27 @@ static void t_exec(term_t *t) {
         ksnprintf(out, sizeof out, "CPU idle: %d%% (time halted in hlt since the previous `idle`, or since boot)\n", cpu_idle_pct()); t_puts(t, out);
     } else if (!kstrcmp(c, "acpi")) {
         { char ab[640]; acpi_describe(ab, sizeof ab); t_puts(t, ab); }
+    } else if (!kstrncmp(c, "peek", 4) && (c[4] == 0 || c[4] == ' ')) {        /* peek [ADDR [N]]: hex dump of kernel/physical-map memory, checked against the page tables; no ADDR continues the last dump */
+        static uint64_t pk_next;
+        uint64_t va = pk_next, n = 64; const char *q = c + 4;
+        while (*q == ' ') q++;
+        if (*q) {
+            if (!ksym_parse(q, &va)) { t_puts(t, "usage: peek 0xADDRESS [bytes up to 256]\n"); goto peek_done; }
+            while (*q && *q != ' ') q++;
+            while (*q == ' ') q++;
+            if (*q) { if (q[0] == '0' && q[1] == 'x') ksym_parse(q, &n); else { n = 0; for (; *q >= '0' && *q <= '9'; q++) n = n * 10 + (uint64_t)(*q - '0'); } }     /* decimal, or 0x..., count */
+        } else if (!va) { t_puts(t, "usage: peek 0xADDRESS [bytes up to 256]\n"); goto peek_done; }
+        if (n == 0 || n > 256) n = n ? 256 : 64;
+        if (!mem_va_ok(va, n)) { ksnprintf(out, sizeof out, "%lx is not mapped (range of %lu bytes)\n", (unsigned long)va, (unsigned long)n); t_puts(t, out); goto peek_done; }
+        for (uint64_t o = 0; o < n; o += 8) {
+            char ln[96]; int k = ksnprintf(ln, sizeof ln, "%016lx ", (unsigned long)(va + o));
+            for (uint64_t i = 0; i < 8; i++) k += o + i < n ? ksnprintf(ln + k, (int)sizeof ln - k, " %02x", ((volatile uint8_t *)(va + o))[i]) : ksnprintf(ln + k, (int)sizeof ln - k, "   ");
+            k += ksnprintf(ln + k, (int)sizeof ln - k, "  ");
+            for (uint64_t i = 0; i < 8 && o + i < n; i++) { uint8_t b = ((volatile uint8_t *)(va + o))[i]; ln[k++] = b >= 32 && b < 127 ? (char)b : '.'; }
+            ln[k++] = '\n'; ln[k] = 0; t_puts(t, ln);
+        }
+        pk_next = va + n;
+        peek_done: ;
     } else if (!kstrncmp(c, "ksym ", 5)) {                           /* ksym ADDR: which kernel function is that address in */
         uint64_t v; char sy[96];
         if (!ksym_parse(c + 5, &v)) t_puts(t, "usage: ksym 0xADDRESS\n");
