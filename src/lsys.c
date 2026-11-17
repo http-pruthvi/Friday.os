@@ -37,7 +37,9 @@ typedef struct {                          /* socketpair(AF_UNIX): two ring buffe
     int open[2]; bool wshut[2], nb[2];
     bool msg;                              /* SOCK_DGRAM / SOCK_SEQPACKET: message boundaries kept; ml[s] = lengths of queued messages of ch[s] */
     uint16_t ml[2][32]; uint32_t mh[2], mt[2];
+    void *pf[2][8]; uint64_t po[2][8]; int npf[2];   /* SCM_RIGHTS: open files in flight on ch[s], delivered with the byte at stream offset po */
 } upair_t;
+struct lfd; static void up_free(upair_t *u);
 
 typedef struct usock {                    /* AF_UNIX socket that is not connected yet: can be bound to a path, listen, accept; connect() turns the client fd into an FD_UPAIR */
     int ref; bool bound, listening, nb;
@@ -325,8 +327,13 @@ static void us_unref(usock_t *u) {
     for (int i = 0; i < 16; i++) if (ureg[i] == u) ureg[i] = NULL;
     for (int i = 0; i < u->nbl; i++) {                              /* never accepted: drop the server end */
         upair_t *c = u->bl[i];
-        if (--c->open[1] <= 0 && c->open[0] <= 0) kfree(c);
+        if (--c->open[1] <= 0 && c->open[0] <= 0) up_free(c);
     }
+    kfree(u);
+}
+static void fd_close(lfd_t *f);
+static void up_free(upair_t *u) {                                   /* files still in flight are closed with the pair */
+    for (int c = 0; c < 2; c++) for (int i = 0; i < u->npf[c]; i++) { fd_close((lfd_t *)u->pf[c][i]); kfree(u->pf[c][i]); }
     kfree(u);
 }
 static void fd_close(lfd_t *f) {
@@ -340,7 +347,7 @@ static void fd_close(lfd_t *f) {
     } else if (f->type == FD_USOCK) {
         us_unref(f->us);
     } else if (f->type == FD_UPAIR) {
-        if (--f->up->open[f->side] <= 0 && f->up->open[1 - f->side] <= 0) kfree(f->up);
+        if (--f->up->open[f->side] <= 0 && f->up->open[1 - f->side] <= 0) up_free(f->up);
     } else if (f->fc) {
         f->fc->ref--;
     } else if (f->type == FD_PIPE_R || f->type == FD_PIPE_W) {
@@ -1333,7 +1340,47 @@ void lsyscall_c(struct regs *r) {
             uint64_t *m = (uint64_t *)a1, iov = m[2], niov = m[3];
             if (!uok(iov, niov * 16)) { ret = -EFAULT; break; }
             const uint64_t *v = (const uint64_t *)iov;
-            if (no == 47) { ret = niov ? do_read(lp, (int)a0, v[0], v[1]) : 0; if (ret >= 0) m[5] = 0; break; }
+            upair_t *up = lp->fd[a0].up; int sd = lp->fd[a0].side;
+            if (no == 47) {
+                ret = niov ? do_read(lp, (int)a0, v[0], v[1]) : 0;
+                if (ret < 0) break;
+                uint64_t cap = m[5], cb = m[4]; m[5] = 0; m[6] = 0;
+                pipe_t *rp = &up->ch[1 - sd]; int got = 0, fds[8];
+                while (up->npf[1 - sd] > 0 && up->po[1 - sd][0] < rp->t) {      /* files sent with bytes that have now been read */
+                    lfd_t *h = (lfd_t *)up->pf[1 - sd][0];
+                    int nfd = (cb && cap >= 16 + 4 * (uint64_t)(got + 1) && uok(cb, cap)) ? fd_alloc(lp) : -1;
+                    if (nfd >= 0) { lp->fd[nfd] = *h; fds[got++] = nfd; kfree(h); }
+                    else { fd_close(h); kfree(h); m[6] |= 8; }                 /* MSG_CTRUNC: no room, the file is closed */
+                    int *n = &up->npf[1 - sd];
+                    for (int i = 1; i < *n; i++) { up->pf[1 - sd][i - 1] = up->pf[1 - sd][i]; up->po[1 - sd][i - 1] = up->po[1 - sd][i]; }
+                    (*n)--;
+                }
+                if (got) {
+                    uint64_t *ch = (uint64_t *)cb; ch[0] = 16 + 4 * (uint64_t)got; ((int *)cb)[2] = 1; ((int *)cb)[3] = 1;
+                    for (int i = 0; i < got; i++) ((int *)cb)[4 + i] = fds[i];
+                    m[5] = (16 + 4 * (uint64_t)got + 7) & ~7ULL;
+                }
+                break;
+            }
+            if (m[5] >= 16 && m[4] && uok(m[4], m[5]) && niov && v[1] > 0) {     /* SCM_RIGHTS in the control data */
+                uint64_t off = 0;
+                while (off + 16 <= m[5]) {
+                    uint64_t clen = *(uint64_t *)(m[4] + off); int lv = ((int *)(m[4] + off))[2], ty = ((int *)(m[4] + off))[3];
+                    if (clen < 16 || off + clen > m[5]) break;
+                    if (lv == 1 && ty == 1) for (uint64_t k = 0; k < (clen - 16) / 4; k++) {
+                        int sfd = ((int *)(m[4] + off + 16))[k];
+                        if (sfd < 0 || sfd >= MAXFD || !lp->fd[sfd].type) { ret = -EBADF; break; }
+                        if (up->npf[sd] >= 8) { ret = -11; break; }
+                        lfd_t *h = kzalloc(sizeof *h);
+                        if (!h) { ret = -ENOMEM; break; }
+                        fd_dup(h, &lp->fd[sfd]);
+                        up->pf[sd][up->npf[sd]] = h; up->po[sd][up->npf[sd]] = up->ch[sd].h; up->npf[sd]++;
+                    }
+                    if (ret != -ENOSYS) break;
+                    off += (clen + 7) & ~7ULL;
+                }
+                if (ret != -ENOSYS) break;
+            }
             int64_t tot = 0;
             for (uint64_t i = 0; i < niov; i++) { int64_t k = do_write(lp, (int)a0, v[2 * i], v[2 * i + 1]); if (k < 0) { if (!tot) tot = k; break; } tot += k; }
             ret = tot; break;

@@ -170,6 +170,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-17 - AF_UNIX SCM_RIGHTS (passing open files)
+- Done: sendmsg with an SCM_RIGHTS control message queues a copy of the open file (up to 8 in flight per direction); recvmsg gives them to the receiver as new fds together with the first byte of that message (control data is filled in the Linux cmsghdr layout). Works for socketpair and for connected named AF_UNIX sockets. A message without a data byte ignores the control data. If the receiver has no control buffer (or it is too small) the file is closed and MSG_CTRUNC is set. Files still in flight are closed when the socket pair is freed.
+- Verified (QEMU): new test `scmx` (pipe end passed, original closed, passed copy keeps the pipe alive; fd passed to a forked child that reads from it; no-control receive -> MSG_CTRUNC); same program on host Linux gives the same lines. make test 32/32.
+- NOT verified: VirtualBox/real PC. Not done: SCM_CREDENTIALS, receiving several cmsg headers in one call (only one block is written), MSG_CMSG_CLOEXEC, passing a socket over itself leaks, SCM_RIGHTS on datagram pairs is untested (same code path).
 ### 2026-11-17 - AF_UNIX datagram / seqpacket message boundaries
 - Done: socketpair(AF_UNIX, SOCK_DGRAM or SOCK_SEQPACKET) now keeps message boundaries. One send = one message (queued whole or not at all, up to 32 messages / 8 KiB each, EMSGSIZE above that); one recv returns exactly one message, and if the buffer is shorter the rest of that message is dropped (as on Linux). SOCK_STREAM is unchanged.
 - Verified (QEMU): new test `dgmx` (sizes 2/4/1, short buffer, EAGAIN, reply direction) for both types; the same program on host Linux prints the same lines. make test 31/31.
