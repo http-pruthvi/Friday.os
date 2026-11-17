@@ -41,10 +41,16 @@ typedef struct {                          /* socketpair(AF_UNIX): two ring buffe
 } upair_t;
 struct lfd; static void up_free(upair_t *u);
 
+typedef struct { uint16_t len; uint8_t flen; char from[128]; uint8_t data[2048]; } dmsg_t;      /* one queued datagram and the bound name of its sender */
+typedef struct { dmsg_t m[8]; uint32_t h, t; } dq_t;
+
 typedef struct usock {                    /* AF_UNIX socket that is not connected yet: can be bound to a path, listen, accept; connect() turns the client fd into an FD_UPAIR */
     int ref; bool bound, listening, nb;
     int plen; char path[128];             /* bound name (a path, or an abstract name that starts with a 0 byte) */
     upair_t *bl[8]; int nbl;              /* connections waiting for accept() (server end = side 1) */
+    int peers;                            /* references held by datagram sockets that connect()ed to this one (they keep the memory, not the name) */
+    int uty;                              /* SOCK_STREAM 1, SOCK_DGRAM 2, SOCK_SEQPACKET 5 */
+    dq_t *dq; struct usock *peer;         /* SOCK_DGRAM: receive queue (made on demand), default destination set by connect() */
 } usock_t;
 static usock_t *ureg[16];                 /* bound names; a connect() looks the path up here */
 
@@ -323,13 +329,18 @@ static int fd_alloc(lproc_t *lp) {
 }
 
 static void us_unref(usock_t *u) {
-    if (--u->ref > 0) return;
-    for (int i = 0; i < 16; i++) if (ureg[i] == u) ureg[i] = NULL;
-    for (int i = 0; i < u->nbl; i++) {                              /* never accepted: drop the server end */
-        upair_t *c = u->bl[i];
-        if (--c->open[1] <= 0 && c->open[0] <= 0) up_free(c);
+    u->ref--;
+    if (u->ref - u->peers <= 0) {                                   /* no descriptor left (datagram peers only hold the memory): the name goes away */
+        for (int i = 0; i < 16; i++) if (ureg[i] == u) ureg[i] = NULL;
+        for (int i = 0; i < u->nbl; i++) {                          /* never accepted: drop the server end */
+            upair_t *c = u->bl[i];
+            if (--c->open[1] <= 0 && c->open[0] <= 0) up_free(c);
+        }
+        u->nbl = 0;
     }
-    kfree(u);
+    if (u->ref > 0) return;
+    if (u->peer) { u->peer->peers--; us_unref(u->peer); }
+    kfree(u->dq); kfree(u);
 }
 static void fd_close(lfd_t *f);
 static void up_free(upair_t *u) {                                   /* files still in flight are closed with the pair */
@@ -601,6 +612,60 @@ static bool un_get(lproc_t *lp, uint64_t va, uint64_t len, char *key, int *klen)
     memcpy(key + o, b, (size_t)l); *klen = o + l; key[*klen] = 0;
     return true;
 }
+/* ---- named AF_UNIX datagram sockets (SOCK_DGRAM): bind(path), sendto(path), recvfrom with the sender's name, connect() for a default peer ---- */
+static int dg_resolve(lproc_t *lp, uint64_t a, uint64_t alen, usock_t **out) {
+    char key[128]; int kl;
+    if (!un_get(lp, a, alen, key, &kl)) return -EINVAL;
+    if (key[0]) { fs_dirent_t fe; if (!lookup(lp, key, &fe, NULL, NULL)) return -2; }       /* a path must exist on the volume */
+    usock_t *t = NULL;
+    for (int i = 0; i < 16; i++) if (ureg[i] && ureg[i]->plen == kl && !memcmp(ureg[i]->path, key, (size_t)kl)) t = ureg[i];
+    if (!t) return key[0] ? -111 : -2;                                                        /* ECONNREFUSED / ENOENT */
+    if (t->uty != 2) return -91;                                                              /* EPROTOTYPE */
+    *out = t; return 0;
+}
+static int64_t dg_send(lproc_t *lp, usock_t *me, usock_t *dst, const void *buf, uint64_t n) {
+    if (n > sizeof(((dmsg_t *)0)->data)) return -90;                                          /* EMSGSIZE */
+    if (dst->ref - dst->peers <= 0) return -111;                                              /* every descriptor of the receiver is closed */
+    if (!dst->dq && !(dst->dq = kzalloc(sizeof(dq_t)))) return -ENOMEM;
+    for (;;) {
+        dq_t *q = dst->dq;
+        if (q->h - q->t < 8) {
+            dmsg_t *m = &q->m[q->h % 8];
+            m->len = (uint16_t)n; memcpy(m->data, buf, (size_t)n);
+            m->flen = me->bound ? (uint8_t)me->plen : 0; if (m->flen) memcpy(m->from, me->path, m->flen);
+            q->h++;
+            return (int64_t)n;
+        }
+        if (me->nb) return -11;
+        if (sig_wants_handler(lp)) return -4;
+        sched_sleep_ms(10);
+    }
+}
+static int64_t dg_recv(lproc_t *lp, usock_t *me, void *buf, uint64_t n, char *from, int *flen) {
+    for (;;) {
+        dq_t *q = me->dq;
+        if (q && q->h != q->t) {
+            dmsg_t *m = &q->m[q->t % 8];
+            uint64_t k = m->len < n ? m->len : n;                                             /* a short buffer cuts the datagram */
+            memcpy(buf, m->data, (size_t)k);
+            if (flen) { *flen = m->flen; if (from) memcpy(from, m->from, m->flen); }
+            q->t++;
+            return (int64_t)k;
+        }
+        if (me->nb) return -11;
+        if (sig_wants_handler(lp)) return -4;
+        sched_sleep_ms(10);
+    }
+}
+static void dg_putaddr(uint64_t a, uint64_t lenp, const char *from, int flen) {              /* sockaddr_un of the sender (family only when it was not bound) */
+    if (!a || !lenp || !uok(lenp, 4)) return;
+    uint32_t cap = *(uint32_t *)lenp, need = flen ? 2 + (uint32_t)flen + (from[0] ? 1 : 0) : 0;      /* an unbound sender has no address (length 0) */
+    if (need && cap >= 2 && uok(a, cap < need ? cap : need)) {
+        *(uint16_t *)a = 1;
+        for (uint32_t i = 0; i + 2 < cap && i + 2 < need; i++) ((char *)a)[2 + i] = (int)i < flen ? from[i] : 0;
+    }
+    *(uint32_t *)lenp = need;
+}
 static void sa_put(uint64_t va, uint64_t lenp, uint32_t ip, uint16_t port) {
     if (va && lenp && uok(lenp, 4) && uok(va, 16)) {
         uint8_t *b = (uint8_t *)va;
@@ -668,7 +733,7 @@ static int fd_ready(lproc_t *lp, int fd) {
     switch (f->type) {
     case FD_IN: return (lp->tty->it != lp->tty->ih || lp->tty->eof) ? 1 : 0;
     case FD_OUT: return 4;
-    case FD_USOCK: return f->us->listening ? (f->us->nbl ? 1 : 0) : 4;
+    case FD_USOCK: return f->us->uty == 2 ? (((f->us->dq && f->us->dq->h != f->us->dq->t) ? 1 : 0) | 4) : f->us->listening ? (f->us->nbl ? 1 : 0) : 4;
     case FD_UPAIR: {
         upair_t *u = f->up; int me = f->side, pe = 1 - me;
         bool peer_gone = u->open[pe] <= 0 || u->wshut[pe];
@@ -815,6 +880,7 @@ static int64_t do_read(lproc_t *lp, int fd, uint64_t buf, uint64_t n) {
     if (f->type == FD_NULL) return 0;
     if (f->type == FD_ZERO) { memset((void *)buf, 0, n); return (int64_t)n; }
     if (f->type == FD_RAND) { for (uint64_t i = 0; i < n; i++) ((uint8_t *)buf)[i] = (uint8_t)(rng() >> 24); return (int64_t)n; }
+    if (f->type == FD_USOCK && f->us->uty == 2) return dg_recv(lp, f->us, (void *)buf, n, NULL, NULL);
     if (f->type == FD_UPAIR) {
         upair_t *u = f->up; int pe = 1 - f->side; pipe_t *p = &u->ch[pe];
         for (;;) {
@@ -865,6 +931,7 @@ static int64_t do_write(lproc_t *lp, int fd, uint64_t buf, uint64_t n) {
     if (f->type == FD_OUT) { tty_put(lp->tty, (const char *)buf, n); return (int64_t)n; }
     if (f->type == FD_SOCK) return sock_send(lp, f->sk, buf, n, 0, 0, false);
     if (f->type == FD_NULL || f->type == FD_ZERO || f->type == FD_RAND) return (int64_t)n;
+    if (f->type == FD_USOCK && f->us->uty == 2) return f->us->peer ? dg_send(lp, f->us, f->us->peer, (const void *)buf, n) : -107;   /* ENOTCONN */
     if (f->type == FD_UPAIR) {
         upair_t *u = f->up; int me = f->side; pipe_t *p = &u->ch[me];
         uint64_t i = 0;
@@ -1256,7 +1323,7 @@ void lsyscall_c(struct regs *r) {
             int fd = fd_alloc(lp);
             usock_t *u = fd >= 0 ? kzalloc(sizeof *u) : NULL;
             if (!u) { ret = fd < 0 ? -24 : -ENOMEM; break; }
-            u->ref = 1; u->nb = (a1 & 0x800) != 0;
+            u->ref = 1; u->nb = (a1 & 0x800) != 0; u->uty = uty;
             memset(&lp->fd[fd], 0, sizeof lp->fd[fd]);
             lp->fd[fd].type = FD_USOCK; lp->fd[fd].us = u;
             ret = fd; break;
@@ -1277,6 +1344,11 @@ void lsyscall_c(struct regs *r) {
     case 42: {                                                          /* connect */
         if (a0 < MAXFD && lp->fd[a0].type == FD_USOCK) {
             usock_t *c = lp->fd[a0].us; char key[128]; int kl;
+            if (c->uty == 2) {                                          /* datagram: remember the peer, no connection is made */
+                usock_t *t; ret = dg_resolve(lp, a1, a2, &t);
+                if (ret) break;
+                t->ref++; t->peers++; if (c->peer) { c->peer->peers--; us_unref(c->peer); } c->peer = t; ret = 0; break;
+            }
             if (!un_get(lp, a1, a2, key, &kl)) { ret = -EINVAL; break; }
             usock_t *srv = NULL;
             for (int i = 0; i < 16; i++) if (ureg[i] && ureg[i]->plen == kl && !memcmp(ureg[i]->path, key, (size_t)kl)) srv = ureg[i];
@@ -1329,6 +1401,13 @@ void lsyscall_c(struct regs *r) {
         ((int *)a3)[0] = f0; ((int *)a3)[1] = f1; ret = 0; break;
     }
     case 44: {                                                          /* sendto(fd, buf, len, flags, addr, alen) */
+        if (a0 < MAXFD && lp->fd[a0].type == FD_USOCK && lp->fd[a0].us->uty == 2) {
+            usock_t *me = lp->fd[a0].us, *dst = me->peer;
+            if (!uok(a1, a2)) { ret = -EFAULT; break; }
+            if (a4) { ret = dg_resolve(lp, a4, a5, &dst); if (ret) break; }
+            if (!dst) { ret = -107; break; }
+            ret = dg_send(lp, me, dst, (const void *)a1, a2); break;
+        }
         if (a0 < MAXFD && lp->fd[a0].type == FD_UPAIR) { ret = do_write(lp, (int)a0, a1, a2); break; }
         lsock_t *sk = get_sock(lp, (int)a0);
         if (!sk) { ret = -88; break; }
@@ -1337,6 +1416,14 @@ void lsyscall_c(struct regs *r) {
         ret = sock_send(lp, sk, a1, a2, ip, port, ha); break;
     }
     case 45: {                                                          /* recvfrom(fd, buf, len, flags, addr, alenp) */
+        if (a0 < MAXFD && lp->fd[a0].type == FD_USOCK && lp->fd[a0].us->uty == 2) {
+            usock_t *me = lp->fd[a0].us; char from[128]; int fl = 0;
+            if (!uok(a1, a2)) { ret = -EFAULT; break; }
+            bool wasnb = me->nb; if (a3 & 0x40) me->nb = true;           /* MSG_DONTWAIT */
+            ret = dg_recv(lp, me, (void *)a1, a2, from, &fl); me->nb = wasnb;
+            if (ret >= 0) dg_putaddr(a4, a5, from, fl);
+            break;
+        }
         if (a0 < MAXFD && lp->fd[a0].type == FD_UPAIR) {
             if ((a3 & 0x40) && !(fd_ready(lp, (int)a0) & 0x11)) { ret = -11; break; }       /* MSG_DONTWAIT */
             ret = do_read(lp, (int)a0, a1, a2); break;
@@ -1346,6 +1433,31 @@ void lsyscall_c(struct regs *r) {
         ret = sock_recv(lp, sk, a1, a2, (int)a3, a4, a5); break;
     }
     case 46: case 47: {                                                 /* sendmsg / recvmsg: first iovec only for recv */
+        if (a0 < MAXFD && lp->fd[a0].type == FD_USOCK && lp->fd[a0].us->uty == 2) {
+            if (!uok(a1, 56)) { ret = -EFAULT; break; }
+            uint64_t *m = (uint64_t *)a1, iov = m[2], niov = m[3];
+            if (niov > 16 || !uok(iov, niov * 16)) { ret = -EFAULT; break; }
+            const uint64_t *v = (const uint64_t *)iov; usock_t *me = lp->fd[a0].us;
+            if (no == 47) {
+                char from[128]; int fl = 0; bool wasnb = me->nb; if (a2 & 0x40) me->nb = true;
+                ret = niov && uok(v[0], v[1]) ? dg_recv(lp, me, (void *)v[0], v[1], from, &fl) : -EFAULT; me->nb = wasnb;
+                if (ret >= 0) { dg_putaddr(m[0], a1 + 8, from, fl); m[5] = 0; m[6] = 0; }
+                break;
+            }
+            usock_t *dst = me->peer;
+            if (m[0]) { ret = dg_resolve(lp, m[0], (uint32_t)m[1], &dst); if (ret) break; }
+            if (!dst) { ret = -107; break; }
+            uint8_t *tmp = kmalloc(2048 + 1); uint64_t tot = 0;
+            if (!tmp) { ret = -ENOMEM; break; }
+            ret = 0;
+            for (uint64_t i = 0; i < niov && !ret; i++) {
+                if (!uok(v[2 * i], v[2 * i + 1])) { ret = -EFAULT; break; }
+                if (tot + v[2 * i + 1] > 2048) { ret = -90; break; }
+                memcpy(tmp + tot, (const void *)v[2 * i], v[2 * i + 1]); tot += v[2 * i + 1];
+            }
+            if (!ret) ret = dg_send(lp, me, dst, tmp, tot);
+            kfree(tmp); break;
+        }
         if (a0 < MAXFD && lp->fd[a0].type == FD_UPAIR) {
             if (!uok(a1, 56)) { ret = -EFAULT; break; }
             uint64_t *m = (uint64_t *)a1, iov = m[2], niov = m[3];
@@ -1467,7 +1579,7 @@ void lsyscall_c(struct regs *r) {
         ret = 0; break;
     }
     case 50: {                                                          /* listen(fd, backlog): TCP server socket, or a bound AF_UNIX socket */
-        if (a0 < MAXFD && lp->fd[a0].type == FD_USOCK) { usock_t *u = lp->fd[a0].us; if (!u->bound) { ret = -98; break; } u->listening = true; ret = 0; break; }
+        if (a0 < MAXFD && lp->fd[a0].type == FD_USOCK) { usock_t *u = lp->fd[a0].us; if (u->uty == 2) { ret = -95; break; } if (!u->bound) { ret = -98; break; } u->listening = true; ret = 0; break; }
         lsock_t *sk = get_sock(lp, (int)a0);
         if (!sk) { ret = -88; break; }
         if (sk->type != 1 || sk->owns) { ret = -95; break; }
