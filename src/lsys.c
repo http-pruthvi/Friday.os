@@ -35,6 +35,8 @@ typedef struct {                          /* anonymous pipe: ring buffer + refer
 typedef struct {                          /* socketpair(AF_UNIX): two ring buffers; ch[s] holds what side s wrote */
     pipe_t ch[2];
     int open[2]; bool wshut[2], nb[2];
+    bool msg;                              /* SOCK_DGRAM / SOCK_SEQPACKET: message boundaries kept; ml[s] = lengths of queued messages of ch[s] */
+    uint16_t ml[2][32]; uint32_t mh[2], mt[2];
 } upair_t;
 
 typedef struct usock {                    /* AF_UNIX socket that is not connected yet: can be bound to a path, listen, accept; connect() turns the client fd into an FD_UPAIR */
@@ -803,7 +805,13 @@ static int64_t do_read(lproc_t *lp, int fd, uint64_t buf, uint64_t n) {
     if (f->type == FD_UPAIR) {
         upair_t *u = f->up; int pe = 1 - f->side; pipe_t *p = &u->ch[pe];
         for (;;) {
-            if (p->h != p->t) {
+            if (u->msg && u->mh[pe] != u->mt[pe]) {                     /* one whole message per read, the rest of it is dropped if buf is short */
+                uint32_t L = u->ml[pe][u->mt[pe] % 32]; u->mt[pe]++;
+                uint64_t i = 0;
+                for (uint32_t k = 0; k < L; k++) { uint8_t b = p->buf[p->t % sizeof p->buf]; p->t++; if (i < n) ((uint8_t *)buf)[i++] = b; }
+                return (int64_t)i;
+            }
+            if (!u->msg && p->h != p->t) {
                 uint64_t i = 0;
                 while (i < n && p->h != p->t) { ((uint8_t *)buf)[i++] = p->buf[p->t % sizeof p->buf]; p->t++; }
                 return (int64_t)i;
@@ -848,6 +856,19 @@ static int64_t do_write(lproc_t *lp, int fd, uint64_t buf, uint64_t n) {
         upair_t *u = f->up; int me = f->side; pipe_t *p = &u->ch[me];
         uint64_t i = 0;
         if (u->wshut[me]) return -32;
+        if (u->msg) {                                                   /* a message is queued whole or not at all */
+            if (n > 8192) return -90;                                    /* EMSGSIZE */
+            for (;;) {
+                if (u->open[1 - me] <= 0) return -32;
+                if (p->h - p->t + n <= sizeof p->buf && u->mh[me] - u->mt[me] < 32) break;
+                if (u->nb[me]) return -11;
+                if (sig_wants_handler(lp)) return -4;
+                sched_sleep_ms(10);
+            }
+            for (i = 0; i < n; i++) { p->buf[p->h % sizeof p->buf] = ((const uint8_t *)buf)[i]; p->h++; }
+            u->ml[me][u->mh[me] % 32] = (uint16_t)n; u->mh[me]++;
+            return (int64_t)n;
+        }
         while (i < n) {
             if (u->open[1 - me] <= 0) return i ? (int64_t)i : -32;       /* EPIPE */
             if (p->h - p->t >= sizeof p->buf) {
@@ -1282,7 +1303,7 @@ void lsyscall_c(struct regs *r) {
         int f1 = fd_alloc(lp);
         upair_t *u = f1 >= 0 ? kzalloc(sizeof *u) : NULL;
         if (!u) { lp->fd[f0].type = FD_FREE; ret = f1 < 0 ? -24 : -ENOMEM; break; }
-        u->open[0] = u->open[1] = 1;
+        u->open[0] = u->open[1] = 1; u->msg = ty != 1;
         u->nb[0] = u->nb[1] = (a1 & 0x800) != 0;
         memset(&lp->fd[f0], 0, sizeof lp->fd[f0]); memset(&lp->fd[f1], 0, sizeof lp->fd[f1]);
         lp->fd[f0].type = FD_UPAIR; lp->fd[f0].up = u; lp->fd[f0].side = 0;
