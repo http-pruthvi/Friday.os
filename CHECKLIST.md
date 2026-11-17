@@ -170,6 +170,11 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-17 - AF_UNIX socket paths are real files
+- Done: bind() on a path now creates an 8-byte file on the FAT volume (content "FRIDAYSK"), so `ls`/Files/`dir` show it, stat() reports it as a socket (S_ISSOCK), unlink() removes the name. bind on an existing file -> EADDRINUSE, missing directory -> ENOENT. connect() needs the file to exist (ENOENT after unlink; ECONNREFUSED if the file is there but no socket behind it, e.g. after the server exited or after a reboot). After unlink the name can be bound again while old connections keep working. Abstract names (leading NUL) are unchanged and stay in memory only.
+- Like Linux, the file stays after the server closes until someone unlinks it; Python's asyncio does that itself (it removes stale socket files, which works because stat says "socket").
+- Verified (QEMU): unplx extended (stat is socket, unlink, connect after unlink = ENOENT, rebind, file gone) and AUN.PY checks S_ISSOCK; make test 33/33.
+- NOT verified: VirtualBox/real PC. Limits: the registry of live sockets is still in RAM (after a reboot old files are only dead names), the file shows size 8 and is a regular FAT file (no real socket inode, no permissions), rename of a socket file is not tracked, a program that crashes leaves its file behind (programs normally unlink before bind).
 ### 2026-11-17 - TLS 1.3 session resumption (PSK, tickets)
 - Done: the client keeps the NewSessionTicket the server sends after a TLS 1.3 handshake (one cached ticket: the last host; resumption master secret -> PSK) and offers it in the next ClientHello to the same host (psk_key_exchange_modes = psk_dhe_ke, pre_shared_key with binder, obfuscated ticket age). If the server accepts, the key schedule starts from the PSK, the certificate chain is not sent or checked again (it was verified in the first session), and the fresh x25519 key share still gives forward secrecy. A ticket is used once (the resumed session brings a new one) and expires with the server's lifetime (max 7 days). Works for SHA-256 and SHA-384 suites. If the server declines, the normal full handshake runs.
 - Terminal: `tlsinfo` shows how many sessions were resumed and whether the last one was.

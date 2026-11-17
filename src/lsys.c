@@ -440,7 +440,13 @@ static void fill_stat(uint8_t *st, uint32_t mode, uint64_t size, uint64_t ino) {
     *(uint64_t *)(st + 56) = 4096;
     *(uint64_t *)(st + 64) = (size + 511) / 512;
 }
-static void stat_entry(uint8_t *st, const fs_dirent_t *e) { fill_stat(st, e->is_dir ? 0040755 : 0100644, e->size, e->cluster); }
+/* A bound AF_UNIX path is a real 8-byte file with this content on the FAT volume (ls, stat, unlink and open see it); stat reports it as a socket. */
+static const char SOCKMAGIC[8] = { 'F', 'R', 'I', 'D', 'A', 'Y', 'S', 'K' };
+static bool is_sockfile(const fs_dirent_t *e) {
+    char b[8];
+    return !e->is_dir && e->size == 8 && fs_read_file(e->cluster, 8, b, 8) == 8 && !memcmp(b, SOCKMAGIC, 8);
+}
+static void stat_entry(uint8_t *st, const fs_dirent_t *e) { fill_stat(st, e->is_dir ? 0040755 : is_sockfile(e) ? 0140755 : 0100644, e->size, e->cluster); }
 static void stat_fd(uint8_t *st, const lfd_t *f) {
     if (f->type == FD_FILE || f->type == FD_WFILE) fill_stat(st, 0100644, f->size, f->ino);
     else if (f->type == FD_DIR) fill_stat(st, 0040755, 0, 1);
@@ -1274,6 +1280,11 @@ void lsyscall_c(struct regs *r) {
             if (!un_get(lp, a1, a2, key, &kl)) { ret = -EINVAL; break; }
             usock_t *srv = NULL;
             for (int i = 0; i < 16; i++) if (ureg[i] && ureg[i]->plen == kl && !memcmp(ureg[i]->path, key, (size_t)kl)) srv = ureg[i];
+            if (key[0] != 0) {                                          /* a path must still exist on the volume (unlink removes the name) */
+                fs_dirent_t fe;
+                if (!lookup(lp, key, &fe, NULL, NULL)) { ret = -2; break; }
+                if (!srv) { ret = -111; break; }                        /* file without a live socket behind it: ECONNREFUSED */
+            }
             if (!srv) { ret = -2; break; }                              /* ENOENT */
             if (!srv->listening) { ret = -111; break; }                 /* ECONNREFUSED */
             if (srv->nbl >= 8) { ret = (c->nb ? -11 : -111); break; }
@@ -1429,13 +1440,21 @@ void lsyscall_c(struct regs *r) {
             usock_t *u = lp->fd[a0].us; char key[128]; int kl;
             if (u->bound) { ret = -EINVAL; break; }
             if (!un_get(lp, a1, a2, key, &kl)) { ret = -EINVAL; break; }
+            bool isfile = key[0] != 0;                                   /* a path (not an abstract name): needs a file on the volume */
+            fs_dirent_t fe; uint32_t fparent = 0; char fleaf[64];
+            bool fexists = isfile && lookup(lp, key, &fe, &fparent, fleaf);
+            if (isfile && (fexists || !fleaf[0])) { ret = fexists ? -98 : -2; break; }   /* EADDRINUSE: the file exists / ENOENT: no such directory */
             int slot = -1;
             for (int i = 0; i < 16; i++) {
-                if (ureg[i] && ureg[i]->plen == kl && !memcmp(ureg[i]->path, key, (size_t)kl)) { slot = -2; break; }
+                if (ureg[i] && ureg[i]->plen == kl && !memcmp(ureg[i]->path, key, (size_t)kl)) {
+                    if (isfile) { ureg[i]->plen = 0; ureg[i] = NULL; }    /* its file was unlinked: the name is free again, old connections keep working */
+                    else { slot = -2; break; }
+                }
                 if (!ureg[i] && slot == -1) slot = i;
             }
             if (slot == -2) { ret = -98; break; }                       /* EADDRINUSE */
             if (slot < 0) { ret = -ENOMEM; break; }
+            if (isfile && !fs_write_file(fparent, fleaf, SOCKMAGIC, 8)) { ret = sysprot_last_denied() ? -13 : -EINVAL; break; }
             memcpy(u->path, key, (size_t)kl); u->plen = kl; u->bound = true; ureg[slot] = u;
             ret = 0; break;
         }
