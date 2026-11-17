@@ -156,3 +156,24 @@ void mem_init(uint64_t hhdm_offset, struct limine_memmap_response *mm) {
     if (!heap) { serial_puts("mem: heap alloc failed\n"); for (;;) __asm__ volatile ("cli; hlt"); }
     heap_init(heap, heap_pages * PAGE);
 }
+
+/* Is every byte of [va, va+len) mapped in the current address space? Walks the page tables (4-level, 1 GiB / 2 MiB / 4 KiB pages) through the HHDM,
+ * so a debugging read (Terminal `peek`) can refuse an address instead of causing a page fault. */
+static bool page_mapped(uint64_t va) {
+    uint64_t cr3; __asm__ volatile("mov %%cr3, %0" : "=r"(cr3));
+    uint64_t e = cr3 & 0x000FFFFFFFFFF000ULL;
+    if ((va >> 47) != 0 && (va >> 47) != 0x1FFFF) return false;                  /* non-canonical */
+    for (int lvl = 3; lvl >= 0; lvl--) {
+        e = ((uint64_t *)(hhdm + e))[(va >> (12 + 9 * lvl)) & 511];
+        if (!(e & 1)) return false;
+        if (lvl > 0 && (e & 0x80)) return lvl <= 2;                              /* 1 GiB (lvl 2) or 2 MiB (lvl 1) page; lvl 3 cannot be a large page */
+        e &= 0x000FFFFFFFFFF000ULL;
+    }
+    return true;
+}
+bool mem_va_ok(uint64_t va, uint64_t len) {
+    if (len == 0) return true;
+    if (va + len < va) return false;
+    for (uint64_t a = va & ~(PAGE - 1); a < va + len; a += PAGE) if (!page_mapped(a)) return false;
+    return true;
+}
