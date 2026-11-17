@@ -193,6 +193,31 @@ def test_tls_suites(vm):
     shutil.rmtree(tmp, ignore_errors=True)
     return problems
 
+def test_tls_resume(vm):
+    """TLS 1.3 session resumption: two connections to the same openssl s_server; the second must be accepted as a PSK resumption (binder checked by the server)"""
+    import subprocess
+    tmp = tempfile.mkdtemp(prefix="friday-tlsr-")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", tmp + "/k.pem", "-out", tmp + "/c.pem",
+                    "-subj", "/CN=test", "-days", "2"], check=True, capture_output=True)
+    problems = []
+    vm.type("tlsverify off\n")
+    for name, port, suite in [("AES-128/SHA-256", 14451, "TLS_AES_128_GCM_SHA256"), ("AES-256/SHA-384", 14452, "TLS_AES_256_GCM_SHA384"), ("ChaCha20", 14453, "TLS_CHACHA20_POLY1305_SHA256")]:
+        log = open(tmp + f"/log{port}", "w")
+        srv = subprocess.Popen(["openssl", "s_server", "-accept", str(port), "-cert", tmp + "/c.pem", "-key", tmp + "/k.pem", "-www", "-tls1_3", "-ciphersuites", suite, "-state"],
+                               stdout=log, stderr=subprocess.STDOUT)
+        try:
+            time.sleep(1)
+            for i in range(3):
+                ok, out = vm.run(f"wget https://10.0.2.2:{port}/", r"HTTP \d+, \d+ bytes|failed \(", 40)
+                if not re.search(r"HTTP 200, \d+ bytes", out): problems.append(f"{name} connect {i + 1}: {out.strip()[-100:]!r}")
+            ok, out = vm.run("tlsinfo", r"last connection resumed: \w+", 20)
+            m = re.search(r"resumed: (\d+), last connection resumed: (\w+)", out)
+            if not m or int(m.group(1)) < 2 or m.group(2) != "yes": problems.append(f"{name}: tlsinfo says {out.strip()[-100:]!r}")
+        finally:
+            srv.kill(); log.close()
+    shutil.rmtree(tmp, ignore_errors=True)
+    return problems
+
 def test_tls_verify(vm):
     """certificate verification ON against a private CA: RSA and ECDSA leaves, SHA-384 suites, and a wrong-name certificate that must be refused"""
     import subprocess
@@ -292,6 +317,7 @@ FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
               ("second disk: dcp copy, restore, busy refusal", test_second_disk_copy),
               ("HTTP keep-alive (connection count on the host)", test_http_keepalive),
               ("TLS cipher suites against host openssl", test_tls_suites),
+              ("TLS 1.3 session resumption (PSK)", test_tls_resume),
               ("TLS verification on (private CA, RSA/ECDSA, SHA-384)", test_tls_verify),
               ("server sockets (listen/accept, 100 KB reply)", test_server_sockets),
               ("python http.server serves a file", test_python_http_server)]

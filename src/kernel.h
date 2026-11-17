@@ -497,6 +497,7 @@ int  udp_sock_pending(int i);
 /* HTTP/1.0 GET: returns body length (>=0) with *status set, or <0 on failure. Body is NUL-terminated. */
 /* TLS 1.2 (tls.c): call after tcp_connect(); server certificate is not verified */
 bool tls_connect(const char *host, int timeout_ms);
+extern int tls_resumed_count; extern bool tls_last_resumed;      /* TLS 1.3 PSK resumption statistics (Terminal: tlsinfo) */
 int  tls_send(const void *data, int len);
 int  tls_recv(void *buf, int max, int timeout_ms);
 void tls_close(void);
