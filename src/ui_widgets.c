@@ -147,6 +147,23 @@ int ui_combo_mouse(ui_combo_t *c, int x, int y, int w, int lx, int ly, int butto
     return -1;                                                                    /* click elsewhere closes the list and is swallowed */
 }
 
+int ui_combo_key(ui_combo_t *c, int ch) {
+    if (c->n <= 0) return 0;
+    if (!c->open) {
+        if (ch == 10 || ch == ' ' || ch == KEY_DOWN) { c->open = true; c->hot = c->sel; return -1; }
+        return 0;
+    }
+    if (ch == KEY_DOWN) { c->hot = c->hot < 0 ? 0 : (c->hot + 1 < c->n ? c->hot + 1 : c->hot); return -1; }
+    if (ch == KEY_UP) { c->hot = c->hot < 0 ? 0 : (c->hot > 0 ? c->hot - 1 : 0); return -1; }
+    if (ch == 27) { c->open = false; return -1; }
+    if (ch == 10 || ch == ' ') {
+        c->open = false;
+        if (c->hot >= 0 && c->hot < c->n && c->hot != c->sel) { c->sel = c->hot; return 1; }
+        return -1;
+    }
+    return -1;                                                                    /* an open list swallows other keys */
+}
+
 /* ---- menu bar ---- */
 #define ITEM_H 22
 static int menu_x(const ui_menubar_t *b, int i) {

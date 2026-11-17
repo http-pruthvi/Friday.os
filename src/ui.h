@@ -69,6 +69,7 @@ typedef struct { const char *const *items; int n; int sel; bool open; int hot; }
 #define UI_COMBO_H 28
 void ui_combo_draw(const ui_combo_t *c, int x, int y, int w);
 int  ui_combo_mouse(ui_combo_t *c, int x, int y, int w, int lx, int ly, int buttons, int ev);
+int  ui_combo_key(ui_combo_t *c, int ch);                      /* closed: Enter/Space/Down open it. open: Up/Down move, Enter picks, Esc closes. Same return values as the mouse call */
 
 /* menu bar with drop-downs */
 typedef struct { const char *label; int id; const char *hint; } ui_menuitem_t;           /* label NULL = separator; hint e.g. "Ctrl+S" */

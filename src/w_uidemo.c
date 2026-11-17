@@ -56,7 +56,11 @@ static void ud_mouse(window_t *w, int lx, int ly, int buttons, int ev) {
         if (d->tab == 0) { d->f.focus = ui_hit(16, TY + 82, 260, 28, lx, ly); if (d->f.focus) ui_field_click(&d->f, 16, lx); }
     }
 }
-static void ud_key(window_t *w, int ch) { uidemo_t *d = w->priv; if (d->tab == 0 && d->f.focus) ui_field_key(&d->f, ch); }
+static void ud_key(window_t *w, int ch) {
+    uidemo_t *d = w->priv;
+    if (d->tab == 0 && d->f.focus) ui_field_key(&d->f, ch);
+    else if (d->tab == 1) ui_combo_key(&d->combo, ch);                       /* keyboard: Enter/Space/Down opens, arrows move, Enter picks, Esc closes */
+}
 
 window_t *app_uidemo(int x, int y) {
     window_t *w = kzalloc(sizeof *w); uidemo_t *d = kzalloc(sizeof *d);
