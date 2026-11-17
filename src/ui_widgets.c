@@ -88,6 +88,65 @@ void ui_check_draw(int x, int y, const char *label, bool on, bool hot) {
 }
 bool ui_check_hit(int x, int y, const char *label, int px, int py) { return ui_hit(x, y, 24 + gfx_text_w(&font_ui, label), UI_CHECK_H, px, py); }
 
+
+/* ---- radio button ---- */
+void ui_radio_draw(int x, int y, const char *label, bool on, bool hot) {
+    gfx_rrect(x, y + 2, 16, 16, 8, on ? COL_ACC : (hot ? 0x00E3E6EB : 0x00FFFFFF), 255);
+    if (!on) gfx_rrect_border(x, y + 2, 16, 16, 8, COL_LINE, 255);
+    else gfx_circle(x + 8, y + 10, 3, 0x00FFFFFF, 255);
+    gfx_text(&font_ui, x + 24, y + 2, label, COL_INK);
+}
+bool ui_radio_hit(int x, int y, const char *label, int px, int py) { return ui_hit(x, y, 24 + gfx_text_w(&font_ui, label), UI_RADIO_H, px, py); }
+
+/* ---- tab bar ---- */
+void ui_tabs_draw(int x, int y, int w, const char *const *labels, int n, int sel, int hot) {
+    if (n <= 0) return;
+    gfx_fill_rect(x, y + UI_TABS_H - 1, w, 1, COL_LINE);
+    for (int i = 0; i < n; i++) {
+        int x0 = x + w * i / n, x1 = x + w * (i + 1) / n;
+        if (i == sel) { gfx_fill_rect(x0 + 6, y + UI_TABS_H - 3, x1 - x0 - 12, 3, COL_ACC); }
+        else if (i == hot) gfx_rrect(x0 + 4, y + 3, x1 - x0 - 8, UI_TABS_H - 8, 6, 0x00E3E6EB, 255);
+        gfx_text_c(i == sel ? &font_ub : &font_ui, (x0 + x1) / 2, y + 6, labels[i], i == sel ? COL_ACC : COL_INK);
+    }
+}
+int ui_tabs_hit(int x, int y, int w, int n, int px, int py) {
+    if (n <= 0 || w <= 0 || py < y || py >= y + UI_TABS_H || px < x || px >= x + w) return -1;
+    int i = (px - x) * n / w;
+    return i < n ? i : -1;
+}
+
+/* ---- drop-down list ---- */
+#define COMBO_ROW 24
+void ui_combo_draw(const ui_combo_t *c, int x, int y, int w) {
+    gfx_rrect(x, y, w, UI_COMBO_H, 7, 0x00FFFFFF, 255);
+    gfx_rrect_border(x, y, w, UI_COMBO_H, 7, c->open ? COL_ACC : COL_LINE, 255);
+    if (c->n > 0) gfx_text(&font_ui, x + 10, y + 6, c->items[c->sel < 0 || c->sel >= c->n ? 0 : c->sel], 0x00202328);
+    int ax = x + w - 18, ay = y + UI_COMBO_H / 2;                                    /* chevron */
+    gfx_line(ax, ay - 2, ax + 4, ay + 2, COL_INK2, 2); gfx_line(ax + 4, ay + 2, ax + 8, ay - 2, COL_INK2, 2);
+    if (!c->open) return;
+    int lh = c->n * COMBO_ROW + 8, ly = y + UI_COMBO_H + 2;
+    gfx_rrect(x, ly, w, lh, 8, 0x00FFFFFF, 255);
+    gfx_rrect_border(x, ly, w, lh, 8, COL_LINE, 255);
+    for (int i = 0; i < c->n; i++) {
+        int ry = ly + 4 + i * COMBO_ROW;
+        if (i == c->hot) gfx_rrect(x + 4, ry, w - 8, COMBO_ROW, 5, COL_ACC, 255);
+        gfx_text(&font_ui, x + 12, ry + 4, c->items[i], i == c->hot ? 0x00FFFFFF : 0x00202328);
+        if (i == c->sel && i != c->hot) gfx_fill_rect(x + 6, ry + COMBO_ROW / 2 - 2, 4, 4, COL_ACC);
+    }
+}
+int ui_combo_mouse(ui_combo_t *c, int x, int y, int w, int lx, int ly, int buttons, int ev) {
+    (void)buttons;
+    int lt = y + UI_COMBO_H + 2;
+    bool on_list = c->open && lx >= x && lx < x + w && ly >= lt + 4 && ly < lt + 4 + c->n * COMBO_ROW;
+    if (ev == 0) { if (c->open) c->hot = on_list ? (ly - lt - 4) / COMBO_ROW : -1; return on_list ? -1 : 0; }
+    if (ev != 1) return 0;
+    if (ui_hit(x, y, w, UI_COMBO_H, lx, ly)) { c->open = !c->open; c->hot = c->sel; return -1; }
+    if (!c->open) return 0;
+    c->open = false;
+    if (on_list) { int i = (ly - lt - 4) / COMBO_ROW; if (i != c->sel) { c->sel = i; return 1; } return -1; }
+    return -1;                                                                    /* click elsewhere closes the list and is swallowed */
+}
+
 /* ---- menu bar ---- */
 #define ITEM_H 22
 static int menu_x(const ui_menubar_t *b, int i) {
