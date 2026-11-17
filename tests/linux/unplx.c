@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <sys/stat.h>
 #include <string.h>
 #include <errno.h>
 #include <unistd.h>
@@ -9,6 +10,7 @@
 #include <sys/epoll.h>
 static socklen_t mk(struct sockaddr_un *a, const char *p) { memset(a, 0, sizeof *a); a->sun_family = AF_UNIX; strcpy(a->sun_path, p); return (socklen_t)(2 + strlen(p) + 1); }
 int main(void) {
+    unlink("/UNP.SOCK"); unlink("/IDLE.SOCK");                                         /* leftovers of an earlier run stay on the disk, like on Linux */
     struct sockaddr_un a; socklen_t al = mk(&a, "/UNP.SOCK");
     int s = socket(AF_UNIX, SOCK_STREAM, 0);
     if (s < 0 || bind(s, (struct sockaddr *)&a, al) || listen(s, 4)) { printf("unplx: bind/listen failed %d\n", errno); return 1; }
@@ -48,6 +50,11 @@ int main(void) {
     int okb = bind(a1, (struct sockaddr *)&ab, abl) == 0 && listen(a1, 1) == 0 && connect(a2, (struct sockaddr *)&ab, abl) == 0;
     int a3 = accept(a1, 0, 0); write(a2, "x", 1); char xb[2]; int xr = read(a3, xb, 1);
     printf("abstract=%d data=%d\n", okb, xr);
+    struct stat sb; int fs_ok = stat("/UNP.SOCK", &sb) == 0 && S_ISSOCK(sb.st_mode);
+    int ul = unlink("/UNP.SOCK"); int tt = socket(AF_UNIX, SOCK_STREAM, 0); int ec = connect(tt, (struct sockaddr *)&a, al) ? errno : 0;   /* ENOENT 2 */
+    int rs = socket(AF_UNIX, SOCK_STREAM, 0); int rb = bind(rs, (struct sockaddr *)&a, al) == 0 && listen(rs, 1) == 0;                     /* name is free again */
+    printf("filesock=%d unlink=%d afterunlink=%d rebind=%d exists=%d\n", fs_ok, ul, ec, rb, access("/UNP.SOCK", F_OK) == 0);
+    unlink("/UNP.SOCK"); unlink("/IDLE.SOCK");
     puts("unplx: done");
     return 0;
 }
