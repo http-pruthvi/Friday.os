@@ -151,6 +151,18 @@ static void t_ui(void) {
     bool end = ui_hscroll_mouse(&h, 10, 105, 0, 2) && !h.drag;            /* release ends the drag */
     ui_hscroll_t none = { .x = 0, .y = 0, .w = 300, .total = 100, .view = 300 };
     check("ui: horizontal scrollbar jumps, drags, releases; ignores content that fits", right && left && end && !ui_hscroll_mouse(&none, 5, 5, 1, 1));
+    check("ui: tabs: equal widths, hit outside gives -1", ui_tabs_hit(0, 0, 300, 3, 5, 10) == 0 && ui_tabs_hit(0, 0, 300, 3, 150, 10) == 1 && ui_tabs_hit(0, 0, 300, 3, 299, 10) == 2 && ui_tabs_hit(0, 0, 300, 3, 300, 10) == -1 && ui_tabs_hit(0, 0, 300, 3, 5, UI_TABS_H) == -1 && ui_tabs_hit(0, 0, 300, 0, 5, 5) == -1);
+    static const char *const cit[3] = { "a", "b", "c" };
+    ui_combo_t cb = { .items = cit, .n = 3, .sel = 0, .open = false, .hot = -1 };
+    int r1 = ui_combo_mouse(&cb, 10, 10, 100, 20, 20, 1, 1);               /* click on the box opens the list */
+    bool opened = r1 == -1 && cb.open;
+    int r2 = ui_combo_mouse(&cb, 10, 10, 100, 20, 10 + UI_COMBO_H + 2 + 4 + 24 * 2 + 5, 1, 1);   /* click on the third row picks it */
+    bool picked = r2 == 1 && cb.sel == 2 && !cb.open;
+    int r3 = ui_combo_mouse(&cb, 10, 10, 100, 20, 20, 1, 1); int r4 = ui_combo_mouse(&cb, 10, 10, 100, 300, 300, 1, 1);   /* open, then click elsewhere: closes, swallowed */
+    bool closed = r3 == -1 && r4 == -1 && !cb.open && cb.sel == 2;
+    bool outside = ui_combo_mouse(&cb, 10, 10, 100, 300, 300, 1, 1) == 0;     /* closed list ignores clicks elsewhere */
+    check("ui: combo opens, picks, closes on outside click, ignores clicks when closed", opened && picked && closed && outside);
+    check("ui: radio hit area covers button and label", ui_radio_hit(10, 10, "Label", 12, 12) && ui_radio_hit(10, 10, "Label", 40, 20) && !ui_radio_hit(10, 10, "Label", 9, 12));
     check("ui: check box hit area covers box and label", ui_check_hit(10, 10, "Label", 12, 12) && ui_check_hit(10, 10, "Label", 40, 20) && !ui_check_hit(10, 10, "Label", 9, 12) && !ui_check_hit(10, 10, "Label", 12, 31));
 }
 

@@ -136,7 +136,7 @@ Update (2026-11-05 evening): user keeps specs ambitious and will code too from 2
 Writer: [ ] fonts/size/colour [ ] bold/italic/underline [ ] alignment [ ] headings/styles [ ] bullet+numbered lists [ ] simple tables [ ] images [ ] page layout [ ] undo/redo [ ] find/replace [ ] copy/paste [ ] .docx open/save (basic) [ ] PDF export
 Sheets: [ ] grid + cell formatting [ ] formulas SUM/AVERAGE/IF/VLOOKUP/COUNT/MIN/MAX [ ] cell refs + fill-down [ ] sort/filter [ ] basic charts [ ] .xlsx open/save [ ] CSV
 Slides: [ ] slide list [ ] text boxes/shapes/images [ ] themes [ ] present mode [ ] simple transitions [ ] .pptx open/save (basic)
-Shared foundation: [x] single-line text field [x] buttons [x] menu bar + drop-downs [x] vertical scrollbar [x] horizontal scrollbar (2026-11-16) [ ] dialogs/file picker [ ] tabs [ ] dropdown/combo [x] checkbox (2026-11-16) [ ] radio [ ] rich-text engine [x] clipboard (Notepad Ctrl+C/X/V works; other apps not wired) [x] undo stack (in text engine) [x] zip reader/writer (stored entries only on write) [x] XML DOM parser [x] raw inflate split out (inflate.c)
+Shared foundation: [x] single-line text field [x] buttons [x] menu bar + drop-downs [x] vertical scrollbar [x] horizontal scrollbar (2026-11-16) [ ] dialogs/file picker [x] tabs (2026-11-17) [x] dropdown/combo (2026-11-17) [x] checkbox (2026-11-16) [x] radio (2026-11-17) [ ] rich-text engine [x] clipboard (Notepad Ctrl+C/X/V works; other apps not wired) [x] undo stack (in text engine) [x] zip reader/writer (stored entries only on write) [x] XML DOM parser [x] raw inflate split out (inflate.c)
 
 ### 9c. Student apps (user said: add ALL; tiered so the most useful come first)
 Tier 1 (do first, 1-3 days each):
@@ -170,6 +170,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-17 - UI toolkit: radio buttons, tab bar, drop-down list
+- Done (ui.h / ui_widgets.c): `ui_radio_draw/hit` (same size as the check box), `ui_tabs_draw/hit` (n equal tabs, accent underline on the selected one, hover pill), `ui_combo_t` + `ui_combo_draw/mouse` (closed box with chevron; open list under it; click picks, click elsewhere closes and is swallowed; draw it LAST so the open list overlaps the content). All stateless apart from the small struct the app keeps; no allocation. Terminal `uidemo` now has three tabs (Basics: check boxes + text field, Choices: radio group + combo, Scroll: both scroll bars).
+- Verified (QEMU): selftest has new checks (tab hit areas, combo open/pick/close/ignore, radio hit area); screenshots of the demo: tabs switch, radio selects, combo opens, picks "Inches" and the label updates; make test 33/33.
+- NOT verified: VirtualBox/real PC. Limits: the open combo list is clipped by its window (a list taller than the space below needs a taller window), no keyboard handling for the combo (arrows/Enter) yet, no scrolling inside a long list, colours of the combo list are fixed light (they do not follow dark mode yet, same as the check box).
 ### 2026-11-17 - AF_UNIX socket paths are real files
 - Done: bind() on a path now creates an 8-byte file on the FAT volume (content "FRIDAYSK"), so `ls`/Files/`dir` show it, stat() reports it as a socket (S_ISSOCK), unlink() removes the name. bind on an existing file -> EADDRINUSE, missing directory -> ENOENT. connect() needs the file to exist (ENOENT after unlink; ECONNREFUSED if the file is there but no socket behind it, e.g. after the server exited or after a reboot). After unlink the name can be bound again while old connections keep working. Abstract names (leading NUL) are unchanged and stay in memory only.
 - Like Linux, the file stays after the server closes until someone unlinks it; Python's asyncio does that itself (it removes stale socket files, which works because stat says "socket").

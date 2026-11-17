@@ -53,6 +53,23 @@ void ui_check_draw(int x, int y, const char *label, bool on, bool hot);
 bool ui_check_hit(int x, int y, const char *label, int px, int py);
 #define UI_CHECK_H 20
 
+/* radio button (same size and hit test as the check box): the app keeps the selected index and clears the others */
+void ui_radio_draw(int x, int y, const char *label, bool on, bool hot);
+bool ui_radio_hit(int x, int y, const char *label, int px, int py);
+#define UI_RADIO_H UI_CHECK_H
+
+/* tab bar: n equal-width tabs. ui_tabs_hit gives the tab under (px,py) or -1. */
+void ui_tabs_draw(int x, int y, int w, const char *const *labels, int n, int sel, int hot);
+int  ui_tabs_hit(int x, int y, int w, int n, int px, int py);
+#define UI_TABS_H 30
+
+/* drop-down list ("combo box"): draw at the END of draw() (the open list overlaps what is below).
+ * ui_combo_mouse returns 1 when the selection changed, -1 when the click was used (opened/closed), 0 when it is not for the combo. */
+typedef struct { const char *const *items; int n; int sel; bool open; int hot; } ui_combo_t;
+#define UI_COMBO_H 28
+void ui_combo_draw(const ui_combo_t *c, int x, int y, int w);
+int  ui_combo_mouse(ui_combo_t *c, int x, int y, int w, int lx, int ly, int buttons, int ev);
+
 /* menu bar with drop-downs */
 typedef struct { const char *label; int id; const char *hint; } ui_menuitem_t;           /* label NULL = separator; hint e.g. "Ctrl+S" */
 typedef struct { const char *title; const ui_menuitem_t *items; int n; } ui_menu_t;
