@@ -200,6 +200,20 @@ static void t_exec(term_t *t) {
         ksnprintf(out, sizeof out, "CPU idle: %d%% (time halted in hlt since the previous `idle`, or since boot)\n", cpu_idle_pct()); t_puts(t, out);
     } else if (!kstrcmp(c, "acpi")) {
         { char ab[640]; acpi_describe(ab, sizeof ab); t_puts(t, ab); }
+    } else if (!kstrcmp(c, "ps")) {                                  /* every kernel/user thread: id, state, CPU time, priority */
+        thread_info_t *ti = kmalloc(sizeof *ti * 64);
+        if (!ti) { t_puts(t, "out of memory\n"); }
+        else {
+            int n = sched_snapshot(ti, 64);
+            t_puts(t, "  ID  NAME           STATE      CPU(s)  PRI   KIND\n");
+            for (int i = 0; i < n; i++) {
+                const char *pr = ti[i].pri < 0 ? "low" : ti[i].pri > 0 ? "high" : "norm";
+                ksnprintf(out, sizeof out, "%4d  %-13s  %-9s  %d.%02d  %s  %s\n", ti[i].id, ti[i].name, ti[i].state ? ti[i].state : "?",
+                          (int)(ti[i].cpu_ticks / 100), (int)(ti[i].cpu_ticks % 100), pr, ti[i].user ? "user" : "kernel");
+                t_puts(t, out);
+            }
+            kfree(ti);
+        }
     } else if (!kstrncmp(c, "peek", 4) && (c[4] == 0 || c[4] == ' ')) {        /* peek [ADDR [N]]: hex dump of kernel/physical-map memory, checked against the page tables; no ADDR continues the last dump */
         static uint64_t pk_next;
         uint64_t va = pk_next, n = 64; const char *q = c + 4;

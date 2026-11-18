@@ -31,12 +31,20 @@ int ksnprintf(char *buf, size_t n, const char *fmt, ...) {
     for (; *fmt; fmt++) {
         if (*fmt != '%') { PUT(*fmt); continue; }
         fmt++;
-        bool zero = false; int width = 0; bool lng = false;
+        bool zero = false, left = false; int width = 0; bool lng = false;
+        if (*fmt == '-') { left = true; fmt++; }                         /* left-justify (pads on the right) */
         if (*fmt == '0') { zero = true; fmt++; }
         while (*fmt >= '0' && *fmt <= '9') { width = width * 10 + (*fmt - '0'); fmt++; }
         if (*fmt == 'l') { lng = true; fmt++; }
         switch (*fmt) {
-        case 's': { const char *s = va_arg(ap, const char *); if (!s) s = "(null)"; while (*s) PUT(*s++); break; }
+        case 's': {
+            const char *s = va_arg(ap, const char *); if (!s) s = "(null)";
+            int len = 0; while (s[len]) len++;
+            if (!left) for (int i = len; i < width; i++) PUT(' ');
+            while (*s) PUT(*s++);
+            if (left) for (int i = len; i < width; i++) PUT(' ');
+            break;
+        }
         case 'c': PUT((char)va_arg(ap, int)); break;
         case '%': PUT('%'); break;
         case 'd': case 'u': case 'x': {
@@ -52,9 +60,10 @@ int ksnprintf(char *buf, size_t n, const char *fmt, ...) {
             do { tmp[len++] = "0123456789abcdef"[v % base]; v /= base; } while (v);
             int total = len + (neg ? 1 : 0);
             if (neg && zero) { PUT('-'); neg = false; }
-            for (int i = total; i < width; i++) PUT(zero ? '0' : ' ');
+            if (!left) for (int i = total; i < width; i++) PUT(zero ? '0' : ' ');
             if (neg) PUT('-');
             while (len) PUT(tmp[--len]);
+            if (left) for (int i = total; i < width; i++) PUT(' ');
             break;
         }
         default: PUT('?');

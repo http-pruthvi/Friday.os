@@ -170,6 +170,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-18 - Terminal `ps`; ksnprintf left-justify and %s width
+- Done: `ps` lists every thread (id, name, state, CPU seconds, priority, kernel/user). BUG FOUND while writing it: ksnprintf did not know the `-` flag and ignored the width of `%s`; a format like `%-15s` printed `?` without consuming its argument, so the following arguments were shifted and the kernel page-faulted (a panic from a harmless-looking format string). Now `%-Ns`, `%Ns`, `%-Nd` work (left/right justify); a selftest checks them. Unknown conversions still print `?` and do NOT consume an argument (so a wrong format string can still shift later arguments).
+- Verified (QEMU): selftest 45/45, harness case for `ps`; make test 38/38 (before the ksnprintf change; after it selftest and the `ps` case only were re-run; I checked by grep that no other format in src/ uses a width on %s or a `-` flag).
+- NOT verified: VirtualBox/real PC.
 ### 2026-11-18 - Terminal `peek` (memory dump, page-table checked)
 - Done: `peek 0xADDR [bytes]` prints a hex + ASCII dump (8 bytes per line, default 64, max 256, count in decimal or 0x...); `peek` alone continues after the last dump. Before reading, `mem_va_ok()` (mem.c) walks the current page tables (4-level, 1 GiB / 2 MiB / 4 KiB pages, canonical check) through the HHDM, so an unmapped address prints "... is not mapped" instead of crashing the kernel. Works with `ksym` / `crashlog` addresses (a panic backtrace address can be dumped to look at the code).
 - Verified (QEMU): 3 new harness cases (mapped kernel memory at 0xffffffff80000000 dumps and continues, 0x10 is refused); make test 37/37.

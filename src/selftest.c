@@ -151,6 +151,8 @@ static void t_ui(void) {
     bool end = ui_hscroll_mouse(&h, 10, 105, 0, 2) && !h.drag;            /* release ends the drag */
     ui_hscroll_t none = { .x = 0, .y = 0, .w = 300, .total = 100, .view = 300 };
     check("ui: horizontal scrollbar jumps, drags, releases; ignores content that fits", right && left && end && !ui_hscroll_mouse(&none, 5, 5, 1, 1));
+    { char fb[48]; ksnprintf(fb, sizeof fb, "[%-5s][%5s][%-4d][%4d][%s]", "ab", "cd", 7, 8, "x");
+      check("ksnprintf: %-5s %5s %-4d left/right justify", !kstrcmp(fb, "[ab   ][   cd][7   ][   8][x]")); }
     check("ui: tabs: equal widths, hit outside gives -1", ui_tabs_hit(0, 0, 300, 3, 5, 10) == 0 && ui_tabs_hit(0, 0, 300, 3, 150, 10) == 1 && ui_tabs_hit(0, 0, 300, 3, 299, 10) == 2 && ui_tabs_hit(0, 0, 300, 3, 300, 10) == -1 && ui_tabs_hit(0, 0, 300, 3, 5, UI_TABS_H) == -1 && ui_tabs_hit(0, 0, 300, 0, 5, 5) == -1);
     static const char *const cit[3] = { "a", "b", "c" };
     ui_combo_t cb = { .items = cit, .n = 3, .sel = 0, .open = false, .hot = -1 };
