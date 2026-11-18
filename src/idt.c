@@ -14,6 +14,7 @@ struct __attribute__((packed)) tss {
 };
 
 static struct tss tss;
+static uint8_t df_stack[16384] __attribute__((aligned(16)));          /* IST1: private stack for the double fault handler, so a broken kernel stack still gives a panic screen instead of a triple fault (reboot) */
 
 /* 0x00 null | 0x08 kernel code | 0x10 kernel data | 0x18 user data | 0x20 user code | 0x28 TSS (2 slots) */
 static uint64_t gdt[7] = {
@@ -33,6 +34,7 @@ void tss_set_rsp0(uint64_t rsp0) { tss.rsp0 = rsp0; sc_kstack = rsp0; }
 void gdt_init(void) {
     uint64_t base = (uint64_t)&tss, limit = sizeof(tss) - 1;
     tss.iopb = sizeof(tss);
+    tss.ist[0] = (uint64_t)df_stack + sizeof df_stack;
     gdt[5] = (limit & 0xFFFF) | ((base & 0xFFFFFF) << 16) | (0x89ULL << 40) |
              (((limit >> 16) & 0xF) << 48) | (((base >> 24) & 0xFF) << 56);
     gdt[6] = base >> 32;
@@ -74,6 +76,7 @@ static void idt_set(int v, uint64_t handler, uint8_t attr) {
 
 void idt_init(void) {
     for (int i = 0; i < 32; i++) idt_set(i, exc_stub_table[i], 0x8E);
+    idt[8].ist = 1;                             /* #DF runs on the IST1 stack */
     idt_set(32, (uint64_t)irq0_stub,  0x8E);    /* IRQ0  timer    (PIC remapped to 32) */
     idt_set(33, (uint64_t)irq1_stub,  0x8E);    /* IRQ1  keyboard */
     idt_set(35, (uint64_t)irq3_stub,  0x8E);    /* IRQ3  COM2: Friday voice bridge */

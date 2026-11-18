@@ -318,6 +318,21 @@ def test_idle(vm):
     m = re.findall(r"CPU idle: (\d+)%", out)
     return [] if m and int(m[-1]) >= 85 else [f"idle only {m[-1] if m else '?'} %"]
 
+def test_panics(_vm):
+    """crash df (unusable stack -> double fault on its own IST stack) and crash pf must end in the panic screen text on the serial port, not in a silent reboot; each needs a fresh VM"""
+    problems = []
+    for cmd, want in [("crash df", "KERNEL PANIC: Double fault (vector 8)"), ("crash pf", "KERNEL PANIC: Page fault (vector 14)")]:
+        tmp = tempfile.mkdtemp(prefix="friday-panic-")
+        v = Vm(tmp)
+        try:
+            v.type("serial on\n"); v.wait_for("serial mirror on", 20)
+            ok, out = v.run(cmd, re.escape(want), 30)
+            if not ok: ok, out = v.run(cmd, re.escape(want), 30)
+            if not ok: problems.append(f"{cmd}: no {want!r} on the serial port")
+        finally:
+            v.close(); shutil.rmtree(tmp, ignore_errors=True)
+    return problems
+
 FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
               ("second disk: dcp copy, restore, busy refusal", test_second_disk_copy),
               ("HTTP keep-alive (connection count on the host)", test_http_keepalive),
@@ -325,7 +340,8 @@ FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
               ("TLS 1.3 session resumption (PSK)", test_tls_resume),
               ("TLS verification on (private CA, RSA/ECDSA, SHA-384)", test_tls_verify),
               ("server sockets (listen/accept, 100 KB reply)", test_server_sockets),
-              ("python http.server serves a file", test_python_http_server)]
+              ("python http.server serves a file", test_python_http_server),
+              ("panic screen: crash df / crash pf", test_panics)]
 
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]

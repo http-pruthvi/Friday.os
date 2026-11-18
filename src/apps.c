@@ -161,6 +161,7 @@ static void t_exec(term_t *t) {
         const char *k = c[5] ? c + 6 : "ud";
         if (!kstrcmp(k, "msg")) kpanic("Test panic from the Terminal (crash msg).");
         else if (!kstrcmp(k, "pf")) { volatile uint64_t *bad = (volatile uint64_t *)0xFFFF900000000000ULL; *bad = 1; }
+        else if (!kstrcmp(k, "df")) __asm__ volatile ("mov $0x10, %%rsp; ud2" ::: "memory");         /* unusable stack: the CPU cannot deliver #UD, so it raises a double fault */
         else if (!kstrcmp(k, "div")) __asm__ volatile ("xor %%ecx, %%ecx; mov $1, %%eax; xor %%edx, %%edx; div %%ecx" ::: "eax", "ecx", "edx");
         else __asm__ volatile ("ud2");
     } else if (!kstrncmp(c, "dls ", 4) || !kstrncmp(c, "dcat ", 5) || !kstrncmp(c, "dcp ", 4)) {   /* read-only look at another disk: dls N [/path], dcat N /path, dcp N /path NAME */

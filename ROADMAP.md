@@ -16,7 +16,7 @@ media player is the *last* thing on the list, because it needs almost everything
 - [x] User mode (ring 3), ELF64 loader, int 0x80 syscalls (write, exit, sleep, ticks, yield, getpid)
 - [x] User faults kill only the offending process; memory is freed on exit
 - [x] Tasks app: run/kill programs with the mouse, live process list, console
-- [ ] APIC/IOAPIC interrupts, IST stacks (later, needed for multi-core); ACPI MADT/HPET parsing + HPET clock done 2026-11-16
+- [ ] APIC/IOAPIC interrupts (later, needed for multi-core); IST1 stack for the double fault done 2026-11-18; ACPI MADT/HPET parsing + HPET clock done 2026-11-16
 
 ## Phase 4: storage and files  (DONE: AHCI + FAT32 + Files + Notepad)
 - [x] AHCI polled DMA, GPT/MBR, FAT32 read (LFN) + write (8.3), Files and Notepad apps (save verified)
