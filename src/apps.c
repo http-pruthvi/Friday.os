@@ -103,6 +103,8 @@ static void job_kill(term_t *t, const char *a) {
     t->job[j].state = 0;
 }
 
+static void __attribute__((noinline)) stack_hog_rec(int d) { volatile char pad[480]; for (int i = 0; i < 480; i += 8) pad[i] = (char)d; if (d < 34) stack_hog_rec(d + 1); pad[0] = pad[0]; }
+static void stack_hog(void *arg) { (void)arg; stack_hog_rec(0); for (;;) schedule(); }         /* 34 x ~500 bytes is just over 16 KiB: the canary at the bottom is overwritten, the next timer tick panics */
 static void job_list(term_t *t) {
     bool any = false;
     for (int i = 0; i < T_JOBS; i++) if (t->job[i].state) { any = true; job_report(t, i, t->job[i].state == 2 ? "Stopped" : "Running"); }
@@ -162,6 +164,7 @@ static void t_exec(term_t *t) {
         if (!kstrcmp(k, "msg")) kpanic("Test panic from the Terminal (crash msg).");
         else if (!kstrcmp(k, "pf")) { volatile uint64_t *bad = (volatile uint64_t *)0xFFFF900000000000ULL; *bad = 1; }
         else if (!kstrcmp(k, "df")) __asm__ volatile ("mov $0x10, %%rsp; ud2" ::: "memory");         /* unusable stack: the CPU cannot deliver #UD, so it raises a double fault */
+        else if (!kstrcmp(k, "stack")) sched_spawn("stackhog", stack_hog, 0, 0, 0, 0, false);                  /* a kernel thread that recurses until its 16 KiB stack is used up */
         else if (!kstrcmp(k, "div")) __asm__ volatile ("xor %%ecx, %%ecx; mov $1, %%eax; xor %%edx, %%edx; div %%ecx" ::: "eax", "ecx", "edx");
         else __asm__ volatile ("ud2");
     } else if (!kstrncmp(c, "dls ", 4) || !kstrncmp(c, "dcat ", 5) || !kstrncmp(c, "dcp ", 4)) {   /* read-only look at another disk: dls N [/path], dcat N /path, dcp N /path NAME */
