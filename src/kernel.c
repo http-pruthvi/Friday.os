@@ -295,7 +295,11 @@ void kmain(void) {
         lock_idle_check();
         if (theme_tick()) { dirty = true; wm_damage_all(); }
         static uint64_t anim_t;
-        if ((wm_animating() || friday_status()) && ticks >= anim_t + 3) { anim_t = ticks; dirty = true; wm_damage_all(); }
+        if ((wm_animating() || friday_status()) && ticks >= anim_t + 3) {
+            anim_t = ticks; dirty = true;
+            if (!friday_status() && wm_only_animate() && !desk_modal() && !notify_active() && wm_full_recent()) wm_damage_animated();      /* a game redraws only its own window; a full redraw still happens once a second */
+            else wm_damage_all();
+        }
 
         uint64_t blink = ticks / 50;
         if (blink != last_blink) {                                     /* caret blink: only the front window, and a full redraw at least once a second as a safety net */

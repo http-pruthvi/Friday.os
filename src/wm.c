@@ -221,6 +221,12 @@ uint32_t wm_state_sig(void) {
     }
     return h;
 }
+/* Animation that comes only from windows with `animate` set (games): redraw just those windows instead of the whole screen. */
+bool wm_only_animate(void) {
+    if (theme.anim) for (int i = 0; i < zn; i++) if (!z[i]->minimized && ticks - z[i]->born < ANIM_T + 2) return false;     /* an open animation moves the shadow/scale: full redraw */
+    return true;
+}
+void wm_damage_animated(void) { for (int i = 0; i < zn; i++) if (z[i]->animate && !z[i]->minimized) dm_win(z[i]); }
 void wm_damage_front(void) { window_t *w = wm_front(); if (w) dm_win(w); else dm_full = true; }
 static uint64_t last_full_tick;
 bool wm_full_recent(void) { return ticks - last_full_tick < 100; }     /* a full redraw happened within the last second */

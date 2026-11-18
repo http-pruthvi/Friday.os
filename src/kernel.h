@@ -559,7 +559,9 @@ void lock_idle_check(void);
 void desk_rebuild(void);
 void wm_draw(void);
 uint32_t wm_state_sig(void);                           /* fingerprint of window list/order/geometry/titles */
-void wm_damage_front(void);                            /* next frame: redraw only the front window's area */
+void wm_damage_front(void);
+bool wm_only_animate(void);
+void wm_damage_animated(void);                            /* next frame: redraw only the front window's area */
 bool wm_full_recent(void);                             /* a full redraw happened in the last second */
 void wm_damage_all(void);                              /* next frame: redraw everything */
 bool desk_scene_rect(int x0, int y0, int x1, int y1);   /* restore the background inside a rectangle (false = cache stale) */
