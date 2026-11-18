@@ -90,8 +90,21 @@ static void reap(thread_t *t) {
 /* how fast virtual time advances per timer tick: a high-priority thread ages slowly and so gets more CPU (shares about 8 : 4 : 1) */
 static inline uint64_t vrun_step(const thread_t *t) { return t->pri > 0 ? 1 : t->pri < 0 ? 8 : 2; }
 
+/* Stack overflow detection: the lowest 32 bytes of every kernel thread stack hold a magic value; the scheduler (every timer tick and every yield) checks the running
+ * thread's. Stacks have no guard page, so an overflow that gets past the canary still corrupts the neighbouring memory, but a normal overflow is caught here. */
+#define STACK_MAGIC 0x5AFE57AC4BADC0DEULL
+static void stack_check(const thread_t *t) {
+    if (!t->kstack) return;
+    const uint64_t *c = t->kstack;
+    if (c[0] == STACK_MAGIC && c[1] == STACK_MAGIC && c[2] == STACK_MAGIC && c[3] == STACK_MAGIC) return;
+    static char msg[80];
+    ksnprintf(msg, sizeof msg, "Kernel stack overflow in thread %d (%s)", t->id, t->name);
+    kpanic(msg);
+}
+
 static void do_schedule(bool tick) {
     uint64_t fl = irq_save();
+    stack_check(current);
 
     uint64_t minv = ~0ULL;                             /* smallest virtual time among runnable threads */
     for (int i = 0; i < MAX_THREADS; i++) {
@@ -148,6 +161,7 @@ int sched_spawn(const char *name, void (*fn)(void *), void *arg,
 
     memset(t, 0, sizeof *t);
     t->kstack = stack;
+    for (int i = 0; i < 4; i++) ((uint64_t *)stack)[i] = STACK_MAGIC;
     t->kstack_top = (uint64_t)stack + KSTACK_PAGES * 4096ULL;
     t->cr3 = cr3 ? cr3 : vmm_kernel_cr3();
     t->id = next_id++;
