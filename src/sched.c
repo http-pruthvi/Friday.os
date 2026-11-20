@@ -74,7 +74,11 @@ void sched_init(void) {
 }
 
 static void reap(thread_t *t) {
-    if (t->kstack) pmm_free(t->kstack, KSTACK_PAGES);
+    if (t->kstack) {                                          /* the block is 1 guard page + the stack */
+        uint8_t *base = (uint8_t *)t->kstack - 4096;
+        vmm_guard_page(base, false);
+        pmm_free(base, KSTACK_PAGES + 1);
+    }
     if (t->cr3 && t->cr3 != vmm_kernel_cr3()) {
         bool shared = false;                                   /* threads of one process share an address space */
         for (int i = 0; i < MAX_THREADS; i++)
@@ -90,17 +94,29 @@ static void reap(thread_t *t) {
 /* how fast virtual time advances per timer tick: a high-priority thread ages slowly and so gets more CPU (shares about 8 : 4 : 1) */
 static inline uint64_t vrun_step(const thread_t *t) { return t->pri > 0 ? 1 : t->pri < 0 ? 8 : 2; }
 
-/* Stack overflow detection: the lowest 32 bytes of every kernel thread stack hold a magic value; the scheduler (every timer tick and every yield) checks the running
- * thread's. Stacks have no guard page, so an overflow that gets past the canary still corrupts the neighbouring memory, but a normal overflow is caught here. */
+/* Stack overflow detection, two layers. 1) Every kernel stack has an unmapped guard page just below it (sched_spawn): the first byte written below the stack
+ * faults at once and the exception handler names the thread (sched_guard_hit). 2) The lowest 32 bytes of the stack hold a magic value (canary) that the scheduler
+ * checks on every tick and yield; it catches a stack that was clobbered without leaving the stack. The boot thread (0) has neither. */
 #define STACK_MAGIC 0x5AFE57AC4BADC0DEULL
 static void stack_check(const thread_t *t) {
     if (!t->kstack) return;
     const uint64_t *c = t->kstack;
     if (c[0] == STACK_MAGIC && c[1] == STACK_MAGIC && c[2] == STACK_MAGIC && c[3] == STACK_MAGIC) return;
     static char msg[80];
-    ksnprintf(msg, sizeof msg, "Kernel stack overflow in thread %d (%s)", t->id, t->name);
+    ksnprintf(msg, sizeof msg, "Kernel stack canary overwritten in thread %d (%s)", t->id, t->name);
     kpanic(msg);
 }
+
+bool sched_guard_hit(uint64_t addr, int *id, const char **name) {
+    for (int i = 1; i < MAX_THREADS; i++) {
+        const thread_t *t = &threads[i];
+        if (t->state == T_UNUSED || !t->kstack) continue;
+        uint64_t lo = (uint64_t)t->kstack - 4096;
+        if (addr >= lo && addr < lo + 4096) { *id = t->id; *name = t->name; return true; }
+    }
+    return false;
+}
+void sched_smash_canary(void) { if (current->kstack) *(volatile uint64_t *)current->kstack = 0; }
 
 static void do_schedule(bool tick) {
     uint64_t fl = irq_save();
@@ -156,8 +172,10 @@ int sched_spawn(const char *name, void (*fn)(void *), void *arg,
         if (threads[i].state == T_UNUSED) { t = &threads[i]; break; }
     if (!t) { irq_restore(fl); return -1; }
 
-    void *stack = pmm_alloc_contig(KSTACK_PAGES);
-    if (!stack) { irq_restore(fl); return -1; }
+    uint8_t *block = pmm_alloc_contig(KSTACK_PAGES + 1);       /* page 0 = guard page, pages 1.. = the stack */
+    if (!block) { irq_restore(fl); return -1; }
+    void *stack = block + 4096;
+    vmm_guard_page(block, true);                               /* if this fails the stack still works, only without the guard */
 
     memset(t, 0, sizeof *t);
     t->kstack = stack;

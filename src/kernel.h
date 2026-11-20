@@ -254,6 +254,7 @@ void     vmm_init(void);
 uint64_t vmm_kernel_cr3(void);
 uint64_t vmm_new_space(void);                       /* returns PML4 physical address */
 bool     vmm_map(uint64_t pml4, uint64_t va, uint64_t pa, uint64_t flags);
+bool     vmm_guard_page(void *va, bool on);          /* kernel direct-map page: inaccessible (guard) or accessible again */
 bool     vmm_unmap(uint64_t pml4, uint64_t va);      /* free one user page */
 uint64_t vmm_translate(uint64_t pml4, uint64_t va); /* physical address or 0 */
 bool     vmm_user_ok(uint64_t pml4, uint64_t va, uint64_t len);
@@ -348,6 +349,7 @@ extern volatile mouse_state_t mouse;
 bool mouse_pop(mouse_event_t *e);     /* next queued event, false if none */
 bool mouse_init(void);
 void mouse_irq_c(void);
+void mouse_stats(char *out, size_t n);          /* counters for the Terminal `mouse` command (packets, resyncs, drops) */
 
 /* ---- PS/2 keyboard (kbd.c) ---- */
 void kbd_init(void);
@@ -609,6 +611,9 @@ bool ksym_lookup(uint64_t addr, char *out, int max);   /* "function+0xOFF" from 
 bool ksym_parse(const char *s, uint64_t *v);
 const char *klog_text(unsigned *len);          /* kernel log kept in RAM (first 16 KB) */
 void serial_put_hex(uint64_t v);
+extern const char *panic_note;                   /* extra line for the panic screen (set by the exception handler, e.g. kernel stack overflow) */
+bool sched_guard_hit(uint64_t addr, int *id, const char **name);   /* is addr in the guard page of a kernel thread stack? */
+void sched_smash_canary(void);                   /* test only (Terminal crash canary) */
 __attribute__((noreturn)) void panic_screen(uint32_t color);
 __attribute__((noreturn)) void panic_exc(uint64_t vec, uint64_t err, uint64_t rip, uint64_t cs, uint64_t rfl, uint64_t rsp, uint64_t cr2);
 __attribute__((noreturn)) void kpanic(const char *msg);   /* full-screen panic with a message (panic.c) */

@@ -139,6 +139,14 @@ void exception_handler(uint64_t vector, struct exc_frame *f) {
         sched_exit_current();
     }
 
+    if (vector == 14 || vector == 8) {                                 /* touched the guard page below a kernel stack? */
+        int gid; const char *gname;
+        if (sched_guard_hit(cr2, &gid, &gname)) {
+            static char gm[96];
+            ksnprintf(gm, sizeof gm, "Kernel stack overflow in thread %d (%s)", gid, gname);
+            panic_note = gm;
+        }
+    }
     pf_rbp = *(uint64_t *)__builtin_frame_address(0);                  /* the faulting code's rbp, saved by our own prologue */
     panic_exc(vector, f->err, f->rip, f->cs, f->rflags, f->rsp, cr2);
 }
