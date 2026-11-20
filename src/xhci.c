@@ -3,7 +3,7 @@
 /* USB 3 (xHCI) host controller + HID boot keyboard / mouse, fully polled (no interrupts).
  *   xhci_init()  : find the controller, reset it, enumerate devices on the ROOT ports, set up keyboards and mice
  *   xhci_poll()  : call from the main loop; handles events and feeds kbd_inject() / mouse_move()
- * Not supported: hubs (devices behind a hub), USB storage, absolute tablets, hot-plug after boot. */
+ * Not supported: hubs (devices behind a hub), hot-plug after boot. */
 
 #define MAXSLOT 6
 #define MAXEP   2
@@ -11,7 +11,9 @@
 
 typedef struct { uint32_t p0, p1, st, ctl; } trb_t;
 typedef struct { trb_t *base; int enq, cycle; uint64_t phys; } ring_t;
-typedef struct { uint8_t dci, kind, valid, iface; ring_t ring; uint8_t *buf; uint64_t bphys; int mps; } hep_t;   /* kind 1 keyboard, 2 mouse, 3 bulk IN, 4 bulk OUT (mass storage) */
+/* what a HID report descriptor told us about a pointer that is not a boot mouse (tablet = absolute X/Y, or a relative mouse in report protocol) */
+typedef struct { uint8_t ok, abs, rid, ws, xs, ys; bool wsig; uint16_t xo, yo, wo, bo[3]; int32_t xmax, ymax; } tab_t;
+typedef struct { uint8_t dci, kind, valid, iface; ring_t ring; uint8_t *buf; uint64_t bphys; int mps, rlen; tab_t tab; } hep_t;   /* kind 1 keyboard, 2 mouse, 3 bulk IN, 4 bulk OUT (mass storage), 5 tablet / report-protocol pointer */
 typedef struct udev {
     bool used; int slot, port, speed, mps0;
     uint8_t *devctx, *inctx; uint64_t devphys, inphys;
@@ -91,12 +93,12 @@ static void process_events(void) {
                 xdone[slot][dci] = (int)code ? (int)code : 1;
                 udev_t *d = &dev[slot];
                 if (d->used && dci != 1)
-                    for (int i = 0; i < d->nep; i++) if (d->ep[i].valid && d->ep[i].dci == dci && d->ep[i].kind <= 2) {
+                    for (int i = 0; i < d->nep; i++) if (d->ep[i].valid && d->ep[i].dci == dci && (d->ep[i].kind <= 2 || d->ep[i].kind == 5)) {
                         hep_t *e = &d->ep[i];
-                        int got = 8 - (int)(t->st & 0xFFFFFF); if (got < 0) got = 0;
+                        int got = e->rlen - (int)(t->st & 0xFFFFFF); if (got < 0) got = 0;
                         if (code == 1 || code == 13) hid_report(d, e, got);
                         if (code == 1 || code == 13 || code == 3 /*babble*/ ) {
-                            ring_put(&e->ring, (uint32_t)e->bphys, (uint32_t)(e->bphys >> 32), 8, (1u << 10) | (1u << 5) | (1u << 2));   /* Normal TRB, IOC, ISP */
+                            ring_put(&e->ring, (uint32_t)e->bphys, (uint32_t)(e->bphys >> 32), (uint32_t)e->rlen, (1u << 10) | (1u << 5) | (1u << 2));   /* Normal TRB, IOC, ISP */
                             db[slot] = (uint32_t)dci;
                         }
                     }
@@ -166,11 +168,83 @@ static void kbd_report(const uint8_t *r) {
     if (!still) held = 0;
     if (held) { /* keep repeat state */ }
 }
+/* Minimal HID report descriptor reader: finds X / Y (absolute or relative), the wheel and the first three buttons of the first report that has X and Y. */
+static uint32_t hid_bits(const uint8_t *r, int len, unsigned off, unsigned size) {
+    uint32_t v = 0;
+    if (size > 32 || off + size > (unsigned)len * 8) return 0;
+    for (unsigned i = 0; i < size; i++) if (r[(off + i) >> 3] & (1u << ((off + i) & 7))) v |= 1u << i;
+    return v;
+}
+static bool hid_parse_pointer(const uint8_t *d, int n, tab_t *t) {
+    memset(t, 0, sizeof *t);
+    t->bo[0] = t->bo[1] = t->bo[2] = 0xFFFF;
+    uint32_t page = 0, rsize = 0, rcount = 0, off = 0, rid = 0;
+    int32_t lmin = 0, lmax = 0;
+    uint32_t us[8]; int nus = 0; bool range = false; uint32_t umin = 0, umax = 0;
+    bool gx = false, gy = false;
+    for (int i = 0; i < n;) {
+        uint8_t pf = d[i];
+        if (pf == 0xFE) { if (i + 1 >= n) break; i += 3 + d[i + 1]; continue; }
+        int sz = pf & 3; if (sz == 3) sz = 4;
+        int type = (pf >> 2) & 3, tag = pf >> 4;
+        if (i + 1 + sz > n) break;
+        uint32_t v = 0;
+        for (int k = 0; k < sz; k++) v |= (uint32_t)d[i + 1 + k] << (8 * k);
+        int32_t sv = sz == 1 ? (int8_t)v : sz == 2 ? (int16_t)v : (int32_t)v;
+        i += 1 + sz;
+        if (type == 1) {
+            if (tag == 0) page = v;
+            else if (tag == 1) lmin = sv;
+            else if (tag == 2) lmax = lmin >= 0 ? (int32_t)v : sv;
+            else if (tag == 7) rsize = v;
+            else if (tag == 8) { if (gx && gy) break; rid = v; off = 8; }
+            else if (tag == 9) rcount = v;
+        } else if (type == 2) {
+            if (tag == 0) { if (nus < 8) us[nus++] = v & 0xFFFF; }
+            else if (tag == 1) { umin = v; range = true; }
+            else if (tag == 2) umax = v;
+        } else if (type == 0) {
+            if (tag == 8) {                                                    /* Input */
+                for (uint32_t k = 0; k < rcount && k < 64; k++) {
+                    uint32_t u = range ? (umin + k > umax ? umax : umin + k) : nus ? us[k < (uint32_t)nus ? k : (uint32_t)nus - 1] : 0;
+                    if (!(v & 1)) {
+                        uint32_t o = off + k * rsize;
+                        if (page == 9 && rsize == 1 && u >= 1 && u <= 3) t->bo[u - 1] = (uint16_t)o;
+                        else if (page == 1 && u == 0x30 && !gx) { gx = true; t->xo = (uint16_t)o; t->xs = (uint8_t)rsize; t->xmax = lmax; t->abs = !(v & 4); t->rid = (uint8_t)rid; }
+                        else if (page == 1 && u == 0x31 && !gy) { gy = true; t->yo = (uint16_t)o; t->ys = (uint8_t)rsize; t->ymax = lmax; }
+                        else if (page == 1 && u == 0x38 && !t->ws) { t->wo = (uint16_t)o; t->ws = (uint8_t)rsize; t->wsig = lmin < 0; }
+                    }
+                }
+                off += rsize * rcount;
+            }
+            nus = 0; range = false;
+        }
+    }
+    t->ok = gx && gy && t->xs && t->ys && t->xs <= 16 && t->ys <= 16 && (!t->abs || (t->xmax > 0 && t->ymax > 0));
+    return t->ok;
+}
+static void tab_report(const tab_t *t, const uint8_t *r, int len) {
+    if (t->rid && (len < 1 || r[0] != t->rid)) return;
+    int b = 0;
+    for (int i = 0; i < 3; i++) if (t->bo[i] != 0xFFFF && hid_bits(r, len, t->bo[i], 1)) b |= 1 << i;
+    int w = 0;
+    if (t->ws) { uint32_t raw = hid_bits(r, len, t->wo, t->ws); w = t->wsig ? (t->ws == 8 ? (int8_t)raw : t->ws == 16 ? (int16_t)raw : (int)raw) : (int)raw; if (w > 8) w = 0; if (w < -8) w = 0; }
+    uint32_t x = hid_bits(r, len, t->xo, t->xs), y = hid_bits(r, len, t->yo, t->ys);
+    if (t->abs) {
+        if ((int32_t)x > t->xmax) x = (uint32_t)t->xmax;
+        if ((int32_t)y > t->ymax) y = (uint32_t)t->ymax;
+        mouse_abs((int)((uint64_t)x * (uint64_t)(fb.width - 1) / (uint64_t)t->xmax), (int)((uint64_t)y * (uint64_t)(fb.height - 1) / (uint64_t)t->ymax), b, -w);
+    } else {
+        int dx = t->xs == 8 ? (int8_t)x : (int16_t)x, dy = t->ys == 8 ? (int8_t)y : (int16_t)y;
+        mouse_move(dx, dy, b, -w);
+    }
+}
 static void hid_report(udev_t *d, hep_t *e, int len) {
     (void)d;
     const uint8_t *r = e->buf;
     if (!fb.width) return;                                                  /* screen not up yet (early USB storage probe) */
     if (e->kind == 1 && len >= 8) kbd_report(r);
+    else if (e->kind == 5) tab_report(&e->tab, r, len);
     else if (e->kind == 2 && len >= 3) mouse_move((int8_t)r[1], (int8_t)r[2], r[0] & 7, len >= 4 ? -(int8_t)r[3] : 0);
 }
 
@@ -208,11 +282,12 @@ static void setup_hid(udev_t *d) {
     if (total > 255) total = 255;
     if (total > 9 && !ctrl(d, 0x80, 6, 0x0200, 0, (uint16_t)total)) { slog("get full config failed"); return; }
     uint8_t cfg[256]; memcpy(cfg, b, (size_t)total);
-    int kind = 0, iface = 0, msc = 0; d->nep = 0;
+    int kind = 0, iface = 0, msc = 0, cls3 = 0, hidlen = 0; d->nep = 0;
     for (int i = 0; i + 2 <= total;) {
         int l = cfg[i];
         if (l < 2 || i + l > total) break;
-        if (cfg[i + 1] == 4 && l >= 9) { msc = cfg[i + 5] == 8 && cfg[i + 6] == 6 && cfg[i + 7] == 0x50; kind = (cfg[i + 5] == 3 && cfg[i + 6] == 1 && (cfg[i + 7] == 1 || cfg[i + 7] == 2)) ? cfg[i + 7] : 0; iface = cfg[i + 2]; }
+        if (cfg[i + 1] == 4 && l >= 9) { msc = cfg[i + 5] == 8 && cfg[i + 6] == 6 && cfg[i + 7] == 0x50; kind = (cfg[i + 5] == 3 && cfg[i + 6] == 1 && (cfg[i + 7] == 1 || cfg[i + 7] == 2)) ? cfg[i + 7] : 0; iface = cfg[i + 2]; cls3 = cfg[i + 5] == 3; hidlen = 0; }
+        else if (cfg[i + 1] == 0x21 && l >= 9 && cfg[i + 6] == 0x22) hidlen = cfg[i + 7] | (cfg[i + 8] << 8);
         else if (cfg[i + 1] == 5 && l >= 7 && kind && d->nep < MAXEP && (cfg[i + 3] & 3) == 3 && (cfg[i + 2] & 0x80)) {
             hep_t *e = &d->ep[d->nep];
             e->kind = (uint8_t)kind; e->dci = (uint8_t)((cfg[i + 2] & 15) * 2 + 1); e->mps = cfg[i + 4] | ((cfg[i + 5] & 7) << 8);
@@ -222,6 +297,23 @@ static void setup_hid(udev_t *d) {
             else e->ring.enq = iv > 0 ? iv - 1 : 0;
             e->iface = (uint8_t)iface;
             d->nep++; kind = 0;
+        }
+        else if (cfg[i + 1] == 5 && l >= 7 && !kind && cls3 && hidlen > 0 && !msc && d->nep < MAXEP && (cfg[i + 3] & 3) == 3 && (cfg[i + 2] & 0x80)) {
+            /* HID interface without boot protocol: a tablet (absolute pointer) or a mouse that only speaks report protocol. Read its report descriptor. */
+            static uint8_t rd[512];
+            int rl = hidlen > 512 ? 512 : hidlen;
+            hep_t *e = &d->ep[d->nep];
+            if (ctrl(d, 0x81, 6, 0x2200, (uint16_t)iface, (uint16_t)rl)) {
+                memcpy(rd, d->cbuf, (size_t)rl);
+                if (hid_parse_pointer(rd, rl, &e->tab)) {
+                    e->kind = 5; e->dci = (uint8_t)((cfg[i + 2] & 15) * 2 + 1); e->mps = cfg[i + 4] | ((cfg[i + 5] & 7) << 8);
+                    e->valid = 1; e->iface = (uint8_t)iface;
+                    int iv = cfg[i + 6];
+                    if (d->speed <= 2) { int ms8 = iv * 8, x = 3; while ((1 << x) < ms8 && x < 10) x++; e->ring.enq = x; }
+                    else e->ring.enq = iv > 0 ? iv - 1 : 0;
+                    d->nep++;
+                }
+            }
         }
         else if (cfg[i + 1] == 5 && l >= 7 && msc && d->nep < MAXEP && (cfg[i + 3] & 3) == 2) {           /* bulk endpoint of a mass-storage interface */
             hep_t *e = &d->ep[d->nep];
@@ -244,6 +336,7 @@ static void setup_hid(udev_t *d) {
         trb_t *rb = page_alloc(); uint8_t *buf = page_alloc();
         if (!rb || !buf) { e->valid = 0; continue; }
         ring_init(&e->ring, rb); e->buf = buf; e->bphys = phys_of(buf);
+        e->rlen = e->kind == 5 ? (e->mps < 8 ? 8 : e->mps > 64 ? 64 : e->mps) : 8;
         e->ring.cycle = 1;
         uint32_t *ec = ctx_at(d->inctx, 1 + e->dci);
         ec[0] = (uint32_t)ex << 16;
@@ -269,11 +362,12 @@ static void setup_hid(udev_t *d) {
     }
     for (int i = 0; i < d->nep; i++) {
         hep_t *e = &d->ep[i]; if (!e->valid) continue;
-        ring_put(&e->ring, (uint32_t)e->bphys, (uint32_t)(e->bphys >> 32), 8, (1u << 10) | (1u << 5) | (1u << 2));
+        ring_put(&e->ring, (uint32_t)e->bphys, (uint32_t)(e->bphys >> 32), (uint32_t)e->rlen, (1u << 10) | (1u << 5) | (1u << 2));
         db[d->slot] = e->dci;
-        char m[64]; ksnprintf(m, sizeof m, "HID %s ready (slot %d, ep %d)", e->kind == 1 ? "keyboard" : "mouse", d->slot, e->dci);
+        char m[64]; ksnprintf(m, sizeof m, "HID %s ready (slot %d, ep %d)", e->kind == 1 ? "keyboard" : e->kind == 5 ? (e->tab.abs ? "tablet" : "mouse") : "mouse", d->slot, e->dci);
         slog(m);
-        int l = (int)kstrlen(info); ksnprintf(info + l, sizeof info - (size_t)l, "%s on port %d\n", e->kind == 1 ? "keyboard" : "mouse", d->port + 1);
+        if (e->kind == 5) { char m2[120]; ksnprintf(m2, sizeof m2, "  pointer report: abs %d rid %d x@%d/%d max %d y@%d/%d max %d btn@%d wheel@%d/%d len %d", e->tab.abs, e->tab.rid, e->tab.xo, e->tab.xs, e->tab.xmax, e->tab.yo, e->tab.ys, e->tab.ymax, e->tab.bo[0], e->tab.wo, e->tab.ws, e->rlen); slog(m2); }
+        int l = (int)kstrlen(info); ksnprintf(info + l, sizeof info - (size_t)l, "%s on port %d\n", e->kind == 1 ? "keyboard" : e->kind == 5 ? (e->tab.abs ? "tablet" : "mouse") : "mouse", d->port + 1);
     }
 }
 

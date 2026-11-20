@@ -150,6 +150,20 @@ void mouse_move(int dx, int dy, int buttons, int wheel) {
     irq_restore(fl);
 }
 
+void mouse_abs(int x, int y, int buttons, int wheel) {
+    uint64_t fl = irq_save();
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x >= (int)fb.width)  x = (int)fb.width  - 1;
+    if (y >= (int)fb.height) y = (int)fb.height - 1;
+    st_usb++;
+    mouse.x = x; mouse.y = y;
+    mouse.left = buttons & 1; mouse.right = buttons & 2; mouse.middle = buttons & 4;
+    mouse.moved = true;
+    mq_push(x, y, buttons & 7, wheel);
+    irq_restore(fl);
+}
+
 /* called from irq12_stub in cpu.asm.
  * The bytes of one packet arrive within a millisecond or two. If the next byte comes much later, a byte was lost (a VM that delays the interrupt overwrites
  * the one-byte output buffer), so the half packet is dropped; otherwise the whole stream stays shifted and the pointer jumps around. */

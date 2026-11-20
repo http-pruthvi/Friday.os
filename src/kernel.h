@@ -370,6 +370,7 @@ bool kbd_ctrl_down(void);
 
 void kbd_inject(uint16_t key);       /* USB keyboard: queue one key (same codes as kbd_get) */
 void kbd_set_mods(bool shift, bool ctrl);
+void mouse_abs(int x, int y, int buttons, int wheel_down);          /* USB tablet: absolute position in screen pixels */
 void mouse_move(int dx, int dy_down, int buttons, int wheel_down);   /* USB mouse: relative move (dy + = down), buttons bit0 left, wheel + = scroll down */
 
 /* ---- USB xHCI keyboard/mouse (xhci.c) ---- */
