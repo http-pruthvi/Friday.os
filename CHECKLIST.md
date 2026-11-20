@@ -54,7 +54,7 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | AC97 audio | [x] | Q (wav capture) | |
 | Intel HDA audio | [~] | Q | real Realtek codecs untested |
 | Framebuffer (diff flip) | [x] | Q | no GPU acceleration |
-| USB xHCI (USB keyboard/mouse) | [~] | Q | root-port HID boot keyboard + mouse work in QEMU (no PS/2). No hubs, no hot-plug, no USB storage, no tablet. NOT tried on real HW/VirtualBox |
+| USB xHCI (USB keyboard/mouse) | [~] | Q | root-port HID boot keyboard + mouse work in QEMU (no PS/2). USB tablet (absolute pointer) via HID report descriptor since 2026-11-20 (QEMU only). No hubs, no hot-plug. NOT tried on real HW/VirtualBox |
 | ACPI (battery, power, sleep) | [~] | Q | S5 shutdown (FADT + DSDT _S5), SCI enable via SMI, ACPI reset register reboot done. Battery, sleep (S3), lid/power button NOT done (need an AML interpreter / EC driver) |
 | Wi-Fi, Bluetooth | [ ] | - | |
 | Touchpad, touchscreen | [ ] | - | |
@@ -170,6 +170,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-11-20 - USB tablet (absolute pointer) + report-protocol mouse in the xHCI driver
+- Done: for a HID interface that is not a boot keyboard/mouse (class 3, subclass 0) the driver now reads the HID report descriptor (small parser: X, Y, wheel, 3 buttons, absolute or relative, report id) and, if it describes a pointer, polls the interrupt endpoint and feeds it to the same mouse queue (`mouse_abs()` for tablets: value scaled to the screen; relative values go through `mouse_move`). Before, a USB Tablet (the VirtualBox default when "USB Tablet" is chosen) either gave garbage deltas or no motion. `usb` / bootlog show "tablet" and the parsed report layout. Boot keyboard/mouse path unchanged; other class-3 interfaces (media keys etc.) are read but ignored if they are not pointers.
+- Verified (QEMU, `-machine q35,i8042=off -device qemu-xhci -device usb-tablet`, no PS/2): log shows "HID tablet ready" with layout abs, x 16 bit max 32767, y 16 bit, 3 buttons, wheel 8 bit; QMP absolute move (24576,16384) puts the pointer at pixel (960,400), (4096,30000) at (160,732); a click on "Start" in the setup wizard advances to the next page.
+- NOT verified: VirtualBox (its tablet descriptor is parsed by the same code, but I never saw it); wheel on a tablet; multi-touch / digitizer-page tablets (Usage Page 0x0D), devices behind hubs, more than 2 endpoints per device (MAXEP 2), a tablet whose report id is non-zero (code written, untested).
 ### 2026-11-20 - Guard pages under kernel stacks; PS/2 mouse hardening + `mouse` command
 - Guard pages: every kernel thread stack now has an unmapped page below it (block = 1 guard + 4 stack pages; `vmm_guard_page` splits the 1 GiB / 2 MiB direct-map page and clears Present, shared by all address spaces; remapped when the thread is reaped). Touching it faults at once; the exception handler (vector 14, or 8 through IST1) recognises the address (`sched_guard_hit`) and the panic screen says "Kernel stack overflow in thread N (name)" with "[guard page hit]". The canary stays as second layer (message now "Kernel stack canary overwritten in thread ..."); new `crash canary`. VERIFIED (QEMU): make test 39/39, panic case now covers df, pf, stack (guard), canary.
 - NOT done: boot thread (0) has no guard page or canary; a stack overflow in an interrupt/IST stack is not covered.
