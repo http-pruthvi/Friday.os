@@ -6,6 +6,7 @@ extern const uint8_t font8x16[95][16];
 
 extern char __ktext_start[], __ktext_end[];
 static int px, py;
+const char *panic_note;                  /* set by exception_handler for a kernel stack overflow (guard page hit) */
 uint64_t pf_rbp;                           /* set by exception_handler: rbp of the code that faulted */
 static uint64_t panic_rbp;                 /* frame pointer to start the backtrace from (set by the caller) */
 static char rep[4096]; static int rn;      /* crash report text: no heap, it may be what broke */
@@ -137,7 +138,11 @@ __attribute__((noreturn)) void panic_exc(uint64_t vec, uint64_t err, uint64_t ri
     ksnprintf(m, sizeof m, "KERNEL PANIC: %s (vector %d) err=0x%lx rip=0x%lx rsp=0x%lx cr2=0x%lx\n", exc_name(vec), (int)vec,
               (unsigned long)err, (unsigned long)rip, (unsigned long)rsp, (unsigned long)cr2);
     serial_puts(m);
-    screen(exc_name(vec), "A CPU exception happened inside the kernel.", true, vec, err, rip, cs, rfl, rsp, cr2);
+    if (panic_note) {
+        ksnprintf(m, sizeof m, "%s [guard page hit]\n", panic_note);
+        serial_puts(m);
+    }
+    screen(exc_name(vec), panic_note ? panic_note : "A CPU exception happened inside the kernel.", true, vec, err, rip, cs, rfl, rsp, cr2);
 }
 
 __attribute__((noreturn)) void kpanic(const char *msg) {

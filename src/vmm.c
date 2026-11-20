@@ -38,6 +38,38 @@ void vmm_init(void) {
 
 uint64_t vmm_kernel_cr3(void) { return kernel_cr3; }
 
+/* Guard pages: the PTE of one 4 KiB page of the kernel direct map (HHDM). The boot tables use 1 GiB / 2 MiB pages there, so such a page is first split into
+ * 512 smaller ones (the new table is shared by every address space, because they copy only the top-level kernel entries). */
+static uint64_t alloc_table(void);
+static uint64_t *kernel_pte(uint64_t va) {
+    uint64_t *t = p2v(kernel_cr3);
+    for (int l = 0; l < 3; l++) {
+        uint64_t *ep = &t[(va >> (39 - 9 * l)) & 511];
+        uint64_t e = *ep;
+        if (!(e & PTE_P)) return 0;
+        if (l > 0 && (e & PTE_PS)) {
+            uint64_t n = alloc_table();
+            if (!n) return 0;
+            uint64_t *nt = p2v(n);
+            uint64_t span = l == 1 ? (1ULL << 30) : (1ULL << 21), step = l == 1 ? (1ULL << 21) : 4096;
+            uint64_t base = e & ADDR_MASK & ~(span - 1), fl = e & ~ADDR_MASK;
+            if (l == 2) fl &= ~PTE_PS;
+            for (int i = 0; i < 512; i++) nt[i] = (base + (uint64_t)i * step) | fl;
+            *ep = n | PTE_P | PTE_W;
+            e = *ep;
+        }
+        t = p2v(e & ADDR_MASK);
+    }
+    return &t[(va >> 12) & 511];
+}
+bool vmm_guard_page(void *va, bool on) {                 /* on: make the page inaccessible (any touch faults); off: map it again */
+    uint64_t *p = kernel_pte((uint64_t)va);
+    if (!p) return false;
+    if (on) *p &= ~PTE_P; else *p |= PTE_P;
+    __asm__ volatile ("invlpg (%0)" :: "r"(va) : "memory");
+    return true;
+}
+
 static uint64_t alloc_table(void) {
     void *p = pmm_alloc_contig(1);
     if (!p) return 0;

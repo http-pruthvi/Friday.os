@@ -35,9 +35,17 @@ bool mouse_pop(mouse_event_t *e) {
     return ok;
 }
 
+static int     packet_len = 3;                   /* 4 when the wheel (IntelliMouse) is enabled */
+/* counters (Terminal `mouse`): a rising "resync" or "timeout" number means PS/2 bytes are being lost (slow interrupts in a VM) */
+static uint32_t st_pkts, st_resync, st_timeout, st_ovf, st_usb, st_jump;
+static uint64_t last_byte_tick;
+void mouse_stats(char *out, size_t n) {
+    ksnprintf(out, n, "PS/2 packets %u (%d-byte), bad first byte %u, timeouts %u, overflow drops %u, jumps filtered %u; USB reports %u; pos %d,%d\n",
+              st_pkts, packet_len, st_resync, st_timeout, st_ovf, st_jump, st_usb, mouse.x, mouse.y);
+}
+
 static uint8_t packet[4];
 static int     packet_idx;
-static int     packet_len = 3;                   /* 4 when the wheel (IntelliMouse) is enabled */
 
 static bool wait_write(void) {
     for (int i = 0; i < 100000; i++)
@@ -98,7 +106,7 @@ bool mouse_init(void) {
 
 static void handle_packet(void) {
     uint8_t b0 = packet[0];
-    if (b0 & 0xC0) return;            /* x/y overflow: drop */
+    if (b0 & 0xC0) { st_ovf++; return; }            /* x/y overflow: drop */
 
     int dx = (int)packet[1] - ((b0 & 0x10) ? 256 : 0);
     int dy = (int)packet[2] - ((b0 & 0x20) ? 256 : 0);
@@ -108,6 +116,8 @@ static void handle_packet(void) {
         dz = (z & 0x08) ? (int)z - 16 : (int)z;
     }
 
+    if (dx > 127 || dx < -127 || dy > 127 || dy < -127) { st_jump++; return; }    /* -128 only comes from a misaligned packet */
+    st_pkts++;
     int nx = mouse.x + dx;
     int ny = mouse.y - dy;            /* PS/2 y grows upward */
     if (nx < 0) nx = 0;
@@ -132,6 +142,7 @@ void mouse_move(int dx, int dy, int buttons, int wheel) {
     if (ny < 0) ny = 0;
     if (nx >= (int)fb.width)  nx = (int)fb.width  - 1;
     if (ny >= (int)fb.height) ny = (int)fb.height - 1;
+    st_usb++;
     mouse.x = nx; mouse.y = ny;
     mouse.left = buttons & 1; mouse.right = buttons & 2; mouse.middle = buttons & 4;
     mouse.moved = true;
@@ -139,14 +150,18 @@ void mouse_move(int dx, int dy, int buttons, int wheel) {
     irq_restore(fl);
 }
 
-/* called from irq12_stub in cpu.asm */
+/* called from irq12_stub in cpu.asm.
+ * The bytes of one packet arrive within a millisecond or two. If the next byte comes much later, a byte was lost (a VM that delays the interrupt overwrites
+ * the one-byte output buffer), so the half packet is dropped; otherwise the whole stream stays shifted and the pointer jumps around. */
 void mouse_irq_c(void) {
     uint8_t status = inb(PS2_STATUS);
-    while ((status & 0x01) && (status & 0x20)) {   /* data present, from aux */
+    for (int guard = 0; guard < 32 && (status & 0x01) && (status & 0x20); guard++) {   /* data present, from aux */
         uint8_t d = inb(PS2_DATA);
 
-        if (packet_idx == 0 && !(d & 0x08)) {
-            /* out of sync: first byte must have bit 3 set */
+        if (packet_idx > 0 && ticks - last_byte_tick >= 3) { packet_idx = 0; st_timeout++; }
+        last_byte_tick = ticks;
+        if (packet_idx == 0 && ((d & 0x08) == 0 || d == 0xFA || d == 0xAA)) {
+            st_resync++;                  /* out of sync: the first byte must have bit 3 set (ACK / self-test bytes are not packets) */
         } else {
             packet[packet_idx++] = d;
             if (packet_idx == packet_len) {
