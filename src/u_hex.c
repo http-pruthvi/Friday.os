@@ -175,10 +175,16 @@ static void draw_hex_view(window_t *w, int cx, int cy) {
               s->current_file[0] ? s->current_file : "No file opened", s->file_size);
     gfx_text(&font_ub, hex_x + 12, hex_y + 10, file_hdr, COL_INK);
 
-    /* Column Headers */
+    /* Column Headers (aligned per column without overlapping ASCII) */
     int col_y = hex_y + 32;
     gfx_text(&font_sm, hex_x + 12, col_y, "OFFSET", 0x0064748B);
-    gfx_text(&font_sm, hex_x + 85, col_y, "00 01 02 03  04 05 06 07  08 09 0A 0B  0C 0D 0E 0F", 0x0064748B);
+    for (int b = 0; b < BYTES_PER_ROW; b++) {
+        int group_extra = (b / 4) * 4;
+        int bx = hex_x + 85 + b * 13 + group_extra;
+        char bh[4];
+        fmt_hex_n(bh, b, 2);
+        gfx_text(&font_sm, bx, col_y, bh, 0x0064748B);
+    }
     gfx_text(&font_sm, hex_x + 300, col_y, "ASCII", 0x0064748B);
 
     gfx_line(hex_x + 10, col_y + 15, hex_x + hex_w - 10, col_y + 15, 0x00E2E8F0, 1);
