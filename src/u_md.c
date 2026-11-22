@@ -67,7 +67,7 @@ static uint32_t get_notes_cluster(void) {
     fs_dirent_t notes_ent;
     if (!fs_find(u_ent.cluster, "NOTES", &notes_ent)) {
         fs_mkdir(u_ent.cluster, "NOTES");
-        if (!fs_find(u_ent.cluster, "NOTES", &notes_ent)) return 0;
+        if (!fs_find(u_ent.cluster, "NOTES", &notes_ent)) return u_ent.cluster;
     }
     return notes_ent.cluster;
 }

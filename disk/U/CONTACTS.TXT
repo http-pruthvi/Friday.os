@@ -1,0 +1,4 @@
+Pruthvi (Lead Dev)|+91 98765 43210|pruthvi@friday.os|Core Team
+Claude (AI Architect)|+1 415 555 0199|claude@anthropic.com|Core Team
+Linus Torvalds|+1 503 555 0123|torvalds@kernel.org|VIP
+College Lab|+91 80 2345 6789|ece_lab@univ.edu|College
