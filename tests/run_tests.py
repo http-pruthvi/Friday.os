@@ -321,7 +321,7 @@ def test_idle(vm):
 def test_panics(_vm):
     """crash df (unusable stack -> double fault on its own IST stack) and crash pf must end in the panic screen text on the serial port, not in a silent reboot; each needs a fresh VM"""
     problems = []
-    for cmd, want in [("crash df", "KERNEL PANIC: Double fault (vector 8)"), ("crash pf", "KERNEL PANIC: Page fault (vector 14)"), ("crash stack", "[guard page hit]"), ("crash canary", "Kernel stack canary overwritten in thread")]:
+    for cmd, want in [("crash df", "KERNEL PANIC: Double fault (vector 8)"), ("crash pf", "KERNEL PANIC: Page fault (vector 14)"), ("crash stack", "[guard page hit]"), ("crash bstack", "[guard page hit]"), ("crash canary", "Kernel stack canary overwritten in thread")]:
         tmp = tempfile.mkdtemp(prefix="friday-panic-")
         v = Vm(tmp)
         try:

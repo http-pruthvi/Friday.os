@@ -272,6 +272,7 @@ typedef struct {
 } thread_info_t;
 
 void sched_init(void);
+void sched_boot_stack(void (*fn)(void));   /* run fn on a new guarded 128 KiB boot stack (does not return) */
 void schedule(void);
 void schedule_tick(void);       /* timer interrupt only */
 int  sched_spawn(const char *name, void (*fn)(void *), void *arg,

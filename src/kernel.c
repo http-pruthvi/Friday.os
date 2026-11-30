@@ -206,6 +206,8 @@ int cpu_idle_pct(void) {
     return last;
 }
 
+static void kmain_rest(void);
+
 void kmain(void) {
     serial_init();
     serial_puts("Friday OS 0.5: booting (x86_64)\n");
@@ -223,6 +225,10 @@ void kmain(void) {
     vmm_init();
     if (rsdp_request.response) acpi_init((uint64_t)rsdp_request.response->address);
     sched_init();
+    sched_boot_stack(kmain_rest);      /* from here on the boot thread has a guard page and a canary; kmain_rest never returns */
+}
+
+static void kmain_rest(void) {
     linux_init();
     if (storage_init()) serial_puts("storage ready\n");
     else                           serial_puts("no usable disk/filesystem (Files app will be empty)\n");

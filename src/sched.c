@@ -64,6 +64,7 @@ size_t console_copy(char *dst, size_t max) {
 }
 
 /* ---------------- scheduler ---------------- */
+#define STACK_MAGIC 0x5AFE57AC4BADC0DEULL
 void sched_init(void) {
     memset(threads, 0, sizeof threads);
     threads[0].state = T_READY;
@@ -71,6 +72,21 @@ void sched_init(void) {
     threads[0].id = 0;
     kstrcpy_n(threads[0].name, "kernel", sizeof threads[0].name);
     current = &threads[0];
+}
+
+/* The boot thread (0) starts on the small stack the bootloader gave us, with nothing below it that we control. Move it to a stack of our own (128 KiB) with a
+ * guard page below it and the canary on top of the guard, so an overflow of the Terminal / GUI thread is caught like any other thread. Called once, before the
+ * timer runs; `fn` continues the boot and never returns. If no memory is found we just keep the old stack. */
+#define BOOT_STACK_PAGES 32
+void sched_boot_stack(void (*fn)(void)) {
+    uint8_t *block = pmm_alloc_contig(BOOT_STACK_PAGES + 1);
+    if (!block || !vmm_guard_page(block, true)) { fn(); return; }
+    uint8_t *stack = block + 4096;
+    for (int i = 0; i < 4; i++) ((uint64_t *)stack)[i] = STACK_MAGIC;
+    threads[0].kstack = stack;
+    threads[0].kstack_top = (uint64_t)stack + BOOT_STACK_PAGES * 4096ULL;
+    __asm__ volatile ("mov %0, %%rsp\n\txor %%ebp, %%ebp\n\tcall *%1\n\t" : : "r"(threads[0].kstack_top), "r"(fn) : "memory");
+    for (;;) __asm__ volatile ("hlt");
 }
 
 static void reap(thread_t *t) {
@@ -96,8 +112,7 @@ static inline uint64_t vrun_step(const thread_t *t) { return t->pri > 0 ? 1 : t-
 
 /* Stack overflow detection, two layers. 1) Every kernel stack has an unmapped guard page just below it (sched_spawn): the first byte written below the stack
  * faults at once and the exception handler names the thread (sched_guard_hit). 2) The lowest 32 bytes of the stack hold a magic value (canary) that the scheduler
- * checks on every tick and yield; it catches a stack that was clobbered without leaving the stack. The boot thread (0) has neither. */
-#define STACK_MAGIC 0x5AFE57AC4BADC0DEULL
+ * checks on every tick and yield; it catches a stack that was clobbered without leaving the stack. The boot thread (0) gets both through sched_boot_stack(). */
 static void stack_check(const thread_t *t) {
     if (!t->kstack) return;
     const uint64_t *c = t->kstack;
@@ -108,7 +123,7 @@ static void stack_check(const thread_t *t) {
 }
 
 bool sched_guard_hit(uint64_t addr, int *id, const char **name) {
-    for (int i = 1; i < MAX_THREADS; i++) {
+    for (int i = 0; i < MAX_THREADS; i++) {
         const thread_t *t = &threads[i];
         if (t->state == T_UNUSED || !t->kstack) continue;
         uint64_t lo = (uint64_t)t->kstack - 4096;
