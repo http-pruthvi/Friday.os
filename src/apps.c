@@ -105,6 +105,7 @@ static void job_kill(term_t *t, const char *a) {
 
 static void __attribute__((noinline)) stack_hog_rec(int d) { volatile char pad[480]; for (int i = 0; i < 480; i += 8) pad[i] = (char)d; if (d < 34) stack_hog_rec(d + 1); pad[0] = pad[0]; }
 static void stack_hog(void *arg) { (void)arg; stack_hog_rec(0); for (;;) schedule(); }         /* 34 x ~500 bytes is just over 16 KiB: the first write below the stack hits the guard page */
+static void __attribute__((noinline)) boot_hog_rec(int d) { volatile char pad[480]; for (int i = 0; i < 480; i += 8) pad[i] = (char)d; if (d < 300) boot_hog_rec(d + 1); pad[0] = pad[0]; }   /* 300 x ~500 bytes > 128 KiB */
 static void canary_hog(void *arg) { (void)arg; sched_smash_canary(); for (;;) schedule(); }        /* overwrites its own canary; the scheduler notices at the next switch */
 static void job_list(term_t *t) {
     bool any = false;
@@ -166,6 +167,7 @@ static void t_exec(term_t *t) {
         else if (!kstrcmp(k, "pf")) { volatile uint64_t *bad = (volatile uint64_t *)0xFFFF900000000000ULL; *bad = 1; }
         else if (!kstrcmp(k, "df")) __asm__ volatile ("mov $0x10, %%rsp; ud2" ::: "memory");         /* unusable stack: the CPU cannot deliver #UD, so it raises a double fault */
         else if (!kstrcmp(k, "canary")) sched_spawn("canaryhog", canary_hog, 0, 0, 0, 0, false);
+        else if (!kstrcmp(k, "bstack")) boot_hog_rec(0);                                                        /* recurses on the boot thread itself until its 128 KiB stack is used up */
         else if (!kstrcmp(k, "stack")) sched_spawn("stackhog", stack_hog, 0, 0, 0, 0, false);                  /* a kernel thread that recurses until its 16 KiB stack is used up */
         else if (!kstrcmp(k, "div")) __asm__ volatile ("xor %%ecx, %%ecx; mov $1, %%eax; xor %%edx, %%edx; div %%ecx" ::: "eax", "ecx", "edx");
         else __asm__ volatile ("ud2");
@@ -280,7 +282,7 @@ static void t_exec(term_t *t) {
     } else if (!kstrcmp(c, "help")) {
         t_puts(t, "Commands:\n");
         t_puts(t, "  cache     block cache statistics\n");
-        t_puts(t, "  mouse                   mouse driver counters (lost PS/2 bytes, resyncs)\n  crash [ud|pf|df|stack|canary|div|msg]   test the panic screen (stops the OS!); there press S to save /CRASH.TXT\n");
+        t_puts(t, "  mouse                   mouse driver counters (lost PS/2 bytes, resyncs)\n  crash [ud|pf|df|stack|bstack|canary|div|msg]   test the panic screen (stops the OS!); there press S to save /CRASH.TXT\n");
         t_puts(t, "  crashlog [full|clear]   show the saved crash report with function names;  ksym 0xADDR   name an address\n");
         t_puts(t, "  acpi                what the ACPI tables say: CPUs, APICs, HPET\n");
         t_puts(t, "  dls|dcat|dcp N ...  look at another disk read-only (list with: disks)\n");
