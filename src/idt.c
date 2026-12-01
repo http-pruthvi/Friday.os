@@ -14,6 +14,8 @@ struct __attribute__((packed)) tss {
 };
 
 static struct tss tss;
+static uint8_t nmi_stack[8192] __attribute__((aligned(16)));          /* IST2: NMI (a hardware error report) can arrive on any stack, also a broken one */
+static uint8_t mce_stack[8192] __attribute__((aligned(16)));          /* IST3: machine check */
 static uint8_t df_stack[16384] __attribute__((aligned(16)));          /* IST1: private stack for the double fault handler, so a broken kernel stack still gives a panic screen instead of a triple fault (reboot) */
 
 /* 0x00 null | 0x08 kernel code | 0x10 kernel data | 0x18 user data | 0x20 user code | 0x28 TSS (2 slots) */
@@ -35,6 +37,8 @@ void gdt_init(void) {
     uint64_t base = (uint64_t)&tss, limit = sizeof(tss) - 1;
     tss.iopb = sizeof(tss);
     tss.ist[0] = (uint64_t)df_stack + sizeof df_stack;
+    tss.ist[1] = (uint64_t)nmi_stack + sizeof nmi_stack;
+    tss.ist[2] = (uint64_t)mce_stack + sizeof mce_stack;
     gdt[5] = (limit & 0xFFFF) | ((base & 0xFFFFFF) << 16) | (0x89ULL << 40) |
              (((limit >> 16) & 0xF) << 48) | (((base >> 24) & 0xFF) << 56);
     gdt[6] = base >> 32;
@@ -77,6 +81,8 @@ static void idt_set(int v, uint64_t handler, uint8_t attr) {
 void idt_init(void) {
     for (int i = 0; i < 32; i++) idt_set(i, exc_stub_table[i], 0x8E);
     idt[8].ist = 1;                             /* #DF runs on the IST1 stack */
+    idt[2].ist = 2;                             /* NMI on IST2 */
+    idt[18].ist = 3;                            /* #MC on IST3 */
     idt_set(32, (uint64_t)irq0_stub,  0x8E);    /* IRQ0  timer    (PIC remapped to 32) */
     idt_set(33, (uint64_t)irq1_stub,  0x8E);    /* IRQ1  keyboard */
     idt_set(35, (uint64_t)irq3_stub,  0x8E);    /* IRQ3  COM2: Friday voice bridge */
@@ -129,7 +135,7 @@ void exception_handler(uint64_t vector, struct exc_frame *f) {
     __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2));
     char m[128];
 
-    if ((f->cs & 3) == 3) {
+    if ((f->cs & 3) == 3 && vector != 2 && vector != 18) {     /* NMI / machine check are hardware reports, not the program's fault: they panic */
         /* a user program misbehaved: kill it, the kernel keeps running */
         int n = ksnprintf(m, sizeof m,
                           "[pid %d] killed: exception %d (err 0x%lx) rip=0x%lx addr=0x%lx\n",
