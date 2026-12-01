@@ -331,6 +331,14 @@ def test_panics(_vm):
             if not ok: problems.append(f"{cmd}: no {want!r} on the serial port")
         finally:
             v.close(); shutil.rmtree(tmp, ignore_errors=True)
+    tmp = tempfile.mkdtemp(prefix="friday-nmi-")                  # a real NMI (QEMU monitor `nmi`) must give the panic screen too (own IST stack)
+    v = Vm(tmp)
+    try:
+        v.type("serial on\n"); v.wait_for("serial mirror on", 20)
+        v.s.send(b"nmi\n"); time.sleep(0.5)
+        if not v.wait_for(re.escape("KERNEL PANIC: Non-maskable interrupt (vector 2)"), 20): problems.append("monitor `nmi`: no NMI panic text on the serial port")
+    finally:
+        v.close(); shutil.rmtree(tmp, ignore_errors=True)
     return problems
 
 FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
@@ -341,7 +349,7 @@ FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
               ("TLS verification on (private CA, RSA/ECDSA, SHA-384)", test_tls_verify),
               ("server sockets (listen/accept, 100 KB reply)", test_server_sockets),
               ("python http.server serves a file", test_python_http_server),
-              ("panic screen: crash df / pf / stack", test_panics)]
+              ("panic screen: crash df / pf / stack / bstack / canary + NMI", test_panics)]
 
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
