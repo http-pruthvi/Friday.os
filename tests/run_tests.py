@@ -67,6 +67,8 @@ class Vm:
                "-monitor", f"unix:{mon},server,nowait"]
         probe = socket.socket(); probe.bind(("127.0.0.1", 0)); self.fwd = probe.getsockname()[1]; probe.close()   # free host port forwarded to guest port 8080
         cmd[cmd.index("user,model=e1000")] = f"user,model=e1000,hostfwd=tcp::{self.fwd}-:8080"
+        self.com2 = os.path.join(tmp, "com2.sock")            # COM2 = the Friday voice bridge link (host side: tools/friday_bridge.py --unix)
+        cmd += ["-serial", f"unix:{self.com2},server,nowait"]
         self.p = subprocess.Popen(cmd)
         for _ in range(100):
             if os.path.exists(mon): break
@@ -382,6 +384,34 @@ def test_ai(vm):
         srv.shutdown()
     return problems
 
+def test_voice(vm):
+    """Voice bridge: tools/friday_bridge.py talks to the guest over COM2. 'open files' = app command; a free question goes to Friday AI (mock API) and the answer comes back to the host as speech text"""
+    import http.server, ssl, threading, json, subprocess
+    class H(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        def log_message(self, *a): pass
+        def do_POST(self):
+            req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            out = json.dumps({"choices": [{"message": {"content": "Voice answer to: " + req["messages"][-1]["content"]}}]}).encode()
+            self.send_response(200); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
+    srv = http.server.ThreadingHTTPServer(("0.0.0.0", 14466), H)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(f"{vm.pki}/rsa.pem", f"{vm.pki}/rsa.key")
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    problems = []
+    bridge = os.path.join(ROOT, "tools", "friday_bridge.py")
+    try:
+        vm.type("tlsverify on\n")
+        r = subprocess.run([sys.executable, bridge, "--unix", vm.com2, "--say", "hey Friday open the browser"], capture_output=True, text=True, timeout=30)
+        if "command (1, 10)" not in r.stdout or "ack=b'\\x06',b'\\x06'" not in r.stdout: problems.append(f"app command not acknowledged: {r.stdout.strip()[-200:]!r} {r.stderr.strip()[-100:]!r}")
+        if not vm.wait_for(r"friday: ok", 10): problems.append("guest did not log 'friday: ok'")
+        r = subprocess.run([sys.executable, bridge, "--unix", vm.com2, "--say", "why is the sky blue", "--wait", "40"], capture_output=True, text=True, timeout=60)
+        if "asked Friday AI" not in r.stdout: problems.append(f"question was not sent: {r.stdout.strip()[-200:]!r}")
+        if "Friday: Voice answer to: why is the sky blue" not in r.stdout: problems.append(f"spoken answer did not come back to the host: {r.stdout.strip()[-200:]!r} {r.stderr.strip()[-100:]!r}")
+    finally:
+        srv.shutdown()
+    return problems
+
 FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
               ("second disk: dcp copy, restore, busy refusal", test_second_disk_copy),
               ("HTTP keep-alive (connection count on the host)", test_http_keepalive),
@@ -391,6 +421,7 @@ FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
               ("server sockets (listen/accept, 100 KB reply)", test_server_sockets),
               ("python http.server serves a file", test_python_http_server),
               ("Friday AI over HTTPS (mock API, history, reply decoding)", test_ai),
+              ("voice bridge over COM2: app command + spoken question/answer", test_voice),
               ("panic screen: crash df / pf / stack / bstack / canary + NMI", test_panics)]
 
 def main():

@@ -228,7 +228,7 @@ typedef struct {
     char in[240]; int inl;
     int back;                              /* lines scrolled up from the bottom */
     int cw, ch;
-    bool waiting;
+    bool waiting, voice;                   /* voice: the pending question was spoken, so the answer is spoken back */
     line_t ln[MAXLN]; int nln;
 } ai_t;
 
@@ -303,6 +303,20 @@ static void got_reply(ai_t *a, bool ok, char *text) {
     if (app >= 0) wm_launch(app);
 }
 
+static void ask(ai_t *a, const char *q, bool voice) {
+    char line[300];
+    if (job.state == 1) { tx_add(a, K_NOTE, "Wait for the answer first..."); return; }
+    ksnprintf(line, sizeof line, "You: %s%s", voice ? "(voice) " : "", q);
+    tx_add(a, K_USER, line);
+    if (job_start(q)) { a->waiting = true; a->voice = voice; } else tx_add(a, K_ERR, job.reply[0] ? job.reply : "Busy, try again in a moment.");
+}
+
+static char vq[256]; static volatile bool vq_set;
+void ai_voice_ask(const char *q) {
+    kstrcpy_n(vq, q, sizeof vq); vq_set = true;
+    if (!wm_app_windows(APP_AI)) wm_launch(APP_AI);
+}
+
 static void submit(ai_t *a) {
     char *q = a->in;
     while (*q == ' ') q++;
@@ -326,10 +340,7 @@ static void submit(ai_t *a) {
         a->inl = 0; a->in[0] = 0;
         return;
     }
-    if (job.state == 1) { tx_add(a, K_NOTE, "Wait for the answer first..."); return; }
-    ksnprintf(line, sizeof line, "You: %s", q);
-    tx_add(a, K_USER, line);
-    if (job_start(q)) a->waiting = true; else tx_add(a, K_ERR, job.reply[0] ? job.reply : "Busy, try again in a moment.");
+    ask(a, q, false);
     a->inl = 0; a->in[0] = 0;
 }
 
@@ -388,6 +399,7 @@ static void ai_wheel(window_t *w, int dz) { ai_t *a = w->priv; a->back -= dz * 3
 
 static bool ai_poll(window_t *w) {
     ai_t *a = w->priv;
+    if (vq_set && !a->waiting && job.state != 1) { vq_set = false; ask(a, vq, true); return true; }
     if (!a->waiting) { w->animate = false; return false; }
     w->animate = true;
     if (job.state == 2 || job.state == 3) {
@@ -395,6 +407,7 @@ static bool ai_poll(window_t *w) {
         job.state = 0;
         a->waiting = false; w->animate = false;
         got_reply(a, ok, job.reply);
+        if (a->voice) { friday_say(job.reply); a->voice = false; }
         return true;
     }
     return false;
