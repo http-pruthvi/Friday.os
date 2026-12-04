@@ -29,8 +29,8 @@ static int  qlen;
 static int  hover_sig;
 
 /* dock items: 0 = launcher, 1.. = apps */
-#define NDOCK 15
-static const int dock_app[NDOCK] = { -1, APP_TERMINAL, APP_BROWSER, APP_FILES, APP_NOTEPAD, APP_WRITER, APP_SHEETS, APP_SLIDES, APP_PHOTOS, APP_PLAYER, APP_PAINT, APP_BREAKOUT, APP_TASKS, APP_SETTINGS, APP_ABOUT };
+#define NDOCK 16
+static const int dock_app[NDOCK] = { -1, APP_TERMINAL, APP_AI, APP_BROWSER, APP_FILES, APP_NOTEPAD, APP_WRITER, APP_SHEETS, APP_SLIDES, APP_PHOTOS, APP_PLAYER, APP_PAINT, APP_BREAKOUT, APP_TASKS, APP_SETTINGS, APP_ABOUT };
 static const int dock_icon_px[3] = { 36, 44, 56 };
 #define ICON   (dock_icon_px[theme.docksz < 0 || theme.docksz > 2 ? 1 : theme.docksz])
 #define GAP    10
@@ -468,6 +468,12 @@ static void draw_app_icon(int kind, int x, int y, int s) {
         gfx_line(x + s / 2 - P(7), y + P(21), x + s / 2, y + P(29), 0x00FFFFFF, 3); gfx_line(x + s / 2 + P(7), y + P(21), x + s / 2, y + P(29), 0x00FFFFFF, 3);
         gfx_rrect(x + P(10), y + P(33), P(24), 3, 1, 0x00FFFFFF, 255);
         break;
+    case APP_AI:
+        gfx_rrect_v(x, y, s, s, r, 0x00B57BFF, 0x004A2FD0, 255);
+        gfx_rrect(x + P(8), y + P(9), P(28), P(20), 6, 0x00FFFFFF, 245);
+        gfx_line(x + P(14), y + P(29), x + P(12), y + P(35), 0x00FFFFFF, 3);
+        gfx_circle(x + P(16), y + P(19), P(2) + 1, 0x004A2FD0, 255); gfx_circle(x + P(22), y + P(19), P(2) + 1, 0x004A2FD0, 255); gfx_circle(x + P(28), y + P(19), P(2) + 1, 0x004A2FD0, 255);
+        break;
     case APP_STORE: gfx_rrect_v(x, y, s, s, r, 0x0064D2FF, COL_ACC_D, 255); gfx_rrect(x + P(12), y + P(17), P(20), P(15), 3, 0x00FFFFFF, 255); gfx_line(x + P(16), y + P(17), x + P(16), y + P(12), 0x00FFFFFF, 2); gfx_line(x + P(28), y + P(17), x + P(28), y + P(12), 0x00FFFFFF, 2); gfx_line(x + P(16), y + P(12), x + P(28), y + P(12), 0x00FFFFFF, 2); break;
     default: /* about */
         gfx_rrect_v(x, y, s, s, r, 0x00A8A8AF, 0x0048484D, 255);
@@ -678,7 +684,7 @@ static void lc_pos(int i, int *x, int *y) {
     *y = LC_Y0 + (i / cols - lc_scroll) * 120;
 }
 void desk_wheel(int dz) { if (launcher_open) { lc_scroll += dz > 0 ? 1 : -1; lc_clamp(); } }
-static const int lc_order[NAPPS] = { APP_TERMINAL, APP_BROWSER, APP_FILES, APP_NOTEPAD, APP_WRITER, APP_SHEETS, APP_SLIDES, APP_CODE, APP_PHOTOS, APP_PLAYER, APP_PAINT, APP_BREAKOUT, APP_STORE, APP_TASKS, APP_SETTINGS, APP_INSTALLER, APP_ABOUT };
+static const int lc_order[NAPPS] = { APP_TERMINAL, APP_AI, APP_BROWSER, APP_FILES, APP_NOTEPAD, APP_WRITER, APP_SHEETS, APP_SLIDES, APP_CODE, APP_PHOTOS, APP_PLAYER, APP_PAINT, APP_BREAKOUT, APP_STORE, APP_TASKS, APP_SETTINGS, APP_INSTALLER, APP_ABOUT };
 
 static void draw_launcher(void) {
     gfx_blur_region(0, 0, SW, SH, 12);

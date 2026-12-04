@@ -438,7 +438,7 @@ extern const uapp_t u_apps[];
 extern const int u_napps;
 void wm_launch_user(int i);
 
-enum { APP_TERMINAL = 0, APP_PAINT, APP_ABOUT, APP_TASKS, APP_FILES, APP_NOTEPAD, APP_BREAKOUT, APP_SETTINGS, APP_PHOTOS, APP_PLAYER, APP_BROWSER, APP_STORE, APP_WRITER, APP_SHEETS, APP_SLIDES, APP_CODE, APP_INSTALLER, NAPPS };
+enum { APP_TERMINAL = 0, APP_PAINT, APP_ABOUT, APP_TASKS, APP_FILES, APP_NOTEPAD, APP_BREAKOUT, APP_SETTINGS, APP_PHOTOS, APP_PLAYER, APP_BROWSER, APP_STORE, APP_WRITER, APP_SHEETS, APP_SLIDES, APP_CODE, APP_INSTALLER, APP_AI, NAPPS };
 extern const char *app_names[NAPPS];
 
 /* ---- audio: Intel AC97 + chiptune sequencer + WAV (audio.c) ---- */
@@ -507,6 +507,7 @@ int  tls_send(const void *data, int len);
 int  tls_recv(void *buf, int max, int timeout_ms);
 void tls_close(void);
 int  http_get_ex(const char *host, uint16_t port, const char *path, char *body, int max, int *status, bool tls);
+int  http_post_json(const char *host, uint16_t port, const char *path, const char *extra, const char *json, char *body, int max, int *status, bool tls);   /* body of the reply, <0 on failure */
 extern volatile bool net_exclusive;
 void net_poll_bg(void);                                /* main-loop poll; no-op while a worker owns the stack */
 extern char http_location[160];                        /* Location header of the last 3xx response */
@@ -592,6 +593,9 @@ window_t *app_tasks(int x, int y);
 window_t *app_breakout(int x, int y);
 window_t *app_settings(int x, int y);
 window_t *app_installer(int x, int y);
+window_t *app_ai(int x, int y);                         /* Friday AI chat (ai.c) */
+bool ai_query(const char *q, char *out, int outmax);   /* one blocking request; false = out holds the error */
+void ai_forget(void);
 void setup_first_boot(void);           /* opens the Setup wizard once (until setup=1 is saved) */
 window_t *app_browser(int x, int y, const char *url);                  /* url NULL = home page */
 window_t *app_player(int x, int y, uint32_t dir, const char *name);   /* name NULL = just open */

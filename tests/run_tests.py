@@ -47,6 +47,9 @@ class Vm:
         ca = os.path.join(tmp, "CA.PEM")
         open(ca, "wb").write(open(os.path.join(ROOT, "disk", "CA.PEM"), "rb").read() + b"\n" + open(self.pki + "/ca.pem", "rb").read())
         subprocess.run(["mcopy", "-o", "-i", f"{img}@@{OFFSET}", ca, "::/CA.PEM"], check=True)
+        aicfg = os.path.join(tmp, "AI.CFG")                   # Friday AI points at the mock API of test_ai (host port 14466)
+        open(aicfg, "w").write("host=10.0.2.2\npath=/v1/chat/completions\nmodel=mock-1\nkey=testkey\nport=14466\ntls=1\n")
+        subprocess.run(["mcopy", "-o", "-i", f"{img}@@{OFFSET}", aicfg, "::/AI.CFG"], check=True)
         self.img2 = os.path.join(tmp, "disk2.img")            # second disk (bare FAT32) for the dls/dcat/dcp tests
         subprocess.run(["truncate", "-s", "64M", self.img2], check=True)
         subprocess.run(["mkfs.fat", "-F", "32", self.img2], check=True, capture_output=True)
@@ -341,6 +344,44 @@ def test_panics(_vm):
         v.close(); shutil.rmtree(tmp, ignore_errors=True)
     return problems
 
+def test_ai(vm):
+    """Friday AI: Terminal `ai` posts JSON over verified HTTPS to a mock OpenAI-style API on the host; checks auth header, request JSON, conversation history, reply decoding"""
+    import http.server, ssl, threading, json
+    seen = []
+    class H(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        def log_message(self, *a): pass
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            req = json.loads(body)
+            seen.append((self.path, self.headers.get("Authorization"), self.headers.get("Content-Type"), req))
+            last = req["messages"][-1]["content"]
+            text = f"Mock reply to: {last} (msgs={len(req['messages'])}) it\u2019s \u201cfine\u201d \u00e9 \"quoted\"\nsecond line"
+            out = json.dumps({"choices": [{"index": 0, "message": {"role": "assistant", "content": text}}]}).encode()
+            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
+    srv = http.server.ThreadingHTTPServer(("0.0.0.0", 14466), H)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(f"{vm.pki}/rsa.pem", f"{vm.pki}/rsa.key")
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    problems = []
+    try:
+        vm.type("tlsverify on\n")
+        ok, out = vm.run("ai hello there", r"second line", 60)
+        if "Mock reply to: hello there (msgs=2)" not in out: problems.append(f"first answer missing: {out.strip()[-200:]!r}")
+        if "it's \"fine\" ? \"quoted\"" not in out: problems.append(f"reply decoding wrong (unicode/escapes): {out.strip()[-200:]!r}")
+        ok, out = vm.run("ai and again", r"second line", 60)
+        if "(msgs=4)" not in out: problems.append(f"history not sent with the second question: {out.strip()[-200:]!r}")
+        if not seen: problems.append("the mock server never saw a request")
+        else:
+            path, auth, ctype, req = seen[0]
+            if path != "/v1/chat/completions": problems.append(f"wrong path {path}")
+            if auth != "Bearer testkey": problems.append(f"wrong Authorization header {auth!r}")
+            if ctype != "application/json": problems.append(f"wrong content type {ctype!r}")
+            if req.get("model") != "mock-1" or req["messages"][0]["role"] != "system": problems.append(f"bad request JSON {str(req)[:120]!r}")
+    finally:
+        srv.shutdown()
+    return problems
+
 FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
               ("second disk: dcp copy, restore, busy refusal", test_second_disk_copy),
               ("HTTP keep-alive (connection count on the host)", test_http_keepalive),
@@ -349,6 +390,7 @@ FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
               ("TLS verification on (private CA, RSA/ECDSA, SHA-384)", test_tls_verify),
               ("server sockets (listen/accept, 100 KB reply)", test_server_sockets),
               ("python http.server serves a file", test_python_http_server),
+              ("Friday AI over HTTPS (mock API, history, reply decoding)", test_ai),
               ("panic screen: crash df / pf / stack / bstack / canary + NMI", test_panics)]
 
 def main():

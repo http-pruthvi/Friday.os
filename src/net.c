@@ -634,9 +634,10 @@ static int find_hdr_end(const char *b, int n) {
 
 /* Send the request and read one response into body. Returns bytes read (>=0, raw incl. headers) or -3 on a send failure.
  * *reusable tells whether the connection can serve another request. */
-static int http_exchange(bool tls, const char *req, char *body, int max, bool *reusable) {
+static int http_exchange(bool tls, const char *req, const char *pl, int plen, char *body, int max, bool *reusable) {
     *reusable = false;
     if ((tls ? tls_send(req, (int)kstrlen(req)) : tcp_send(req, (int)kstrlen(req))) < 0) return -3;
+    if (plen > 0 && (tls ? tls_send(pl, plen) : tcp_send(pl, plen)) < 0) return -3;
     int n = 0, off = -1;
     long clen = -1; bool chunked = false, closing = false;
     for (;;) {
@@ -665,16 +666,22 @@ static int http_exchange(bool tls, const char *req, char *body, int max, bool *r
     return n;
 }
 
-int http_get_ex(const char *host, uint16_t port, const char *path, char *body, int max, int *status, bool tls) {
+/* One request/response. GET reuses the keep-alive connection; POST (payload != NULL) always opens a fresh one, so a retry can never send the
+ * same POST twice. extra = extra header lines, each ending in \r\n (e.g. Authorization). */
+static int http_req(const char *host, uint16_t port, const char *path, const char *extra, const char *payload, int plen, char *body, int max, int *status, bool tls) {
     uint32_t ip;
     *status = 0; http_location[0] = 0;
-    char req[400];
-    ksnprintf(req, sizeof req, "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: FridayOS/0.5\r\nAccept: text/html,*/*\r\nConnection: keep-alive\r\n\r\n", path, host);
-    bool reuse = ka.open && ka.tls == tls && ka.port == port && !kstrcmp(ka.host, host) && ticks - ka.last < 1000 && tcp_busy();
+    char req[700];
+    if (payload)
+        ksnprintf(req, sizeof req, "POST %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: FridayOS/0.5\r\nAccept: application/json\r\nContent-Type: application/json\r\nContent-Length: %d\r\n%sConnection: close\r\n\r\n", path, host, plen, extra ? extra : "");
+    else
+        ksnprintf(req, sizeof req, "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: FridayOS/0.5\r\nAccept: text/html,*/*\r\nConnection: keep-alive\r\n\r\n", path, host);
+    bool reuse = !payload && ka.open && ka.tls == tls && ka.port == port && !kstrcmp(ka.host, host) && ticks - ka.last < 1000 && tcp_busy();
+    if (payload) ka_drop();
     if (!reuse) ka_drop();
     int n = -3; bool keep = false;
     if (reuse) {                                                     /* a stale connection (server timed out) shows up as an empty or failed exchange */
-        n = http_exchange(tls, req, body, max, &keep);
+        n = http_exchange(tls, req, payload, plen, body, max, &keep);
         if (n <= 0) { ka_drop(); n = -3; reuse = false; } else http_keepalive_reused++;
     }
     if (!reuse) {
@@ -682,7 +689,7 @@ int http_get_ex(const char *host, uint16_t port, const char *path, char *body, i
         if (!tcp_connect(ip, port, 4000)) return -2;
         if (tls && !tls_connect(host, 8000)) { tcp_close(); return -5; }
         ka.open = true; ka.tls = tls; ka.port = port; ka.last = ticks; kstrcpy_n(ka.host, host, sizeof ka.host);
-        n = http_exchange(tls, req, body, max, &keep);
+        n = http_exchange(tls, req, payload, plen, body, max, &keep);
         if (n == -3) { ka_drop(); return -3; }
     }
     if (keep) ka.last = ticks; else ka_drop();
@@ -716,6 +723,13 @@ int http_get_ex(const char *host, uint16_t port, const char *path, char *body, i
     }
     body[n] = 0;
     return n;
+}
+
+int http_get_ex(const char *host, uint16_t port, const char *path, char *body, int max, int *status, bool tls) {
+    return http_req(host, port, path, 0, 0, 0, body, max, status, tls);
+}
+int http_post_json(const char *host, uint16_t port, const char *path, const char *extra, const char *json, char *body, int max, int *status, bool tls) {
+    return http_req(host, port, path, extra, json, (int)kstrlen(json), body, max, status, tls);
 }
 
 /* ---------------------------------------------------------------- rx path */
