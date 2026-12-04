@@ -300,7 +300,7 @@ static void t_exec(term_t *t) {
         t_puts(t, "  open APP  open paint|files|notepad|tasks\n");
         t_puts(t, "  reboot    restart the machine\n");
         t_puts(t, "  shutdown  power off\n");
-        t_puts(t, "  ip|ping|dns|wget|nslookup  network tools\n");
+        t_puts(t, "  ip|ping|dns|wget|nslookup  network tools\n  ai <question>           ask Friday AI (set the key once in the Friday AI app)\n");
         t_puts(t, "  NAME args  run a Linux program from /BIN\n");
         t_puts(t, "  fpkg get URL [NAME]|list|rm NAME  install programs\n");
     } else if (!kstrcmp(c, "ls")) {
@@ -385,6 +385,11 @@ static void t_exec(term_t *t) {
                 t_puts(t, out);
             }
         } else t_puts(t, "fpkg get URL [NAME] | fpkg list | fpkg rm NAME\n");
+    } else if (!kstrncmp(c, "ai ", 3)) {
+        static char aibuf[5000];
+        t_puts(t, "asking Friday AI...\n");
+        bool ok = ai_query(c + 3, aibuf, sizeof aibuf);
+        t_puts(t, aibuf); t_puts(t, ok ? "\n" : "\n(see /key and /config in the Friday AI app)\n");
     } else if (!kstrncmp(c, "wget ", 5)) {
         static char page[65536];
         char url[80], host[48], path[64], fname[16];
@@ -455,6 +460,7 @@ static void t_exec(term_t *t) {
     } else if (!kstrcmp(c, "open tasks"))    { wm_launch(3);
     } else if (!kstrcmp(c, "open files"))    { wm_launch(4);
     } else if (!kstrcmp(c, "open notepad"))  { wm_launch(5);
+    } else if (!kstrcmp(c, "open ai"))       { wm_launch(APP_AI);
     } else if (!kstrcmp(c, "audio")) {
         ksnprintf(out, sizeof out, "sound card: %s\n", audio_name());
         t_puts(t, out);

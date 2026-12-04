@@ -14,7 +14,7 @@ static window_t *resizing; static int rs_dx, rs_dy;
 static window_t *capture;              /* window receiving a held-button stroke */
 static int prev_buttons;
 
-const char *app_names[NAPPS] = { "Terminal", "Paint", "About", "Tasks", "Files", "Notepad", "Breakout", "Settings", "Photos", "Music", "Browser", "Packages", "Writer", "Sheets", "Slides", "Code", "Installer" };
+const char *app_names[NAPPS] = { "Terminal", "Paint", "About", "Tasks", "Files", "Notepad", "Breakout", "Settings", "Photos", "Music", "Browser", "Packages", "Writer", "Sheets", "Slides", "Code", "Installer", "Friday AI" };
 
 void wm_init(void) {
     surf = kmalloc((size_t)SURF_W * SURF_H * 4);
@@ -91,6 +91,7 @@ void wm_launch(int app) {
     else if (app == APP_CODE) w = app_code(x - 60, y - 140 < BAR_H + 10 ? BAR_H + 10 : y - 140, fs_root(), NULL);
     else if (app == APP_SLIDES) w = app_slides(x - 50, y - 130 < BAR_H + 10 ? BAR_H + 10 : y - 130);
     else if (app == APP_INSTALLER) w = app_installer(x - 40, y - 150 < BAR_H + 10 ? BAR_H + 10 : y - 150);
+    else if (app == APP_AI) w = app_ai(x - 30, y - 130 < BAR_H + 10 ? BAR_H + 10 : y - 130);
     else if (app == APP_STORE) w = app_store(x - 40, y - 120 < BAR_H + 10 ? BAR_H + 10 : y - 120);
     if (w) { wm_open(w); w->app = app; }
 }
