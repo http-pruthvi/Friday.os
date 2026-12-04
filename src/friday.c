@@ -9,14 +9,14 @@
  * CMD_REBOOT 0xA5 | CMD_SHUTDOWN 0xA5 | CMD_PLAY track | CMD_PAUSE (toggle) | CMD_VOLUME 0..100.  Every accepted packet is acknowledged with 0x06 on COM2. */
 
 #define COM2 0x2F8
-enum { CMD_LAUNCH = 1, CMD_CLOSE, CMD_LAUNCHER, CMD_TEXT, CMD_PING, CMD_MINIMIZE, CMD_REBOOT, CMD_SHUTDOWN, CMD_PLAY, CMD_PAUSE, CMD_VOLUME };
+enum { CMD_LAUNCH = 1, CMD_CLOSE, CMD_LAUNCHER, CMD_TEXT, CMD_PING, CMD_MINIMIZE, CMD_REBOOT, CMD_SHUTDOWN, CMD_PLAY, CMD_PAUSE, CMD_VOLUME, CMD_ASK };
 
 #define RB 512
 static volatile uint8_t rb[RB];
 static volatile uint32_t rb_h, rb_t;
 
 static int  st, cmd, arg, plen;
-static char payload[48];
+static char payload[256];
 static uint64_t beep_end, heard_until;
 static char heard[48];
 
@@ -51,6 +51,18 @@ static void ack(void) {
     outb(COM2, 0x06);
 }
 
+static void tx_byte(uint8_t c) {
+    for (int i = 0; i < 2000 && !(inb(COM2 + 5) & 0x20); i++) io_wait();
+    outb(COM2, c);
+}
+/* text for the host to speak: 0x02 <ascii text> 0x03 (the host bridge reads it, the ack byte stays 0x06) */
+void friday_say(const char *s) {
+    if (!uart_ok) return;
+    tx_byte(0x02);
+    for (int i = 0; i < 400 && s[i]; i++) tx_byte((uint8_t)(s[i] == '\n' ? ' ' : (s[i] >= 32 && s[i] < 127) ? s[i] : '?'));
+    tx_byte(0x03);
+}
+
 void beep(int hz, int ms) {
     if (!theme.snd || hz <= 0) return;
     uint32_t d = 1193180u / (uint32_t)hz;
@@ -75,6 +87,10 @@ static void run(void) {
         kstrcpy_n(heard, payload, sizeof heard);
         heard_until = ticks + 400;
         notify("Friday heard", payload);
+        break;
+    case CMD_ASK:                                                       /* spoken question: Friday AI answers (and may open an app); the answer goes back over COM2 for text-to-speech */
+        payload[plen] = 0;
+        ai_voice_ask(payload);
         break;
     case CMD_PING: break;
     case CMD_PLAY:   audio_play_tune(arg); notify("Friday", audio_title()); break;
@@ -109,7 +125,7 @@ bool friday_poll(void) {
         case 2: cmd = c; st = 3; break;
         case 3:
             arg = c;
-            if (cmd == CMD_TEXT && arg > 0) { plen = 0; st = 4; if (arg > (int)sizeof payload - 1) arg = (int)sizeof payload - 1; }
+            if ((cmd == CMD_TEXT || cmd == CMD_ASK) && arg > 0) { plen = 0; st = 4; if (arg > (int)sizeof payload - 1) arg = (int)sizeof payload - 1; }
             else { plen = 0; st = 0; run(); dirty = true; }
             break;
         case 4:

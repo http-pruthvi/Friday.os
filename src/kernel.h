@@ -518,6 +518,8 @@ void friday_init(void);
 bool friday_poll(void);                         /* run queued packets; true = redraw needed */
 void friday_irq_c(void);
 void beep(int hz, int ms);
+void friday_say(const char *s);                 /* send text to the host bridge to be spoken (COM2) */
+void ai_voice_ask(const char *q);               /* spoken question -> Friday AI window (ai.c) */
 const char *friday_status(void);                /* last heard phrase while fresh, else NULL */
 void notify(const char *title, const char *body);
 int  notify_active(void);
