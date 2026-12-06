@@ -50,6 +50,9 @@ class Vm:
         aicfg = os.path.join(tmp, "AI.CFG")                   # Friday AI points at the mock API of test_ai (host port 14466)
         open(aicfg, "w").write("host=10.0.2.2\npath=/v1/chat/completions\nmodel=mock-1\nkey=testkey\nport=14466\ntls=1\n")
         subprocess.run(["mcopy", "-o", "-i", f"{img}@@{OFFSET}", aicfg, "::/AI.CFG"], check=True)
+        crash = os.path.join(tmp, "CRASH.TXT")                # a saved panic report for the /crash command of Friday AI
+        open(crash, "w").write("FRIDAY OS CRASH REPORT\nreason: Kernel stack overflow in thread 3 (marker-XYZ)\nrip=0xffffffff80012345\n")
+        subprocess.run(["mcopy", "-o", "-i", f"{img}@@{OFFSET}", crash, "::/CRASH.TXT"], check=True)
         self.img2 = os.path.join(tmp, "disk2.img")            # second disk (bare FAT32) for the dls/dcat/dcp tests
         subprocess.run(["truncate", "-s", "64M", self.img2], check=True)
         subprocess.run(["mkfs.fat", "-F", "32", self.img2], check=True, capture_output=True)
@@ -412,6 +415,45 @@ def test_voice(vm):
         srv.shutdown()
     return problems
 
+def test_ai_files(vm):
+    """Friday AI chat window: /crash sends the saved panic report, /file NAME question sends a file, both to the mock API (typed into the real window)"""
+    import http.server, ssl, threading, json, subprocess
+    seen = []
+    class H(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        def log_message(self, *a): pass
+        def do_POST(self):
+            req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            seen.append(req["messages"][-1]["content"])
+            out = json.dumps({"choices": [{"message": {"content": "ok"}}]}).encode()
+            self.send_response(200); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
+    srv = http.server.ThreadingHTTPServer(("0.0.0.0", 14466), H)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(f"{vm.pki}/rsa.pem", f"{vm.pki}/rsa.key")
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    problems = []
+    try:
+        vm.type("tlsverify on\n")
+        subprocess.run([sys.executable, os.path.join(ROOT, "tools", "friday_bridge.py"), "--unix", vm.com2, "--say", "open ai"], capture_output=True, timeout=30)
+        time.sleep(2)
+        vm.type("/crash\n")
+        for _ in range(40):
+            if seen: break
+            time.sleep(0.5)
+        if not seen: problems.append("/crash sent nothing to the API")
+        elif "marker-XYZ" not in seen[0] or "crash report of my own kernel" not in seen[0]: problems.append(f"/crash request wrong: {seen[0][:200]!r}")
+        n = len(seen)
+        time.sleep(3)
+        vm.type("/file README.TXT what is this\n")
+        for _ in range(40):
+            if len(seen) > n: break
+            time.sleep(0.5)
+        if len(seen) <= n: problems.append("/file sent nothing to the API")
+        elif "file README.TXT" not in seen[n] or not seen[n].rstrip().endswith("what is this"): problems.append(f"/file request wrong: {seen[n][:120]!r} ... {seen[n][-60:]!r}")
+    finally:
+        srv.shutdown()
+    return problems
+
 FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
               ("second disk: dcp copy, restore, busy refusal", test_second_disk_copy),
               ("HTTP keep-alive (connection count on the host)", test_http_keepalive),
@@ -422,6 +464,7 @@ FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
               ("python http.server serves a file", test_python_http_server),
               ("Friday AI over HTTPS (mock API, history, reply decoding)", test_ai),
               ("voice bridge over COM2: app command + spoken question/answer", test_voice),
+              ("Friday AI /crash and /file send disk files to the API", test_ai_files),
               ("panic screen: crash df / pf / stack / bstack / canary + NMI", test_panics)]
 
 def main():

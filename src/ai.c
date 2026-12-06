@@ -197,7 +197,7 @@ bool ai_query(const char *q, char *out, int outmax) {
 }
 
 /* ------------------------------------------------------------------ background job for the window */
-static struct { volatile int state; char q[512]; char reply[AI_REPLY]; } job;           /* 1 running, 2 answered, 3 failed */
+static struct { volatile int state; char q[3600]; char reply[AI_REPLY]; } job;           /* 1 running, 2 answered, 3 failed */
 
 static void job_fn(void *arg) {
     (void)arg;
@@ -303,13 +303,15 @@ static void got_reply(ai_t *a, bool ok, char *text) {
     if (app >= 0) wm_launch(app);
 }
 
-static void ask(ai_t *a, const char *q, bool voice) {
+static void ask_full(ai_t *a, const char *shown, const char *q, bool voice) {
     char line[300];
     if (job.state == 1) { tx_add(a, K_NOTE, "Wait for the answer first..."); return; }
-    ksnprintf(line, sizeof line, "You: %s%s", voice ? "(voice) " : "", q);
+    ksnprintf(line, sizeof line, "You: %s%s", voice ? "(voice) " : "", shown);
     tx_add(a, K_USER, line);
     if (job_start(q)) { a->waiting = true; a->voice = voice; } else tx_add(a, K_ERR, job.reply[0] ? job.reply : "Busy, try again in a moment.");
 }
+
+static void ask(ai_t *a, const char *q, bool voice) { ask_full(a, q, q, voice); }
 
 static char vq[256]; static volatile bool vq_set;
 void ai_voice_ask(const char *q) {
@@ -331,12 +333,29 @@ static void submit(ai_t *a) {
             const char *k = q + 7; while (*k == ' ') k++;
             cfg_load(); kstrcpy_n(cfg.model, k, sizeof cfg.model);
             tx_add(a, K_NOTE, cfg_save() ? "Model saved." : "Could not write AI.CFG");
+        } else if (!kstrncmp(q, "/file ", 6) || !kstrcmp(q, "/crash")) {
+            /* the AI reads a file of this OS: /file NAME [question] or /crash (explain the saved panic report) */
+            bool crash = !kstrcmp(q, "/crash");
+            char name[16]; const char *rest = q + 6; int nl = 0;
+            if (crash) kstrcpy_n(name, "CRASH.TXT", sizeof name);
+            else { while (*rest == ' ') rest++; while (rest[nl] && rest[nl] != ' ' && nl < 14) { name[nl] = rest[nl]; nl++; } name[nl] = 0; rest += nl; while (*rest == ' ') rest++; }
+            static char fbuf[2800];
+            int n = name[0] ? read_root(name, fbuf, sizeof fbuf) : 0;
+            if (n <= 0) tx_add(a, K_ERR, crash ? "No CRASH.TXT yet (on the panic screen press S to save it)." : "Could not read that file (root folder only, 8.3 name, e.g. /file README.TXT).");
+            else {
+                for (int i = 0; i < n; i++) if ((unsigned char)fbuf[i] >= 127 || (fbuf[i] < 32 && fbuf[i] != '\n')) fbuf[i] = fbuf[i] == '\t' ? ' ' : '?';
+                static char full[3600];
+                ksnprintf(full, sizeof full, "Here is the file %s from my Friday OS disk:\n%s\n--- end of file ---\n%s", name, fbuf,
+                          crash ? "This is a crash report of my own kernel. Explain the most likely cause in simple words and what I should check next." : *rest ? rest : "Explain what this file is.");
+                ksnprintf(line, sizeof line, "%s%s%s", crash ? "/crash" : "/file ", crash ? "" : name, crash || !*rest ? "" : " ...");
+                ask_full(a, line, full, false);
+            }
         } else if (!kstrcmp(q, "/clear")) { a->txn = 0; ai_forget(); a->back = 0; }
         else if (!kstrcmp(q, "/config")) {
             cfg_load();
             ksnprintf(line, sizeof line, "host %s  model %s  key %s  (edit AI.CFG for host/path to use another service)", cfg.host, cfg.model, cfg.key[0] ? "set" : "NOT set");
             tx_add(a, K_NOTE, line);
-        } else tx_add(a, K_NOTE, "/key KEY   save your API key\n/model NAME   choose the model\n/config   show settings\n/clear   forget this chat");
+        } else tx_add(a, K_NOTE, "/key KEY   save your API key\n/model NAME   choose the model\n/file NAME [question]   AI reads a file from the root folder\n/crash   explain the saved panic report (CRASH.TXT)\n/config   show settings\n/clear   forget this chat");
         a->inl = 0; a->in[0] = 0;
         return;
     }

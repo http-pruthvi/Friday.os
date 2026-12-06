@@ -170,6 +170,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-12-06 - Friday AI reads files: /crash and /file
+- Done: in the Friday AI window `/crash` sends the saved panic report (CRASH.TXT, press S on the panic screen) and asks for the likely cause and what to check; `/file NAME [question]` sends a root-folder file (first 2.8 KB, non-ASCII replaced by '?') with the question. The window only shows "/crash" or "/file NAME ...", not the whole file. (Ctrl+V paste added the same day.)
+- Verified (QEMU): harness case "Friday AI /crash and /file" types both commands into the real window (opened through the voice bridge) and the mock API receives the file text + the instruction; make test 42/42.
+- NOT verified: how good the AI's explanation is (needs a real key; sandbox has no route to a real service), files in sub-folders, files over 2.8 KB are cut, VirtualBox.
 ### 2026-12-04 - Voice controlled: spoken questions go to Friday AI, answers are spoken back
 - Done: the existing voice bridge (host mic -> COM2) now has CMD 12 "ask" (text up to 250 chars). tools/friday_bridge.py: a short command ("open files", "hey Friday open the browser", "close", "volume 40") still acts as before (now also writer/sheets/slides/code/ai); anything else is sent as a question. The kernel opens/uses the Friday AI window, shows "You: (voice) ...", and sends the answer back on COM2 as 0x02 text 0x03; the bridge reads it aloud with pyttsx3 (or prints "Friday: ..."). New bridge reader thread separates ack bytes (0x06) from speech.
 - Verified (QEMU): harness case "voice bridge over COM2" (QEMU 2nd serial = unix socket): the real bridge script sends an app command (both acks seen, guest logs ok), then a question; the mock API answer arrives back at the host as speech text; make test 41/41.
