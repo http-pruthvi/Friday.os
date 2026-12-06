@@ -329,7 +329,7 @@ def test_idle(vm):
 def test_panics(_vm):
     """crash df (unusable stack -> double fault on its own IST stack) and crash pf must end in the panic screen text on the serial port, not in a silent reboot; each needs a fresh VM"""
     problems = []
-    for cmd, want in [("crash df", "KERNEL PANIC: Double fault (vector 8)"), ("crash pf", "KERNEL PANIC: Page fault (vector 14)"), ("crash stack", "[guard page hit]"), ("crash bstack", "[guard page hit]"), ("crash canary", "Kernel stack canary overwritten in thread")]:
+    for cmd, want in [("crash df", "KERNEL PANIC: Double fault (vector 8)"), ("crash pf", "KERNEL PANIC: Page fault (vector 14)"), ("crash stack", "[guard page hit]"), ("crash bstack", "[guard page hit]"), ("crash nmistack", "Kernel stack overflow in the NMI handler stack"), ("crash canary", "Kernel stack canary overwritten in thread")]:
         tmp = tempfile.mkdtemp(prefix="friday-panic-")
         v = Vm(tmp)
         try:
@@ -466,7 +466,7 @@ FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
               ("Friday AI over HTTPS (mock API, history, reply decoding)", test_ai),
               ("voice bridge over COM2: app command + spoken question/answer", test_voice),
               ("Friday AI /crash and /file send disk files to the API", test_ai_files),
-              ("panic screen: crash df / pf / stack / bstack / canary + NMI", test_panics)]
+              ("panic screen: crash df / pf / stack / bstack / nmistack / canary + NMI", test_panics)]
 
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]

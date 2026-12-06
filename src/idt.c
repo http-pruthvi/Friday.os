@@ -31,6 +31,26 @@ static uint64_t gdt[7] = {
 extern void gdt_load(struct gdtr *g);
 
 extern uint64_t sc_kstack;
+/* Guard pages for the IST stacks: after the memory manager is up, #DF / NMI / #MC get stacks from the page allocator with an unmapped page below each, so a
+ * runaway handler faults (and is named on the panic screen) instead of silently overwriting whatever lies below. */
+static struct { uint64_t lo; const char *name; } ist_guard[3];
+void idt_guard_stacks(void) {
+    static const struct { int idx; int pages; const char *name; } cfgs[3] = { { 0, 4, "double fault" }, { 1, 2, "NMI" }, { 2, 2, "machine check" } };
+    for (int i = 0; i < 3; i++) {
+        uint8_t *block = pmm_alloc_contig(cfgs[i].pages + 1);
+        if (!block || !vmm_guard_page(block, true)) continue;          /* keep the static stack */
+        ist_guard[i].lo = (uint64_t)block; ist_guard[i].name = cfgs[i].name;
+        tss.ist[cfgs[i].idx] = (uint64_t)block + 4096ULL * (uint64_t)(cfgs[i].pages + 1);
+    }
+}
+static bool ist_guard_hit(uint64_t addr, const char **name) {
+    for (int i = 0; i < 3; i++) if (ist_guard[i].lo && addr >= ist_guard[i].lo && addr < ist_guard[i].lo + 4096) { *name = ist_guard[i].name; return true; }
+    return false;
+}
+static volatile bool nmi_hog_on;
+static void __attribute__((noinline)) nmi_hog_rec(int d) { volatile char pad[480]; for (int i = 0; i < 480; i += 8) pad[i] = (char)d; if (d < 40) nmi_hog_rec(d + 1); pad[0] = pad[0]; }
+void idt_test_nmi_overflow(void) { nmi_hog_on = true; __asm__ volatile ("int $2"); }   /* the NMI handler then recurses until its 8 KiB IST stack is used up */
+
 void tss_set_rsp0(uint64_t rsp0) { tss.rsp0 = rsp0; sc_kstack = rsp0; }
 
 void gdt_init(void) {
@@ -135,6 +155,7 @@ void exception_handler(uint64_t vector, struct exc_frame *f) {
     __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2));
     char m[128];
 
+    if (vector == 2 && nmi_hog_on) nmi_hog_rec(0);                       /* test only: crash nmistack */
     if ((f->cs & 3) == 3 && vector != 2 && vector != 18) {     /* NMI / machine check are hardware reports, not the program's fault: they panic */
         /* a user program misbehaved: kill it, the kernel keeps running */
         int n = ksnprintf(m, sizeof m,
@@ -150,6 +171,10 @@ void exception_handler(uint64_t vector, struct exc_frame *f) {
         if (sched_guard_hit(cr2, &gid, &gname)) {
             static char gm[96];
             ksnprintf(gm, sizeof gm, "Kernel stack overflow in thread %d (%s)", gid, gname);
+            panic_note = gm;
+        } else if (ist_guard_hit(cr2, &gname)) {
+            static char gm[96];
+            ksnprintf(gm, sizeof gm, "Kernel stack overflow in the %s handler stack", gname);
             panic_note = gm;
         }
     }

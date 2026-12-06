@@ -170,6 +170,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-12-06 - Guard pages under the #DF / NMI / #MC (IST) stacks
+- Done: after the page allocator is up (`idt_guard_stacks`), the three IST stacks move from static arrays to page-allocator memory with an unmapped guard page below each (#DF 16 KiB, NMI 8 KiB, #MC 8 KiB). A handler that runs past its stack now faults and the panic screen says "Kernel stack overflow in the NMI handler stack" (or double fault / machine check) instead of silently overwriting memory below. If an allocation fails the old static stack stays in use. New test command `crash nmistack` (the NMI handler recurses on purpose; software `int 2`).
+- Verified (QEMU): harness panic case now includes `crash nmistack` -> the named panic; `crash df` and the NMI panic still work with the moved stacks; make test 42/42.
+- NOT verified: overflow of the #DF stack and the #MC stack (only NMI is exercised; a #DF stack overflow has no fallback stack left and ends in a triple fault/reset by design), a real NMI or #MC on hardware, VirtualBox.
 ### 2026-12-06 - Friday AI reads files: /crash and /file
 - Done: in the Friday AI window `/crash` sends the saved panic report (CRASH.TXT, press S on the panic screen) and asks for the likely cause and what to check; `/file NAME [question]` sends a root-folder file (first 2.8 KB, non-ASCII replaced by '?') with the question. The window only shows "/crash" or "/file NAME ...", not the whole file. (Ctrl+V paste added the same day.)
 - Verified (QEMU): harness case "Friday AI /crash and /file" types both commands into the real window (opened through the voice bridge) and the mock API receives the file text + the instruction; make test 42/42.
