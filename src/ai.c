@@ -385,6 +385,10 @@ static void ai_draw(window_t *w, int cx, int cy) {
 
 static void ai_key(window_t *w, int ch) {
     ai_t *a = w->priv;
+    if (ch & KEY_CTRL) {                                               /* Ctrl+V: paste (first line only; handy for a long API key) */
+        if ((ch & 0xFF) == 'v') { int n; const char *t = clip_get(&n); for (int i = 0; i < n && t[i] != '\n' && t[i] != '\r'; i++) if (t[i] >= 32 && t[i] < 127 && a->inl < (int)sizeof a->in - 1) { a->in[a->inl++] = t[i]; a->in[a->inl] = 0; } }
+        return;
+    }
     if (ch == '\n') { submit(a); return; }
     if (ch == '\b') { if (a->inl > 0) a->in[--a->inl] = 0; return; }
     if (ch >= 32 && ch < 127 && a->inl < (int)sizeof a->in - 1) { a->in[a->inl++] = (char)ch; a->in[a->inl] = 0; }
