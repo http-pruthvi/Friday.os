@@ -419,6 +419,7 @@ def test_ai_files(vm):
     """Friday AI chat window: /crash sends the saved panic report, /file NAME question sends a file, both to the mock API (typed into the real window)"""
     import http.server, ssl, threading, json, subprocess
     seen = []
+    mine = lambda: [x for x in seen if not x.startswith("tlsverify")]   # an earlier test may leave an AI window focused, then "tlsverify on" below is typed into it as a question: ignore that one
     class H(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         def log_message(self, *a): pass
@@ -437,19 +438,19 @@ def test_ai_files(vm):
         subprocess.run([sys.executable, os.path.join(ROOT, "tools", "friday_bridge.py"), "--unix", vm.com2, "--say", "open ai"], capture_output=True, timeout=30)
         time.sleep(2)
         vm.type("/crash\n")
-        for _ in range(40):
-            if seen: break
+        for _ in range(60):
+            if mine(): break
             time.sleep(0.5)
-        if not seen: problems.append("/crash sent nothing to the API")
-        elif "marker-XYZ" not in seen[0] or "crash report of my own kernel" not in seen[0]: problems.append(f"/crash request wrong: {seen[0][:200]!r}")
-        n = len(seen)
+        if not mine(): problems.append("/crash sent nothing to the API")
+        elif "marker-XYZ" not in mine()[0] or "crash report of my own kernel" not in mine()[0]: problems.append(f"/crash request wrong: {mine()[0][:200]!r}")
+        n = len(mine())
         time.sleep(3)
         vm.type("/file README.TXT what is this\n")
-        for _ in range(40):
-            if len(seen) > n: break
+        for _ in range(60):
+            if len(mine()) > n: break
             time.sleep(0.5)
-        if len(seen) <= n: problems.append("/file sent nothing to the API")
-        elif "file README.TXT" not in seen[n] or not seen[n].rstrip().endswith("what is this"): problems.append(f"/file request wrong: {seen[n][:120]!r} ... {seen[n][-60:]!r}")
+        if len(mine()) <= n: problems.append("/file sent nothing to the API")
+        elif "file README.TXT" not in mine()[n] or not mine()[n].rstrip().endswith("what is this"): problems.append(f"/file request wrong: {mine()[n][:120]!r} ... {mine()[n][-60:]!r}")
     finally:
         srv.shutdown()
     return problems
