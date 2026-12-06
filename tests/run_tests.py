@@ -456,6 +456,37 @@ def test_ai_files(vm):
         srv.shutdown()
     return problems
 
+def test_notepad_ai(vm):
+    """Notepad Ctrl+J: the selected text goes to Friday AI (mock API) wrapped in the editor instruction; runs last among the shared-VM cases because it leaves Notepad focused"""
+    import http.server, ssl, threading, json, subprocess
+    seen = []
+    class H(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        def log_message(self, *a): pass
+        def do_POST(self):
+            req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            seen.append(req["messages"][-1]["content"])
+            out = json.dumps({"choices": [{"message": {"content": "Haiku answer"}}]}).encode()
+            self.send_response(200); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
+    srv = http.server.ThreadingHTTPServer(("0.0.0.0", 14466), H)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(f"{vm.pki}/rsa.pem", f"{vm.pki}/rsa.key")
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    problems = []
+    try:
+        subprocess.run([sys.executable, os.path.join(ROOT, "tools", "friday_bridge.py"), "--unix", vm.com2, "--say", "open notepad"], capture_output=True, timeout=30)   # voice: opens it with focus even if an AI window of an earlier test is in front
+        time.sleep(2)
+        vm.type("write a haiku about notepads"); time.sleep(0.5)
+        vm.key("ctrl-a"); vm.key("ctrl-j")
+        for _ in range(40):
+            if seen: break
+            time.sleep(0.5)
+        if not seen: problems.append("Ctrl+J sent nothing to the API")
+        elif "plain-text editor" not in seen[0] or not seen[0].rstrip().endswith("write a haiku about notepads"): problems.append(f"bad prompt: {seen[0][:80]!r} ... {seen[0][-60:]!r}")
+    finally:
+        srv.shutdown()
+    return problems
+
 FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
               ("second disk: dcp copy, restore, busy refusal", test_second_disk_copy),
               ("HTTP keep-alive (connection count on the host)", test_http_keepalive),
@@ -467,6 +498,7 @@ FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
               ("Friday AI over HTTPS (mock API, history, reply decoding)", test_ai),
               ("voice bridge over COM2: app command + spoken question/answer", test_voice),
               ("Friday AI /crash and /file send disk files to the API", test_ai_files),
+              ("Notepad Ctrl+J asks Friday AI about the selection", test_notepad_ai),
               ("panic screen: crash df / pf / stack / bstack / nmistack / canary + NMI", test_panics)]
 
 def main():

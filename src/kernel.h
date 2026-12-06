@@ -600,6 +600,8 @@ window_t *app_installer(int x, int y);
 window_t *app_ai(int x, int y);                         /* Friday AI chat (ai.c) */
 bool ai_query(const char *q, char *out, int outmax);   /* one blocking request; false = out holds the error */
 void ai_forget(void);
+bool ai_async_start(const void *owner, const char *prompt);              /* background question for another app (Notepad Ctrl+J) */
+int  ai_async_poll(const void *owner, char *out, int max);               /* 0 working, 1 answer, -1 error text, 2 idle */
 void setup_first_boot(void);           /* opens the Setup wizard once (until setup=1 is saved) */
 window_t *app_browser(int x, int y, const char *url);                  /* url NULL = home page */
 window_t *app_player(int x, int y, uint32_t dir, const char *name);   /* name NULL = just open */
