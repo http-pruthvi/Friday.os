@@ -13,7 +13,7 @@
 #define HIST_N    8                  /* kept messages (user + assistant), oldest dropped first */
 #define HIST_LEN  1200
 
-typedef struct { char host[64], path[96], model[48], key[160]; uint16_t port; bool tls; } ai_cfg_t;
+typedef struct { char host[64], path[96], model[48], key[160], extra[96]; uint16_t port; bool tls; } ai_cfg_t;   /* extra: raw JSON members added to the request, e.g. "reasoning_effort":"none" */
 static ai_cfg_t cfg;
 
 static const char SYS[] =
@@ -37,7 +37,7 @@ static void cfg_load(void) {
     kstrcpy_n(cfg.host, "generativelanguage.googleapis.com", sizeof cfg.host);        /* Gemini's OpenAI-compatible endpoint is the default; any OpenAI-style API works */
     kstrcpy_n(cfg.path, "/v1beta/openai/chat/completions", sizeof cfg.path);
     kstrcpy_n(cfg.model, "gemini-2.5-flash", sizeof cfg.model);
-    cfg.key[0] = 0; cfg.port = 443; cfg.tls = true;
+    cfg.key[0] = 0; cfg.extra[0] = 0; cfg.port = 443; cfg.tls = true;
     static char buf[1024];
     int n = read_root("AI.CFG", buf, sizeof buf);
     for (int i = 0; i < n;) {
@@ -54,14 +54,15 @@ static void cfg_load(void) {
         else if (!kstrcmp(ln, "path")) kstrcpy_n(cfg.path, eq, sizeof cfg.path);
         else if (!kstrcmp(ln, "model")) kstrcpy_n(cfg.model, eq, sizeof cfg.model);
         else if (!kstrcmp(ln, "key")) kstrcpy_n(cfg.key, eq, sizeof cfg.key);
+        else if (!kstrcmp(ln, "extra")) kstrcpy_n(cfg.extra, eq, sizeof cfg.extra);
         else if (!kstrcmp(ln, "port")) { int p = 0; while (*eq >= '0' && *eq <= '9') p = p * 10 + (*eq++ - '0'); if (p > 0 && p < 65536) cfg.port = (uint16_t)p; }
         else if (!kstrcmp(ln, "tls")) cfg.tls = *eq != '0';
     }
 }
 
 static bool cfg_save(void) {
-    static char buf[640];
-    int n = ksnprintf(buf, sizeof buf, "host=%s\npath=%s\nmodel=%s\nkey=%s\nport=%d\ntls=%d\n", cfg.host, cfg.path, cfg.model, cfg.key, (int)cfg.port, cfg.tls ? 1 : 0);
+    static char buf[800];
+    int n = ksnprintf(buf, sizeof buf, "host=%s\npath=%s\nmodel=%s\nkey=%s\nextra=%s\nport=%d\ntls=%d\n", cfg.host, cfg.path, cfg.model, cfg.key, cfg.extra, (int)cfg.port, cfg.tls ? 1 : 0);
     return fs_ready() && fs_write_file(fs_root(), "AI.CFG", buf, (uint32_t)n);
 }
 
@@ -140,6 +141,12 @@ static const char *jfind(const char *b, const char *key) {         /* "key": "<s
     return NULL;
 }
 
+static bool has(const char *h, const char *n) {
+    int nl = (int)kstrlen(n);
+    for (; *h; h++) if (!kstrncmp(h, n, (size_t)nl)) return true;
+    return false;
+}
+
 /* ------------------------------------------------------------------ one request */
 static struct { bool user; char text[HIST_LEN]; } hist[HIST_N];
 static int hist_n;
@@ -165,7 +172,9 @@ bool ai_query(const char *q, char *out, int outmax) {
 
     int n = 0, m = (int)sizeof req_buf;
     n = jcat(req_buf, n, m, "{\"model\":\""); n = jesc(req_buf, n, m, cfg.model);
-    n = jcat(req_buf, n, m, "\",\"max_tokens\":700,\"messages\":[{\"role\":\"system\",\"content\":\""); n = jesc(req_buf, n, m, SYS); n = jcat(req_buf, n, m, "\"}");
+    n = jcat(req_buf, n, m, "\",\"max_tokens\":2000,");     /* thinking models spend part of this on reasoning before the visible answer */
+    if (cfg.extra[0]) { n = jcat(req_buf, n, m, cfg.extra); n = jcat(req_buf, n, m, ","); }
+    n = jcat(req_buf, n, m, "\"messages\":[{\"role\":\"system\",\"content\":\""); n = jesc(req_buf, n, m, SYS); n = jcat(req_buf, n, m, "\"}");
     for (int i = 0; i < hist_n; i++) {
         n = jcat(req_buf, n, m, hist[i].user ? ",{\"role\":\"user\",\"content\":\"" : ",{\"role\":\"assistant\",\"content\":\"");
         n = jesc(req_buf, n, m, hist[i].text); n = jcat(req_buf, n, m, "\"}");
@@ -184,6 +193,8 @@ bool ai_query(const char *q, char *out, int outmax) {
     } else if (status == 200) {
         const char *s = jfind(resp_buf, "content");
         if (s && jdecode(s, out, outmax) > 0) { ok = true; hist_add(true, q); hist_add(false, out); }
+        else if (has(resp_buf, "\"finish_reason\":\"length\"") || has(resp_buf, "\"finish_reason\": \"length\""))
+            kstrcpy_n(out, "The model ran out of tokens while thinking and gave no text. Use a non-thinking model (/model NAME) or turn thinking off (/extra \"reasoning_effort\":\"none\" for Gemini).", (size_t)outmax);
         else kstrcpy_n(out, "The AI answered with no text (it may have blocked the request).", (size_t)outmax);
     } else {
         const char *s = jfind(resp_buf, "message");
@@ -333,6 +344,10 @@ static void submit(ai_t *a) {
             const char *k = q + 7; while (*k == ' ') k++;
             cfg_load(); kstrcpy_n(cfg.model, k, sizeof cfg.model);
             tx_add(a, K_NOTE, cfg_save() ? "Model saved." : "Could not write AI.CFG");
+        } else if (!kstrncmp(q, "/extra", 6)) {
+            const char *k = q + 6; while (*k == ' ') k++;
+            cfg_load(); kstrcpy_n(cfg.extra, kstrcmp(k, "off") ? k : "", sizeof cfg.extra);
+            tx_add(a, K_NOTE, cfg_save() ? (cfg.extra[0] ? "Extra request fields saved." : "Extra request fields removed.") : "Could not write AI.CFG");
         } else if (!kstrncmp(q, "/file ", 6) || !kstrcmp(q, "/crash")) {
             /* the AI reads a file of this OS: /file NAME [question] or /crash (explain the saved panic report) */
             bool crash = !kstrcmp(q, "/crash");
@@ -355,7 +370,7 @@ static void submit(ai_t *a) {
             cfg_load();
             ksnprintf(line, sizeof line, "host %s  model %s  key %s  (edit AI.CFG for host/path to use another service)", cfg.host, cfg.model, cfg.key[0] ? "set" : "NOT set");
             tx_add(a, K_NOTE, line);
-        } else tx_add(a, K_NOTE, "/key KEY   save your API key\n/model NAME   choose the model\n/file NAME [question]   AI reads a file from the root folder\n/crash   explain the saved panic report (CRASH.TXT)\n/config   show settings\n/clear   forget this chat");
+        } else tx_add(a, K_NOTE, "/key KEY   save your API key\n/model NAME   choose the model\n/extra JSON-FIELDS | off   add raw fields to every request\n/file NAME [question]   AI reads a file from the root folder\n/crash   explain the saved panic report (CRASH.TXT)\n/config   show settings\n/clear   forget this chat");
         a->inl = 0; a->in[0] = 0;
         return;
     }

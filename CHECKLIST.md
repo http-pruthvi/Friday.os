@@ -170,6 +170,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-12-06 - Friday AI: robust against thinking models (max_tokens 2000, /extra)
+- Done: max_tokens 700 -> 2000 (a "thinking" model such as Gemini 2.5 spends tokens on reasoning first, so a small limit could give an empty answer); `extra=` line in AI.CFG / `/extra "field":"value"` adds raw JSON members to every request (for Gemini e.g. `"reasoning_effort":"none"`; other services may reject unknown fields, so it is off by default); an empty answer with finish_reason "length" now says so and names the fix. `/extra off` removes it.
+- Verified (QEMU): the mock API receives max_tokens 2000 and the extra field; make test 42/42.
+- NOT verified: that Gemini accepts "reasoning_effort":"none" (docs page could not be fetched here - robots block), the default host/path/model names against the real service, any other provider.
 ### 2026-12-06 - Guard pages under the #DF / NMI / #MC (IST) stacks
 - Done: after the page allocator is up (`idt_guard_stacks`), the three IST stacks move from static arrays to page-allocator memory with an unmapped guard page below each (#DF 16 KiB, NMI 8 KiB, #MC 8 KiB). A handler that runs past its stack now faults and the panic screen says "Kernel stack overflow in the NMI handler stack" (or double fault / machine check) instead of silently overwriting memory below. If an allocation fails the old static stack stays in use. New test command `crash nmistack` (the NMI handler recurses on purpose; software `int 2`).
 - Verified (QEMU): harness panic case now includes `crash nmistack` -> the named panic; `crash df` and the NMI panic still work with the moved stacks; make test 42/42.
