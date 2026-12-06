@@ -48,7 +48,7 @@ class Vm:
         open(ca, "wb").write(open(os.path.join(ROOT, "disk", "CA.PEM"), "rb").read() + b"\n" + open(self.pki + "/ca.pem", "rb").read())
         subprocess.run(["mcopy", "-o", "-i", f"{img}@@{OFFSET}", ca, "::/CA.PEM"], check=True)
         aicfg = os.path.join(tmp, "AI.CFG")                   # Friday AI points at the mock API of test_ai (host port 14466)
-        open(aicfg, "w").write("host=10.0.2.2\npath=/v1/chat/completions\nmodel=mock-1\nkey=testkey\nport=14466\ntls=1\n")
+        open(aicfg, "w").write("host=10.0.2.2\npath=/v1/chat/completions\nmodel=mock-1\nkey=testkey\nextra=\"reasoning_effort\":\"none\"\nport=14466\ntls=1\n")
         subprocess.run(["mcopy", "-o", "-i", f"{img}@@{OFFSET}", aicfg, "::/AI.CFG"], check=True)
         crash = os.path.join(tmp, "CRASH.TXT")                # a saved panic report for the /crash command of Friday AI
         open(crash, "w").write("FRIDAY OS CRASH REPORT\nreason: Kernel stack overflow in thread 3 (marker-XYZ)\nrip=0xffffffff80012345\n")
@@ -383,6 +383,7 @@ def test_ai(vm):
             if auth != "Bearer testkey": problems.append(f"wrong Authorization header {auth!r}")
             if ctype != "application/json": problems.append(f"wrong content type {ctype!r}")
             if req.get("model") != "mock-1" or req["messages"][0]["role"] != "system": problems.append(f"bad request JSON {str(req)[:120]!r}")
+            if req.get("reasoning_effort") != "none" or req.get("max_tokens") != 2000: problems.append(f"extra field / max_tokens missing in request: {str(req)[:160]!r}")
     finally:
         srv.shutdown()
     return problems
