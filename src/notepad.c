@@ -9,15 +9,16 @@
 #define STATH  20
 #define FINDH  34
 
-enum { M_NEW = 1, M_OPEN, M_SAVE, M_SAVEAS, M_UNDO, M_REDO, M_CUT, M_COPY, M_PASTE, M_ALL, M_FIND, M_NEXT };
+enum { M_NEW = 1, M_OPEN, M_SAVE, M_SAVEAS, M_UNDO, M_REDO, M_CUT, M_COPY, M_PASTE, M_ALL, M_FIND, M_NEXT, M_AI };
 
 static const ui_menuitem_t file_items[] = { { "New", M_NEW, "" }, { "Open...", M_OPEN, "Ctrl+O" }, { "Save", M_SAVE, "Ctrl+S" }, { "Save As...", M_SAVEAS, "" } };
 static const ui_menuitem_t edit_items[] = {
     { "Undo", M_UNDO, "Ctrl+Z" }, { "Redo", M_REDO, "Ctrl+Y" }, { NULL, 0, NULL },
     { "Cut", M_CUT, "Ctrl+X" }, { "Copy", M_COPY, "Ctrl+C" }, { "Paste", M_PASTE, "Ctrl+V" }, { "Select All", M_ALL, "Ctrl+A" }, { NULL, 0, NULL },
-    { "Find...", M_FIND, "Ctrl+F" }, { "Find Next", M_NEXT, "Enter in Find" },
+    { "Find...", M_FIND, "Ctrl+F" }, { "Find Next", M_NEXT, "Enter in Find" }, { NULL, 0, NULL },
+    { "Ask Friday AI", M_AI, "Ctrl+J" },
 };
-static const ui_menu_t menus[] = { { "File", file_items, 4 }, { "Edit", edit_items, 10 } };
+static const ui_menu_t menus[] = { { "File", file_items, 4 }, { "Edit", edit_items, 12 } };
 
 typedef struct {
     uint32_t dir;
@@ -30,6 +31,7 @@ typedef struct {
     ui_menubar_t bar;
     ui_vscroll_t sb;
     bool find_open; ui_field_t find;
+    bool ai_wait; int ai_a, ai_b; bool ai_sel;     /* Ctrl+J: waiting for Friday AI; where the answer goes */
 } np_t;
 
 static int text_y(const np_t *n) { return UI_MENU_H + (n->find_open ? FINDH : 0) + 4; }
@@ -104,6 +106,20 @@ static void act(window_t *w, np_t *n, int id) {
     case M_ALL: ued_select_all(e); break;
     case M_FIND: n->find_open = true; n->find.focus = true; break;
     case M_NEXT: find_next(n); break;
+    case M_AI: {                                           /* selected text (or the whole note) goes to Friday AI; the answer replaces the selection / is added at the end */
+        if (n->ai_wait) { kstrcpy_n(n->msg, "AI is busy...", sizeof n->msg); break; }
+        static char prompt[3600];
+        int sa, sb; bool sel = ued_selection(e, &sa, &sb);
+        if (!sel) { sa = 0; sb = e->len; }
+        if (sb - sa > 2500) sb = sa + 2500;
+        if (sb <= sa) { kstrcpy_n(n->msg, "write something first", sizeof n->msg); break; }
+        int pl = ksnprintf(prompt, sizeof prompt, "The user is in a plain-text editor and sent you the text below. If it is an instruction or a question, answer it; if it is draft text, improve it. Reply with only the resulting text, no commentary.\n---\n");
+        memcpy(prompt + pl, e->buf + sa, (size_t)(sb - sa)); prompt[pl + sb - sa] = 0;
+        for (char *c = prompt + pl; *c; c++) if ((unsigned char)*c >= 127) *c = '?';
+        if (ai_async_start(n, prompt)) { n->ai_wait = true; n->ai_sel = sel; n->ai_a = sa; n->ai_b = sb; kstrcpy_n(n->msg, "asking Friday AI...", sizeof n->msg); }
+        else kstrcpy_n(n->msg, "AI busy / not set up", sizeof n->msg);
+        break;
+    }
     }
     scroll_to_caret(n);
 }
@@ -174,6 +190,7 @@ static void np_key(window_t *w, int ch) {
         if (l == 's') { act(w, n, M_SAVE); return; }
         if (l == 'o') { act(w, n, M_OPEN); return; }
         if (l == 'f') { act(w, n, M_FIND); return; }
+        if (l == 'j') { act(w, n, M_AI); return; }
     }
     if (n->find_open && n->find.focus) {
         if (ch == 27) { n->find_open = false; n->find.focus = false; return; }
@@ -216,6 +233,24 @@ static void np_wheel(window_t *w, int dz) {
     if (n->top < 0) n->top = 0;
 }
 
+static bool np_poll(window_t *w) {
+    np_t *n = w->priv;
+    if (!n->ai_wait) return false;
+    static char out[5000];
+    int r = ai_async_poll(n, out, (int)sizeof out);
+    if (r == 0) return false;
+    n->ai_wait = false;
+    if (r == 2) { kstrcpy_n(n->msg, "AI request lost", sizeof n->msg); return true; }
+    if (r < 0) { kstrcpy_n(n->msg, "AI: see Friday AI app", sizeof n->msg); notify("Friday AI", out); return true; }
+    ued_t *e = n->ed;
+    if (n->ai_sel) { int a = n->ai_a < e->len ? n->ai_a : e->len, b = n->ai_b < e->len ? n->ai_b : e->len; e->anchor = a; e->caret = b; }
+    else { e->anchor = e->caret = e->len; ued_insert(e, "\n\n", 2); }
+    ued_insert(e, out, (int)kstrlen(out));
+    kstrcpy_n(n->msg, "AI answer inserted (Ctrl+Z undoes)", sizeof n->msg);
+    scroll_to_caret(n);
+    return true;
+}
+
 static void np_resize(window_t *w, int cw, int ch) {
     np_t *n = w->priv;
     n->cw = cw; n->ch = ch;
@@ -252,7 +287,7 @@ window_t *app_notepad(int x, int y, uint32_t dir, const char *name) {
     }
     w->x = x; w->y = y; w->w = n->cw + 2; w->h = n->ch + TITLE_H + 1;
     ksnprintf(w->title, sizeof w->title, "Notepad%s%s", name ? " - " : "", name ? name : "");
-    w->draw = np_draw; w->key = np_key; w->mouse = np_mouse; w->wheel = np_wheel; w->destroy = np_destroy; w->resize = np_resize; w->minw = 380; w->minh = 220; w->want_hover = true;
+    w->draw = np_draw; w->key = np_key; w->mouse = np_mouse; w->wheel = np_wheel; w->destroy = np_destroy; w->poll = np_poll; w->resize = np_resize; w->minw = 380; w->minh = 220; w->want_hover = true;
     w->priv = n;
     return w;
 }

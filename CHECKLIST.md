@@ -170,6 +170,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-12-06 - Notepad "Ask Friday AI" (Ctrl+J)
+- Done: in Notepad, Ctrl+J (or Edit > Ask Friday AI) sends the selected text (or the whole note, first 2.5 KB) to Friday AI with an instruction to answer/improve it; the answer replaces the selection (or is added at the end of the note) and Ctrl+Z undoes it. Runs on the same background job as the chat window (ai.c `ai_async_start/poll`, owner-tagged), so the desktop never freezes. If the AI fails, a notification shows the error.
+- Verified (QEMU): screenshot - a selected instruction was replaced by the mock answer, status bar "AI answer inserted"; harness case checks the mock API receives the editor instruction + the text; make test 43/43.
+- NOT verified: a real AI service, very long notes (only 2.5 KB is sent), only one AI request at a time (a second one says "busy"), non-ASCII text (sent as '?'), Writer/Code/other apps (only Notepad has it).
 ### 2026-12-06 - Friday AI: robust against thinking models (max_tokens 2000, /extra)
 - Done: max_tokens 700 -> 2000 (a "thinking" model such as Gemini 2.5 spends tokens on reasoning first, so a small limit could give an empty answer); `extra=` line in AI.CFG / `/extra "field":"value"` adds raw JSON members to every request (for Gemini e.g. `"reasoning_effort":"none"`; other services may reject unknown fields, so it is off by default); an empty answer with finish_reason "length" now says so and names the fix. `/extra off` removes it.
 - Verified (QEMU): the mock API receives max_tokens 2000 and the extra field; make test 42/42.

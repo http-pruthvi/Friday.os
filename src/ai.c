@@ -208,7 +208,7 @@ bool ai_query(const char *q, char *out, int outmax) {
 }
 
 /* ------------------------------------------------------------------ background job for the window */
-static struct { volatile int state; char q[3600]; char reply[AI_REPLY]; } job;           /* 1 running, 2 answered, 3 failed */
+static struct { volatile int state; const void *owner; char q[3600]; char reply[AI_REPLY]; } job;           /* 1 running, 2 answered, 3 failed */
 
 static void job_fn(void *arg) {
     (void)arg;
@@ -219,11 +219,27 @@ static void job_fn(void *arg) {
 
 static bool job_start(const char *q) {
     if (job.state == 1 || in_flight) return false;
+    job.owner = NULL;
     kstrcpy_n(job.q, q, sizeof job.q);
     job.reply[0] = 0;
     job.state = 1; net_exclusive = true;
     if (sched_spawn("ai-net", job_fn, NULL, 0, 0, 0, false) < 0) { job.state = 3; net_exclusive = false; kstrcpy_n(job.reply, "No free thread.", sizeof job.reply); return false; }
     return true;
+}
+
+/* other apps (Notepad: Ctrl+J) use the same background job: start with their own pointer as owner, poll until it answers */
+bool ai_async_start(const void *owner, const char *prompt) {
+    if (!job_start(prompt)) return false;
+    job.owner = owner;
+    return true;
+}
+int ai_async_poll(const void *owner, char *out, int max) {      /* 0 still working, 1 answer in out, -1 error text in out, 2 nothing running for this owner */
+    if (job.owner != owner || job.state == 0) return 2;
+    if (job.state == 1) return 0;
+    kstrcpy_n(out, job.reply, (size_t)max);
+    int r = job.state == 2 ? 1 : -1;
+    job.state = 0; job.owner = NULL;
+    return r;
 }
 
 /* ------------------------------------------------------------------ chat window */
