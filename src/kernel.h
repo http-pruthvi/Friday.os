@@ -242,6 +242,8 @@ bool     sysprot_last_denied(void);          /* true once after a write/delete w
 
 /* ---- GDT/TSS extras (idt.c) ---- */
 void tss_set_rsp0(uint64_t rsp0);
+void idt_guard_stacks(void);
+void idt_test_nmi_overflow(void);
 #define USER_CS 0x23
 #define USER_DS 0x1B
 

@@ -223,6 +223,7 @@ void kmain(void) {
     idt_init();
     mem_init(hhdm_request.response->offset, memmap_request.response);
     vmm_init();
+    idt_guard_stacks();                /* guard pages for the #DF / NMI / #MC stacks (needs the page allocator) */
     if (rsdp_request.response) acpi_init((uint64_t)rsdp_request.response->address);
     sched_init();
     sched_boot_stack(kmain_rest);      /* from here on the boot thread has a guard page and a canary; kmain_rest never returns */

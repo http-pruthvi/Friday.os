@@ -166,6 +166,7 @@ static void t_exec(term_t *t) {
         if (!kstrcmp(k, "msg")) kpanic("Test panic from the Terminal (crash msg).");
         else if (!kstrcmp(k, "pf")) { volatile uint64_t *bad = (volatile uint64_t *)0xFFFF900000000000ULL; *bad = 1; }
         else if (!kstrcmp(k, "df")) __asm__ volatile ("mov $0x10, %%rsp; ud2" ::: "memory");         /* unusable stack: the CPU cannot deliver #UD, so it raises a double fault */
+        else if (!kstrcmp(k, "nmistack")) idt_test_nmi_overflow();                                                 /* NMI handler recurses until its own 8 KiB stack is used up */
         else if (!kstrcmp(k, "canary")) sched_spawn("canaryhog", canary_hog, 0, 0, 0, 0, false);
         else if (!kstrcmp(k, "bstack")) boot_hog_rec(0);                                                        /* recurses on the boot thread itself until its 128 KiB stack is used up */
         else if (!kstrcmp(k, "stack")) sched_spawn("stackhog", stack_hog, 0, 0, 0, 0, false);                  /* a kernel thread that recurses until its 16 KiB stack is used up */
@@ -282,7 +283,7 @@ static void t_exec(term_t *t) {
     } else if (!kstrcmp(c, "help")) {
         t_puts(t, "Commands:\n");
         t_puts(t, "  cache     block cache statistics\n");
-        t_puts(t, "  mouse                   mouse driver counters (lost PS/2 bytes, resyncs)\n  crash [ud|pf|df|stack|bstack|canary|div|msg]   test the panic screen (stops the OS!); there press S to save /CRASH.TXT\n");
+        t_puts(t, "  mouse                   mouse driver counters (lost PS/2 bytes, resyncs)\n  crash [ud|pf|df|stack|bstack|nmistack|canary|div|msg]   test the panic screen (stops the OS!); there press S to save /CRASH.TXT\n");
         t_puts(t, "  crashlog [full|clear]   show the saved crash report with function names;  ksym 0xADDR   name an address\n");
         t_puts(t, "  acpi                what the ACPI tables say: CPUs, APICs, HPET\n");
         t_puts(t, "  dls|dcat|dcp N ...  look at another disk read-only (list with: disks)\n");
