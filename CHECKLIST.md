@@ -170,6 +170,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-12-09 - Ask Friday AI in the Code editor + voice bridge bug fix
+- Done: Ctrl+J / Edit > Ask Friday AI now also works in Code (instruction/comment -> code, code -> fix/improve; ``` fences the model adds are removed). Notepad and Code share one helper (ai.c `ai_edit_ask/poll`). Bug fixed in tools/friday_bridge.py: "ode|joy" matched inside "code"/"mode", so "open code" played Ode to Joy; now whole-word. New harness case for phrase routing (11 phrases: commands vs questions).
+- Verified (QEMU): screenshot - a "// function that adds two numbers in C" comment sent from Code was replaced by the mock's fenced answer without the fences (43 chars, status "AI answer inserted"); the bridge routing case; make test 44/44.
+- NOT verified: a real AI service; Writer/Sheets/Slides (no Ask AI there); the Code path has no harness case of its own (only the screenshot; the shared helper is covered by the Notepad case).
 ### 2026-12-06 - Notepad "Ask Friday AI" (Ctrl+J)
 - Done: in Notepad, Ctrl+J (or Edit > Ask Friday AI) sends the selected text (or the whole note, first 2.5 KB) to Friday AI with an instruction to answer/improve it; the answer replaces the selection (or is added at the end of the note) and Ctrl+Z undoes it. Runs on the same background job as the chat window (ai.c `ai_async_start/poll`, owner-tagged), so the desktop never freezes. If the AI fails, a notification shows the error.
 - Verified (QEMU): screenshot - a selected instruction was replaced by the mock answer, status bar "AI answer inserted"; harness case checks the mock API receives the editor instruction + the text; make test 43/43.

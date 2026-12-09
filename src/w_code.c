@@ -11,7 +11,7 @@
 #define FINDH  34
 #define TABW   4
 
-enum { M_NEW = 1, M_OPEN, M_SAVE, M_SAVEAS, M_RUN, M_UNDO, M_REDO, M_CUT, M_COPY, M_PASTE, M_ALL, M_FIND, M_NEXT, M_IND, M_UNIND, M_COMM };
+enum { M_NEW = 1, M_OPEN, M_SAVE, M_SAVEAS, M_RUN, M_UNDO, M_REDO, M_CUT, M_COPY, M_PASTE, M_ALL, M_FIND, M_NEXT, M_IND, M_UNIND, M_COMM, M_AI };
 enum { C_DEF, C_KW, C_TYPE, C_STR, C_COM, C_NUM, C_PRE, C_FN, NCOL };
 static const uint32_t TCOL[NCOL] = { 0x001D1D1F, 0x009B2393, 0x000B4F79, 0x00C41A16, 0x005D6C79, 0x001C00CF, 0x00643820, 0x00326D74 };
 
@@ -44,9 +44,10 @@ static const ui_menuitem_t edit_items[] = {
     { "Undo", M_UNDO, "Ctrl+Z" }, { "Redo", M_REDO, "Ctrl+Y" }, { NULL, 0, NULL },
     { "Cut", M_CUT, "Ctrl+X" }, { "Copy", M_COPY, "Ctrl+C" }, { "Paste", M_PASTE, "Ctrl+V" }, { "Select All", M_ALL, "Ctrl+A" }, { NULL, 0, NULL },
     { "Find / go to :line", M_FIND, "Ctrl+F" }, { "Find Next", M_NEXT, "Enter in Find" }, { NULL, 0, NULL },
-    { "Indent", M_IND, "Tab" }, { "Unindent", M_UNIND, "Shift+Tab" }, { "Toggle comment", M_COMM, "Ctrl+K" },
+    { "Indent", M_IND, "Tab" }, { "Unindent", M_UNIND, "Shift+Tab" }, { "Toggle comment", M_COMM, "Ctrl+K" }, { NULL, 0, NULL },
+    { "Ask Friday AI", M_AI, "Ctrl+J" },
 };
-static const ui_menu_t menus[] = { { "File", file_items, 6 }, { "Edit", edit_items, 14 } };
+static const ui_menu_t menus[] = { { "File", file_items, 6 }, { "Edit", edit_items, 16 } };
 
 typedef struct {
     uint32_t dir;
@@ -55,6 +56,7 @@ typedef struct {
     const lang_t *lg;
     int top, left;
     char msg[44];
+    ai_edit_t ai;                               /* Ctrl+J: Ask Friday AI */
     int cw, ch;
     bool dragging;
     ui_menubar_t bar;
@@ -316,6 +318,7 @@ static void act(window_t *w, cd_t *n, int id) {
     case M_IND: indent_lines(n, false); break;
     case M_UNIND: indent_lines(n, true); break;
     case M_COMM: toggle_comment(n); break;
+    case M_AI: ai_edit_ask(n, e, &n->ai, true, n->msg, sizeof n->msg); break;
     }
     scroll_to_caret(n);
 }
@@ -403,6 +406,7 @@ static void cd_key(window_t *w, int ch) {
         if (l == 'f') { act(w, n, M_FIND); return; }
         if (l == 'r') { act(w, n, M_RUN); return; }
         if (l == 'k') { act(w, n, M_COMM); return; }
+        if (l == 'j') { act(w, n, M_AI); return; }
     }
     if (n->find_open && n->find.focus) {
         if (ch == 27) { n->find_open = false; n->find.focus = false; return; }
@@ -460,6 +464,12 @@ static void cd_wheel(window_t *w, int dz) {
     if (n->top > max) n->top = max;
     if (n->top < 0) n->top = 0;
 }
+static bool cd_poll(window_t *w) {
+    cd_t *n = w->priv;
+    bool ch = ai_edit_poll(n, n->ed, &n->ai, n->msg, sizeof n->msg);
+    if (ch) scroll_to_caret(n);
+    return ch;
+}
 static void cd_resize(window_t *w, int cw, int ch) { cd_t *n = w->priv; n->cw = cw; n->ch = ch; scroll_to_caret(n); }
 static void cd_destroy(window_t *w) { cd_t *n = w->priv; ued_free(n->ed); }
 
@@ -471,7 +481,7 @@ window_t *app_code(int x, int y, uint32_t dir, const char *name) {
     n->ed = ed; n->cw = 700; n->ch = 460; n->dir = dir; n->lg = &L_C;
     n->bar.menus = menus; n->bar.nmenus = 2; n->bar.open = -1; n->bar.hot = -1;
     w->x = x; w->y = y; w->w = n->cw + 2; w->h = n->ch + TITLE_H + 1;
-    w->draw = cd_draw; w->key = cd_key; w->mouse = cd_mouse; w->wheel = cd_wheel; w->destroy = cd_destroy; w->resize = cd_resize; w->minw = 420; w->minh = 240; w->want_hover = true;
+    w->draw = cd_draw; w->key = cd_key; w->mouse = cd_mouse; w->wheel = cd_wheel; w->destroy = cd_destroy; w->poll = cd_poll; w->resize = cd_resize; w->minw = 420; w->minh = 240; w->want_hover = true;
     w->priv = n;
     set_title(w, n);
     if (name) cd_load(w, n, dir, name);

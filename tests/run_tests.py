@@ -487,6 +487,19 @@ def test_notepad_ai(vm):
         srv.shutdown()
     return problems
 
+def test_bridge_intents(vm):
+    """tools/friday_bridge.py phrase routing (no VM needed): short app commands vs questions for the AI; 'open code' once played Ode to Joy because 'ode' matched inside 'code'"""
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import friday_bridge as fb
+    want = {"open code": ("cmd", (1, 15)), "open the code editor": ("cmd", (1, 15)), "open ai": ("cmd", (1, 17)), "hey Friday open the browser": ("cmd", (1, 10)),
+            "play ode to joy": ("cmd", (9, 0)), "volume 40": ("cmd", (11, 40)), "close": ("cmd", (2, 0)), "notepad": ("cmd", (1, 5)),
+            "what is a node in a linked list": ("ask", None), "why is the sky blue": ("ask", None), "explain how a scheduler works in an operating system": ("ask", None)}
+    problems = []
+    for text, (kind, it) in want.items():
+        k, i, _ = fb.decide(text)
+        if k != kind or (kind == "cmd" and i != it): problems.append(f"{text!r} -> {k} {i}, wanted {kind} {it}")
+    return problems
+
 FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
               ("second disk: dcp copy, restore, busy refusal", test_second_disk_copy),
               ("HTTP keep-alive (connection count on the host)", test_http_keepalive),
@@ -495,6 +508,7 @@ FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
               ("TLS verification on (private CA, RSA/ECDSA, SHA-384)", test_tls_verify),
               ("server sockets (listen/accept, 100 KB reply)", test_server_sockets),
               ("python http.server serves a file", test_python_http_server),
+              ("voice bridge routing: commands vs questions", test_bridge_intents),
               ("Friday AI over HTTPS (mock API, history, reply decoding)", test_ai),
               ("voice bridge over COM2: app command + spoken question/answer", test_voice),
               ("Friday AI /crash and /file send disk files to the API", test_ai_files),

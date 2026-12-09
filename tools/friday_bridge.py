@@ -40,7 +40,7 @@ def intent(text):
     m = re.search(r"volume (\d+)", t)
     if m: return (11, min(100, int(m.group(1))))
     if re.search(r"pause|stop music|resume|थांब", t): return (10, 0)
-    if re.search(r"ode|joy", t): return (9, 0)
+    if re.search(r"\bode\b|\bjoy\b", t): return (9, 0)
     if re.search(r"elise", t): return (9, 1)
     if re.search(r"mouse run|chiptune|play (a )?song|gaana laga|गाणे लाव", t): return (9, 2)
     if re.search(r"close|band|बंद", t) and not re.search(OPEN, t):  return (2, 0)
