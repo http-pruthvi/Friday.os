@@ -10,6 +10,15 @@ media player is the *last* thing on the list, because it needs almost everything
   PIT timer, RTC clock, window manager (drag, focus, close), taskbar,
   Terminal / Paint / About apps, reboot and shutdown (QEMU + VirtualBox)
 
+## Status update 2026-12-09 (newest first; details and "NOT verified" lists are in CHECKLIST.md)
+- [x] **Friday AI + voice** (2026-12-04..09): chat app, Terminal `ai`, `/crash` and `/file`, Ctrl+J in Notepad and Code, spoken questions over COM2 (host bridge), HTTPS POST. QEMU + mock API only. See AI_VOICE.md.
+- [x] **Reliability**: kernel stack guard pages + canary (boot thread too), IST stacks with guard pages for #DF / NMI / #MC, panic screen names the cause, `crash` test commands (df, pf, stack, bstack, nmistack, canary), `ps`, `peek`.
+- [x] **USB**: xHCI polled HID: boot keyboard, boot mouse, USB tablet (absolute pointer, report descriptor parsed). PS/2 mouse hardened (resync, filters) + `mouse` counters. QEMU only.
+- [x] **Tests**: `make test` = 45 automatic cases (QEMU/OVMF; mock AI server, voice round trip, panics, TLS suites).
+- [x] **Debug helper**: Terminal `diag` (build id, mouse, USB, network, AI) and VBOX_TEST.md.
+- [ ] **Open, needs the user's VirtualBox / real PC**: mouse "teleport" bug, real AI service (default host/model are guesses), real microphone, USB on real hardware. Everything marked QEMU-only above.
+- [ ] **Open, kernel**: APIC/IOAPIC + SMP (needs VirtualBox tests), interactive kernel debugger, TLS 1.2 resumption + client certs, SCM_CREDENTIALS, guard page for the remaining interrupt stacks, MP3/OGG, USB storage.
+
 ## Phase 3: a real kernel  (DONE except APIC)
 - [x] Per-process address spaces (own page tables, kernel half shared)
 - [x] Preemptive round-robin scheduler, kernel threads, sleep, TSS
@@ -36,7 +45,7 @@ media player is the *last* thing on the list, because it needs almost everything
 - [x] Browser inline images (<img> PNG/JPEG over http/https/file, up to 8 per page, click-through links)
 - [x] Window resize (bottom-right grip) + maximize (green button) for Browser, Notepad, Photos
 - [x] Resize + maximize for Terminal (reflows to the window, TIOCGWINSZ follows) and Files; interlaced (Adam7) PNG; type-to-search filter in Files (done 2026-11-05, QEMU-tested with disk/PICS/ADAM7.PNG). [x] Resize for Paint (already) and Music (2026-11-15), [x] progressive JPEG (2026-11-15). [x] search across subfolders (2026-11-15), [x] Terminal tabs + split view (2026-11-15), [x] HTTP keep-alive, TLS ChaCha20/AES-256, epoll, socketpair (2026-11-14/15)
-- USB stack (xHCI) so USB mouse/keyboard work on real PCs
+- [x] USB stack (xHCI) for USB keyboard/mouse/tablet (polled; QEMU-verified only, real PCs still to test)
 - Better UI toolkit: buttons, menus, text boxes, scrollbars, anti-aliased TTF fonts
 - Calculator, settings, clock/calendar, screensaver
 
@@ -104,11 +113,11 @@ media player is the *last* thing on the list, because it needs almost everything
 ## What a full OS needs (checklist, 2026-11-04) - status for Friday OS
 Kernel: memory (demand paging, munmap, swap, copy-on-write fork: missing), scheduler (preemptive: done; priorities, idle hlt + idle measurement: done; SMP/APIC, frequency scaling: missing), interrupts (PIC: done; ACPI tables + HPET clock: done, APIC/IOAPIC interrupts/SMP: missing), security (ring 0/3 + pointer checks: done; users, permissions: missing), IPC (pipes, signals, Unix sockets: done; shared memory, semaphores: missing).
 Storage: FAT32 (done, with LFN); journaling/own FS, permissions, NVMe, USB storage, block cache: missing.
-Drivers: keyboard, PS/2 mouse, e1000, AC97, framebuffer (done); USB, Wi-Fi, Bluetooth, GPU accel, touchpad, ACPI/battery: missing.
+Drivers: keyboard, PS/2 mouse, USB HID (xHCI, QEMU only), e1000, AC97, HDA, framebuffer (done); Wi-Fi, Bluetooth, GPU accel, touchpad, ACPI/battery: missing.
 Networking: TCP/IP, DNS, DHCP, TLS client (done); IPv6, firewall, listen/accept server sockets, Wi-Fi: missing.
 User space: GUI, text browser, terminal, Linux compat (done); installer, package manager UI, accounts/login, clipboard, drag and drop, accessibility: missing.
 Apps: JavaScript-capable browser (biggest item), office/PDF viewer, video player, mail, calendar: missing.
-Dev/reliability: serial log (done); panic screen + crash dump/backtrace (done), kernel debugger (interactive: missing), automatic tests/CI, BIOS boot, secure boot: missing.
+Dev/reliability: serial log (done); panic screen + crash dump/backtrace (done), kernel debugger (interactive: missing), automatic tests (done, 45 cases; no CI server), BIOS boot, secure boot: missing.
 Goal-based order: real PC -> USB, ACPI, NVMe first; apps -> sockets, GUI path, JavaScript browser; learning/final-year project -> polish, tests, documentation.
 
 Working mode: build the Remaining list above one item at a time, in order.
