@@ -242,6 +242,48 @@ int ai_async_poll(const void *owner, char *out, int max) {      /* 0 still worki
     return r;
 }
 
+/* Shared "Ask Friday AI" (Ctrl+J) for the text editors (Notepad, Code): the selection - or the whole text - goes out, the answer replaces the selection /
+ * is appended, and Ctrl+Z undoes it. Fences (```) the model may add around code are removed. */
+void ai_edit_ask(const void *owner, ued_t *e, ai_edit_t *st, bool code, char *msg, int msgmax) {
+    if (st->wait) { kstrcpy_n(msg, "AI is busy...", (size_t)msgmax); return; }
+    static char prompt[3700];
+    int sa, sb; bool sel = ued_selection(e, &sa, &sb);
+    if (!sel) { sa = 0; sb = e->len; }
+    if (sb - sa > 2500) sb = sa + 2500;
+    if (sb <= sa) { kstrcpy_n(msg, code ? "write some code or a comment first" : "write something first", (size_t)msgmax); return; }
+    int pl = ksnprintf(prompt, sizeof prompt, code
+        ? "The user is in a code editor and sent you the text below. If it is an instruction or a comment describing what they want, write the code; if it is code, fix or improve it. Reply with only the resulting code (comments are fine), no markdown fences, no commentary.\n---\n"
+        : "The user is in a plain-text editor and sent you the text below. If it is an instruction or a question, answer it; if it is draft text, improve it. Reply with only the resulting text, no commentary.\n---\n");
+    memcpy(prompt + pl, e->buf + sa, (size_t)(sb - sa)); prompt[pl + sb - sa] = 0;
+    for (char *c = prompt + pl; *c; c++) if ((unsigned char)*c >= 127) *c = '?';
+    if (ai_async_start(owner, prompt)) { st->wait = true; st->sel = sel; st->a = sa; st->b = sb; kstrcpy_n(msg, "asking Friday AI...", (size_t)msgmax); }
+    else kstrcpy_n(msg, "AI busy / not set up", (size_t)msgmax);
+}
+
+bool ai_edit_poll(const void *owner, ued_t *e, ai_edit_t *st, char *msg, int msgmax) {      /* true when something changed (redraw) */
+    if (!st->wait) return false;
+    static char out[AI_REPLY];
+    int r = ai_async_poll(owner, out, (int)sizeof out);
+    if (r == 0) return false;
+    st->wait = false;
+    if (r == 2) { kstrcpy_n(msg, "AI request lost", (size_t)msgmax); return true; }
+    if (r < 0) { kstrcpy_n(msg, "AI error (see Friday AI app)", (size_t)msgmax); notify("Friday AI", out); return true; }
+    int w = 0;                                                         /* drop ``` fence lines */
+    for (char *p = out; *p;) {
+        char *nl = p; while (*nl && *nl != '\n') nl++;
+        bool fence = !kstrncmp(p, "```", 3);
+        if (!fence) { memmove(out + w, p, (size_t)(nl - p)); w += (int)(nl - p); if (*nl) out[w++] = '\n'; }
+        p = *nl ? nl + 1 : nl;
+    }
+    while (w > 0 && out[w - 1] == '\n') w--;
+    out[w] = 0;
+    if (st->sel) { int a = st->a < e->len ? st->a : e->len, b = st->b < e->len ? st->b : e->len; e->anchor = a; e->caret = b; }
+    else { e->anchor = e->caret = e->len; ued_insert(e, "\n\n", 2); }
+    ued_insert(e, out, w);
+    kstrcpy_n(msg, "AI answer inserted (Ctrl+Z undoes)", (size_t)msgmax);
+    return true;
+}
+
 /* ------------------------------------------------------------------ chat window */
 #define TXCAP  16000
 #define INH    44

@@ -17,6 +17,11 @@ typedef struct {
     ued_op_t redo[UED_UNDO_MAX]; int nredo;
 } ued_t;
 
+/* "Ask Friday AI" for text editors (ai.c): state lives in the editor window */
+typedef struct { bool wait, sel; int a, b; } ai_edit_t;
+void ai_edit_ask(const void *owner, ued_t *e, ai_edit_t *st, bool code, char *msg, int msgmax);
+bool ai_edit_poll(const void *owner, ued_t *e, ai_edit_t *st, char *msg, int msgmax);
+
 ued_t *ued_new(int cap);
 void   ued_free(ued_t *e);
 void   ued_set_text(ued_t *e, const char *s, int n);          /* replaces everything, clears undo, caret at 0 */
