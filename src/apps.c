@@ -301,7 +301,7 @@ static void t_exec(term_t *t) {
         t_puts(t, "  open APP  open paint|files|notepad|tasks\n");
         t_puts(t, "  reboot    restart the machine\n");
         t_puts(t, "  shutdown  power off\n");
-        t_puts(t, "  ip|ping|dns|wget|nslookup  network tools\n  ai <question>           ask Friday AI (set the key once in the Friday AI app)\n");
+        t_puts(t, "  ip|ping|dns|wget|nslookup  network tools\n  diag                    build id + mouse, USB, network, AI status (copy this when reporting a problem)\n  ai <question>           ask Friday AI (set the key once in the Friday AI app)\n");
         t_puts(t, "  NAME args  run a Linux program from /BIN\n");
         t_puts(t, "  fpkg get URL [NAME]|list|rm NAME  install programs\n");
     } else if (!kstrcmp(c, "ls")) {
@@ -492,6 +492,14 @@ static void t_exec(term_t *t) {
             while (inst_step()) if (inst_percent() / 10 != last) { last = inst_percent() / 10; ksnprintf(out, sizeof out, "install %d%%\n", inst_percent()); serial_puts(out); }
             t_puts(t, inst_message()); t_putc(t, '\n');
         }
+    } else if (!kstrcmp(c, "diag")) {                                  /* one screen with everything needed to report a problem from a real PC / VirtualBox */
+        char b[300];
+        ksnprintf(b, sizeof b, "FRIDAY DIAG  build %s  screen %ux%u  up %us\n", build_id, (unsigned)fb.width, (unsigned)fb.height, (unsigned)(ticks / 100)); t_puts(t, b);
+        mouse_stats(b, sizeof b); t_puts(t, b);
+        t_puts(t, xhci_info());
+        if (!net.present) t_puts(t, "net: no network card\n");
+        else { char s1[16]; net_ip_str(net.ip, s1); ksnprintf(b, sizeof b, "net: link %s, %s%s\n", net.link ? "up" : "down", net.bound ? "ip " : "no IP yet", net.bound ? s1 : ""); t_puts(t, b); }
+        ai_status(b, sizeof b); t_puts(t, b); t_puts(t, "\n");
     } else if (!kstrcmp(c, "usb")) {
         t_puts(t, xhci_info());
     } else if (!kstrncmp(c, "sysprot", 7)) {

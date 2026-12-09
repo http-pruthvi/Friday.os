@@ -147,6 +147,8 @@ static bool has(const char *h, const char *n) {
     return false;
 }
 
+void ai_status(char *out, int n) { cfg_load(); ksnprintf(out, (size_t)n, "AI: %s%s  model %s  key %s  tls %s", cfg.host, cfg.path, cfg.model, cfg.key[0] ? "set" : "NOT set", cfg.tls ? "on" : "off"); }
+
 /* ------------------------------------------------------------------ one request */
 static struct { bool user; char text[HIST_LEN]; } hist[HIST_N];
 static int hist_n;

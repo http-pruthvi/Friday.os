@@ -170,6 +170,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-12-09 - `diag` command, build id, VirtualBox test checklist
+- Done: Terminal `diag` prints build id (git commit, "-dirty" if tracked files changed; generated into build/buildid.c on every make), screen size, uptime, mouse/USB counters, network state and the AI config status (key set or not, never the key) in one screen, to paste when reporting problems from VirtualBox/real PCs. New VBOX_TEST.md: 10-minute step list for the three things still unverified outside QEMU (mouse, real AI service, voice).
+- Verified (QEMU): harness case for `diag` (build line, PS/2 counters, net up, AI status); make test 45/45; the build id changes with the commit.
+- NOT verified: VirtualBox itself (that is what the checklist is for); the build id when building from a source ZIP without git (it says "unknown").
 ### 2026-12-09 - Ask Friday AI in the Code editor + voice bridge bug fix
 - Done: Ctrl+J / Edit > Ask Friday AI now also works in Code (instruction/comment -> code, code -> fix/improve; ``` fences the model adds are removed). Notepad and Code share one helper (ai.c `ai_edit_ask/poll`). Bug fixed in tools/friday_bridge.py: "ode|joy" matched inside "code"/"mode", so "open code" played Ode to Joy; now whole-word. New harness case for phrase routing (11 phrases: commands vs questions).
 - Verified (QEMU): screenshot - a "// function that adds two numbers in C" comment sent from Code was replaced by the mock's fenced answer without the fences (43 chars, status "AI answer inserted"); the bridge routing case; make test 44/44.
