@@ -500,7 +500,16 @@ def test_bridge_intents(vm):
         if k != kind or (kind == "cmd" and i != it): problems.append(f"{text!r} -> {k} {i}, wanted {kind} {it}")
     return problems
 
+def test_diag(vm):
+    """Terminal `diag`: one screen with build id, mouse counters, USB, network and AI status (what to paste when reporting a problem from VirtualBox / a real PC)"""
+    ok, out = vm.run("diag", r"AI: ", 20)
+    problems = []
+    for want in ("FRIDAY DIAG  build ", "PS/2 packets", "net: link up", "key set"):
+        if want not in out: problems.append(f"diag output lacks {want!r}: {out.strip()[-300:]!r}")
+    return problems
+
 FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
+              ("diag command: build id, mouse, USB, network, AI", test_diag),
               ("second disk: dcp copy, restore, busy refusal", test_second_disk_copy),
               ("HTTP keep-alive (connection count on the host)", test_http_keepalive),
               ("TLS cipher suites against host openssl", test_tls_suites),

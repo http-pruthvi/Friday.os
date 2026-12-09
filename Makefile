@@ -9,16 +9,26 @@ CFLAGS  := -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector \
 LDFLAGS := -nostdlib -static -z max-page-size=0x1000 -T linker.ld
 
 UPROGS := build/user/hello.elf build/user/counter.elf build/user/spin.elf build/user/crash.elf
-OBJ := $(patsubst src/%.c,build/%.o,$(wildcard src/*.c)) build/cpu.o build/userprogs.o build/wfonts.o
+OBJ := $(patsubst src/%.c,build/%.o,$(wildcard src/*.c)) build/cpu.o build/userprogs.o build/wfonts.o build/buildid.o
 
 UCFLAGS := -std=gnu11 -O2 -ffreestanding -fno-pic -fno-pie -fno-stack-protector \
            -mno-red-zone -mgeneral-regs-only -Iuser
 
 OVMF ?= $(firstword $(wildcard /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share/ovmf/OVMF.fd))
 
-.PHONY: all clean run image vdi
+.PHONY: all clean run image vdi FORCE
 
 all: image
+
+FORCE:
+
+# build id (git commit, "-dirty" if tracked files changed) compiled into the kernel: shown by the Terminal `diag` command
+build/buildid.c: FORCE
+	@mkdir -p build
+	@printf 'const char *build_id = "%s";\n' "$$(git rev-parse --short HEAD 2>/dev/null || echo unknown)$$(git diff --quiet 2>/dev/null || echo -dirty)" > build/buildid.tmp
+	@cmp -s build/buildid.tmp build/buildid.c || cp build/buildid.tmp build/buildid.c
+build/buildid.o: build/buildid.c
+	$(CC) $(CFLAGS) -c $< -o $@
 
 build/%.o: src/%.c src/kernel.h
 	@mkdir -p build
