@@ -359,9 +359,15 @@ def test_panics(_vm):
             for k in ["r","e","g","s","ret"]: v.key(k); time.sleep(0.15)
             if not v.wait_for("rflags 0x", 10): problems.append("debugger: `regs` printed nothing")
             for k in ["b","t","ret"]: v.key(k); time.sleep(0.15)
-            if not v.wait_for("#0 0x", 10): problems.append("debugger: `bt` printed no frame")
+            if not v.wait_for(r"#0 0x[0-9a-f]+ [A-Za-z_]\w+", 10): problems.append("debugger: `bt` frame #0 has no function name")
             for k in ["m","spc","0","x","1","spc","4","ret"]: v.key(k); time.sleep(0.15)
             if not v.wait_for("not mapped", 10): problems.append("debugger: `m 0x1 4` should say not mapped")
+            n0 = len(v.log())
+            for k in ["l","o","g","ret"]: v.key(k); time.sleep(0.15)
+            time.sleep(2)
+            if len(v.log()) - n0 < 40: problems.append("debugger: `log` printed (almost) nothing")
+            for k in ["s","a","v","e","ret"]: v.key(k); time.sleep(0.15)
+            if not v.wait_for("saved /CRASH.TXT", 15): problems.append("debugger: `save` did not report saved")
     finally:
         v.close(); shutil.rmtree(tmp, ignore_errors=True)
     return problems
