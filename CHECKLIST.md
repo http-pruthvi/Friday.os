@@ -35,7 +35,7 @@ Biggest multipliers: (1) you testing friday.vdi in VirtualBox every few steps (n
 | APIC / IOAPIC / HPET | [~] | Q | ACPI MADT + HPET tables parsed (`acpi` command), HPET gives clock_gettime nanosecond resolution, local APIC id/version/timer frequency probed (masked timer, no interrupts) 2026-11-16; interrupts still on 8259 PIC + PIT, no LAPIC/IOAPIC interrupt delivery, no SMP |
 | SMP (multi-core) | [ ] | - | one CPU used |
 | Process priorities, power saving | [~] | Q | Priorities done (Low/Normal/High, weighted scheduler, Tasks click, setpriority). Power saving: the GUI loop already slept in hlt when idle; now measured (`idle` command, ~90 % idle in QEMU with nothing running, test) 2026-11-16. CPU frequency scaling, deeper C-states, tickless idle still open |
-| Panic screen / crash dumps / kernel debugger | [~] | Q | full-screen panic (exception name, RIP, regs, stack, R = restart) done 2026-11-13; crash report with backtrace + function names (KSYMS.TXT), S saves /CRASH.TXT, Terminal `crashlog`/`ksym` done 2026-11-15; interactive kernel debugger still missing |
+| Panic screen / crash dumps / kernel debugger | [~] | Q | full-screen panic (exception name, RIP, regs, stack, R = restart) done 2026-11-13; crash report with backtrace + function names (KSYMS.TXT), S saves /CRASH.TXT, Terminal `crashlog`/`ksym` done 2026-11-15; D key = small post-mortem debugger (`regs`, `bt` with names, `m ADDR [N]` page-table checked, `log`, `save`, `reboot`), mirrored to serial, QEMU-tested 2026-12-13. NOT verified: VirtualBox, USB-only keyboards (panic screen polls raw PS/2), `log`/`save`/`bt` names in the test. No live stepping/breakpoints |
 | BIOS (legacy) boot | [ ] | - | UEFI only |
 
 ## 2. Storage / filesystem
