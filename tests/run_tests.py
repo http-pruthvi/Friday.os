@@ -347,6 +347,23 @@ def test_panics(_vm):
         if not v.wait_for(re.escape("KERNEL PANIC: Non-maskable interrupt (vector 2)"), 20): problems.append("monitor `nmi`: no NMI panic text on the serial port")
     finally:
         v.close(); shutil.rmtree(tmp, ignore_errors=True)
+    tmp = tempfile.mkdtemp(prefix="friday-dbg-")                  # panic-screen debugger: D, then bt / regs / m RIP
+    v = Vm(tmp)
+    try:
+        v.type("serial on\n"); v.wait_for("serial mirror on", 20)
+        v.type("crash pf\n")
+        if not v.wait_for("KERNEL PANIC: Page fault", 30): problems.append("debugger: no panic screen")
+        else:
+            time.sleep(1.5); v.key("d")
+            if not v.wait_for("dbg> ", 10): problems.append("debugger: D gave no prompt")
+            for k in ["r","e","g","s","ret"]: v.key(k); time.sleep(0.15)
+            if not v.wait_for("rflags 0x", 10): problems.append("debugger: `regs` printed nothing")
+            for k in ["b","t","ret"]: v.key(k); time.sleep(0.15)
+            if not v.wait_for("#0 0x", 10): problems.append("debugger: `bt` printed no frame")
+            for k in ["m","spc","0","x","1","spc","4","ret"]: v.key(k); time.sleep(0.15)
+            if not v.wait_for("not mapped", 10): problems.append("debugger: `m 0x1 4` should say not mapped")
+    finally:
+        v.close(); shutil.rmtree(tmp, ignore_errors=True)
     return problems
 
 def test_ai(vm):
