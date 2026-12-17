@@ -600,6 +600,7 @@ window_t *app_installer(int x, int y);
 window_t *app_ai(int x, int y);                         /* Friday AI chat (ai.c) */
 bool ai_query(const char *q, char *out, int outmax);   /* one blocking request; false = out holds the error */
 void ai_forget(void);
+bool ai_local(const char *q, char *out, int outmax);   /* offline helper (ai_local.c): false = could not help */
 void ai_status(char *out, int n);
 extern const char *build_id;                    /* git commit of this build (build/buildid.c) */
 bool ai_async_start(const void *owner, const char *prompt);              /* background question for another app (Notepad Ctrl+J) */

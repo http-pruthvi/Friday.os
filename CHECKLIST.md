@@ -170,6 +170,12 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-12-17 - Friday AI offline helper (built-in, no key, no network)
+- Done: src/ai_local.c. With no API key in /AI.CFG, Friday AI (chat window, Terminal `ai`, voice) answers from a built-in helper instead of asking for a key: ~25 hand-written answers about Friday OS (commands, apps, shortcuts, crash screen/debugger, network, VirtualBox hints, voice, Office apps), integer math (`12 * 7 + 3`, + - * / % and brackets), opening apps ("open paint", "kholo paint" -> ACTION line), live uptime and IP. Answers start with "[offline]". Unknown questions get an honest "I only know Friday OS" line; text-editing requests (Ctrl+J) are refused with a pointer to /key. Setting a key switches to the online model as before.
+- This is NOT a language model: keyword matching over a fixed table (a question needs 2 matching words). It cannot chat, summarise or write.
+- Verified (QEMU): harness case (AI.CFG removed in a fresh VM: commands, math = 87, opening paint, crash question, unknown question); screenshots of the chat window (debugger answer, "kholo paint" opened Paint).
+- NOT verified: Hinglish phrasing beyond the few keywords (kholo, khol, chalu), wrong matches on unusual wording, VirtualBox.
+- Not started: the "tiny neural model" (llama2.c-style, TinyStories ~15M) as a Linux program: needs a model file from the internet (my sandbox download attempt was blocked) and gives only short children's stories, no Q&A.
 ### 2026-12-17 - Ask Friday AI in Writer (Ctrl+J) + tests for Code / Writer Ctrl+J
 - Done: Writer: Ctrl+J / Edit > Ask Friday AI sends the selected text (or the whole document, first 2.5 KB) to Friday AI; the answer (``` lines removed) replaces the selection or is appended after a blank line, as its own undo step (Ctrl+Z restores the old text). Formatting of the replaced text is lost (plain answer takes the current style). New harness cases: Code Ctrl+J (request prompt) and Writer Ctrl+J (request prompt).
 - Verified (QEMU): screenshots - answer with 2 paragraphs replaced the selected sentence, Ctrl+Z brought it back (bug found on the way: the answer merged into the previous typing undo step when it came back within 1.2 s, so Ctrl+Z emptied the page; fixed). Harness cases pass.

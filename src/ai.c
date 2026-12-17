@@ -168,7 +168,7 @@ void ai_forget(void) { hist_n = 0; }
 bool ai_query(const char *q, char *out, int outmax) {
     if (in_flight) { kstrcpy_n(out, "Still busy with the previous question.", (size_t)outmax); return false; }
     cfg_load();
-    if (!cfg.key[0]) { kstrcpy_n(out, "No API key yet. Type  /key YOUR_KEY  here (free key: aistudio.google.com, or any OpenAI-compatible service).", (size_t)outmax); return false; }
+    if (!cfg.key[0]) return ai_local(q, out, outmax);                  /* offline helper (ai_local.c) until a key is set */
     if (!net.ip) { kstrcpy_n(out, "No network. Check that the VM has an Intel PRO/1000 adapter set to NAT or Bridged.", (size_t)outmax); return false; }
     in_flight = true;
 
@@ -463,7 +463,7 @@ static void ai_draw(window_t *w, int cx, int cy) {
     }
     if (a->nln == 0 && !a->waiting) {
         gfx_text(&font_ui, cx + 10, cy + 8, "Friday AI - ask anything, or say \"open browser\".", COL_INK2);
-        gfx_text(&font_ui, cx + 10, cy + 30, "First time: type  /key YOUR_API_KEY   (/help for commands)", COL_INK2);
+        gfx_text(&font_ui, cx + 10, cy + 30, "No key = offline helper (Friday OS questions, math, open apps). Online: /key YOUR_KEY", COL_INK2);
     }
 
     int by = cy + a->ch - INH;                                          /* input bar */
