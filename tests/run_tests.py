@@ -572,6 +572,23 @@ def test_writer_ai(vm):
         srv.shutdown()
     return problems
 
+def test_ai_offline(_vm):
+    """no API key (AI.CFG removed): Friday AI answers from the built-in offline helper: Friday OS knowledge, integer math, app opening; a text-editing request is refused politely"""
+    problems = []
+    tmp = tempfile.mkdtemp(prefix="friday-offai-")
+    v = Vm(tmp)
+    try:
+        v.type("serial on\n"); v.wait_for("serial mirror on", 20)
+        v.run("rm /AI.CFG", r"friday>", 15)
+        for q, want in [("what commands are there", "[offline] Terminal commands"), ("what is 12 * 7 + 3", "= 87"), ("how to open paint", "Opening paint"),
+                        ("my app crashed with a red screen", "panic screen"), ("tell me a joke about cats", "I only know Friday OS")]:
+            ok, out = v.run("ai " + q, re.escape(want), 30)
+            if not ok: ok, out = v.run("ai " + q, re.escape(want), 30)
+            if not ok: problems.append(f"ai {q!r}: no {want!r}")
+    finally:
+        v.close(); shutil.rmtree(tmp, ignore_errors=True)
+    return problems
+
 def test_bridge_intents(vm):
     """tools/friday_bridge.py phrase routing (no VM needed): short app commands vs questions for the AI; 'open code' once played Ode to Joy because 'ode' matched inside 'code'"""
     sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -608,6 +625,7 @@ FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
               ("Friday AI /crash and /file send disk files to the API", test_ai_files),
               ("Notepad Ctrl+J asks Friday AI about the selection", test_notepad_ai),
               ("Code Ctrl+J asks Friday AI (code-editor prompt)", test_code_ai),
+              ("Friday AI offline helper (no key)", test_ai_offline),
               ("Writer Ctrl+J asks Friday AI (word-processor prompt)", test_writer_ai),
               ("panic screen: crash df / pf / stack / bstack / nmistack / canary + NMI", test_panics)]
 
