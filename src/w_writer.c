@@ -2,10 +2,10 @@
 
 /* Friday Writer: rich text documents (native .FWD and Word .docx; PDF export comes later). */
 enum { M_NEW = 1, M_OPEN, M_SAVE, M_SAVEAS, M_EXPTXT, M_EXPPDF, M_UNDO, M_REDO, M_CUT, M_COPY, M_PASTE, M_ALL, M_FIND,
-       M_BOLD, M_ITAL, M_UND, M_STRIKE, M_LEFT, M_CENTER, M_RIGHT, M_JUST, M_BUL, M_NUM, M_IND, M_OUTD, M_BIG, M_SMALL };
+       M_BOLD, M_ITAL, M_UND, M_STRIKE, M_LEFT, M_CENTER, M_RIGHT, M_JUST, M_BUL, M_NUM, M_IND, M_OUTD, M_BIG, M_SMALL, M_AI };
 
 static const ui_menuitem_t file_items[] = { { "New", M_NEW, "" }, { "Open...", M_OPEN, "Ctrl+O" }, { "Save", M_SAVE, "Ctrl+S" }, { "Save As...", M_SAVEAS, "" }, { NULL, 0, NULL }, { "Export as text...", M_EXPTXT, "" }, { "Export as PDF...", M_EXPPDF, "" } };
-static const ui_menuitem_t edit_items[] = { { "Undo", M_UNDO, "Ctrl+Z" }, { "Redo", M_REDO, "Ctrl+Y" }, { NULL, 0, NULL }, { "Cut", M_CUT, "Ctrl+X" }, { "Copy", M_COPY, "Ctrl+C" }, { "Paste", M_PASTE, "Ctrl+V" }, { "Select All", M_ALL, "Ctrl+A" }, { NULL, 0, NULL }, { "Find...", M_FIND, "Ctrl+F" } };
+static const ui_menuitem_t edit_items[] = { { "Undo", M_UNDO, "Ctrl+Z" }, { "Redo", M_REDO, "Ctrl+Y" }, { NULL, 0, NULL }, { "Cut", M_CUT, "Ctrl+X" }, { "Copy", M_COPY, "Ctrl+C" }, { "Paste", M_PASTE, "Ctrl+V" }, { "Select All", M_ALL, "Ctrl+A" }, { NULL, 0, NULL }, { "Find...", M_FIND, "Ctrl+F" }, { "Ask Friday AI", M_AI, "Ctrl+J" } };
 static const ui_menuitem_t fmt_items[] = { { "Bold", M_BOLD, "Ctrl+B" }, { "Italic", M_ITAL, "Ctrl+I" }, { "Underline", M_UND, "Ctrl+U" }, { "Strikethrough", M_STRIKE, "" }, { NULL, 0, NULL },
                                            { "Align left", M_LEFT, "Ctrl+L" }, { "Center", M_CENTER, "Ctrl+E" }, { "Align right", M_RIGHT, "Ctrl+R" }, { "Justify", M_JUST, "Ctrl+J" }, { NULL, 0, NULL },
                                            { "Bullet list", M_BUL, "" }, { "Numbered list", M_NUM, "" }, { "Increase indent", M_IND, "" }, { "Decrease indent", M_OUTD, "" }, { NULL, 0, NULL },
@@ -28,6 +28,7 @@ typedef struct {
     bool find_open; ui_field_t find; int popup;           /* popup: 0 none, 1 text colour, 2 highlight */
     bool dragging; int words, chars; char msg[40];
     int click_n; uint64_t click_t; int click_pos;
+    bool ai_wait, ai_sel; int ai_a, ai_b;                 /* Ctrl+J: Ask Friday AI (selection, or the whole text, first 2.5 KB) */
     int confirm, after;                                   /* confirm: pending unsaved-changes prompt (1 close, 2 new, 3 open); after: action to run once a Save As finishes */
 } wr_t;
 
@@ -158,6 +159,20 @@ static void act(window_t *win, wr_t *w, int id) {
     case M_COPY: rdoc_copy(d, false); break;
     case M_PASTE: rdoc_paste(d); break;
     case M_ALL: rdoc_select_all(d); break;
+    case M_AI: {
+        if (w->ai_wait) { kstrcpy_n(w->msg, "AI is busy...", sizeof w->msg); break; }
+        static char prompt[3700];
+        int sa, sb; bool sel = rdoc_selection(d, &sa, &sb);
+        if (!sel) { sa = 0; sb = d->len; }
+        if (sb - sa > 2500) sb = sa + 2500;
+        if (sb <= sa) { kstrcpy_n(w->msg, "write something first", sizeof w->msg); break; }
+        int pl = ksnprintf(prompt, sizeof prompt, "The user is in a word processor and sent you the text below. If it is an instruction or a question, answer it; if it is draft text, improve it. Reply with only the resulting text as plain paragraphs, no markdown, no commentary.\n---\n");
+        memcpy(prompt + pl, d->t + sa, (size_t)(sb - sa)); prompt[pl + sb - sa] = 0;
+        for (char *c = prompt + pl; *c; c++) if ((unsigned char)*c >= 127) *c = '?';
+        if (ai_async_start(w, prompt)) { w->ai_wait = true; w->ai_sel = sel; w->ai_a = sa; w->ai_b = sb; kstrcpy_n(w->msg, "asking Friday AI...", sizeof w->msg); }
+        else kstrcpy_n(w->msg, "AI busy / not set up", sizeof w->msg);
+        break;
+    }
     case M_FIND: w->find_open = true; w->find.focus = true; relayout(w); return;
     case M_BOLD: rdoc_toggle(d, RS_B); break;
     case M_ITAL: rdoc_toggle(d, RS_I); break;
@@ -330,6 +345,7 @@ static void wr_key(window_t *win, int ch) {
         case 'o': act(win, w, M_OPEN); return;
         case 'f': act(win, w, M_FIND); return;
         case 'n': act(win, w, M_NEW); return;
+        case 'j': act(win, w, M_AI); return;
         }
     }
     if (rdoc_key(w->d, ch)) after_edit(win, w, true);
@@ -420,6 +436,32 @@ static void wr_resize(window_t *win, int cw, int ch) {
     w->cw = cw; w->ch = ch;
     relayout(w);
 }
+static bool wr_poll(window_t *win) {
+    wr_t *w = win->priv;
+    if (!w->ai_wait) return false;
+    static char out[5200];   /* >= ai.c AI_REPLY */
+    int r = ai_async_poll(w, out, (int)sizeof out);
+    if (r == 0) return false;
+    w->ai_wait = false;
+    if (r == 2) { kstrcpy_n(w->msg, "AI request lost", sizeof w->msg); return true; }
+    if (r < 0) { kstrcpy_n(w->msg, "AI error (see Friday AI app)", sizeof w->msg); notify("Friday AI", out); return true; }
+    int n = 0;                                                         /* drop ``` fence lines */
+    for (char *p = out; *p;) {
+        char *nl = p; while (*nl && *nl != '\n') nl++;
+        if (kstrncmp(p, "```", 3)) { memmove(out + n, p, (size_t)(nl - p)); n += (int)(nl - p); if (*nl) out[n++] = '\n'; }
+        p = *nl ? nl + 1 : nl;
+    }
+    while (n > 0 && out[n - 1] == '\n') n--;
+    out[n] = 0;
+    rdoc_t *d = w->d;
+    d->last_group = 0;                                                 /* the answer is its own undo step, even if it arrives right after typing */
+    if (w->ai_sel) { int a = w->ai_a < d->len ? w->ai_a : d->len, b = w->ai_b < d->len ? w->ai_b : d->len; d->anchor = a; d->caret = b; }
+    else { d->anchor = d->caret = d->len; rdoc_insert(d, "\n\n", 2); }
+    rdoc_insert(d, out, n);
+    kstrcpy_n(w->msg, "AI answer inserted (Ctrl+Z undoes)", sizeof w->msg);
+    after_edit(win, w, true);
+    return true;
+}
 static void wr_destroy(window_t *win) { wr_t *w = win->priv; rdoc_free(w->d); }
 
 window_t *app_writer(int x, int y) {
@@ -431,7 +473,7 @@ window_t *app_writer(int x, int y) {
     w->dir = fs_root(); w->bar.menus = menus; w->bar.nmenus = 3; w->bar.open = -1; w->bar.hot = -1;
     win->x = x; win->y = y; win->w = 880; win->h = 520 + TITLE_H;
     w->cw = win->w - 2; w->ch = win->h - TITLE_H - 1;
-    win->draw = wr_draw; win->key = wr_key; win->mouse = wr_mouse; win->wheel = wr_wheel; win->destroy = wr_destroy; win->resize = wr_resize; win->can_close = wr_can_close;
+    win->draw = wr_draw; win->key = wr_key; win->mouse = wr_mouse; win->wheel = wr_wheel; win->destroy = wr_destroy; win->resize = wr_resize; win->can_close = wr_can_close; win->poll = wr_poll;
     win->minw = 560; win->minh = 380; win->want_hover = true; win->priv = w;
     relayout(w); set_title(win, w);
     return win;

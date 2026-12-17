@@ -170,6 +170,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-12-17 - Ask Friday AI in Writer (Ctrl+J) + tests for Code / Writer Ctrl+J
+- Done: Writer: Ctrl+J / Edit > Ask Friday AI sends the selected text (or the whole document, first 2.5 KB) to Friday AI; the answer (``` lines removed) replaces the selection or is appended after a blank line, as its own undo step (Ctrl+Z restores the old text). Formatting of the replaced text is lost (plain answer takes the current style). New harness cases: Code Ctrl+J (request prompt) and Writer Ctrl+J (request prompt).
+- Verified (QEMU): screenshots - answer with 2 paragraphs replaced the selected sentence, Ctrl+Z brought it back (bug found on the way: the answer merged into the previous typing undo step when it came back within 1.2 s, so Ctrl+Z emptied the page; fixed). Harness cases pass.
+- NOT verified: a real AI service; Sheets/Slides (no Ask AI there); answers over 5 KB; non-ASCII; VirtualBox.
 ### 2026-12-09 - `diag` command, build id, VirtualBox test checklist
 - Done: Terminal `diag` prints build id (git commit, "-dirty" if tracked files changed; generated into build/buildid.c on every make), screen size, uptime, mouse/USB counters, network state and the AI config status (key set or not, never the key) in one screen, to paste when reporting problems from VirtualBox/real PCs. New VBOX_TEST.md: 10-minute step list for the three things still unverified outside QEMU (mouse, real AI service, voice).
 - Verified (QEMU): harness case for `diag` (build line, PS/2 counters, net up, AI status); make test 45/45; the build id changes with the commit.
