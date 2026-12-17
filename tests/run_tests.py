@@ -581,7 +581,8 @@ def test_ai_offline(_vm):
         v.type("serial on\n"); v.wait_for("serial mirror on", 20)
         v.run("rm /AI.CFG", r"friday>", 15)
         for q, want in [("what commands are there", "[offline] Terminal commands"), ("what is 12 * 7 + 3", "= 87"), ("how to open paint", "Opening paint"),
-                        ("my app crashed with a red screen", "panic screen"), ("tell me a joke about cats", "I only know Friday OS")]:
+                        ("my app crashed with a red screen", "panic screen"), ("tell me a joke about cats", "I only know Friday OS"),
+                        ("hello", "Hi!"), ("shutdown kaise karu", "Power menu"), ("password bhul gaya", "LOCK.CFG"), ("madad chahiye", "Terminal commands"), ("excel jaisa app hai kya", "Sheets:")]:
             ok, out = v.run("ai " + q, re.escape(want), 30)
             if not ok: ok, out = v.run("ai " + q, re.escape(want), 30)
             if not ok: problems.append(f"ai {q!r}: no {want!r}")
