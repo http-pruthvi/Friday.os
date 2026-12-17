@@ -541,6 +541,37 @@ def test_code_ai(vm):
         srv.shutdown()
     return problems
 
+def test_writer_ai(vm):
+    """Writer Ctrl+J: the text goes to Friday AI wrapped in the word-processor instruction (insertion of the answer is checked by screenshot only)"""
+    import http.server, ssl, threading, json, subprocess
+    seen = []
+    class H(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        def log_message(self, *a): pass
+        def do_POST(self):
+            req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            seen.append(req["messages"][-1]["content"])
+            out = json.dumps({"choices": [{"message": {"content": "```c\nint Writer answer\n```"}}]}).encode()
+            self.send_response(200); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
+    srv = http.server.ThreadingHTTPServer(("0.0.0.0", 14466), H)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(f"{vm.pki}/rsa.pem", f"{vm.pki}/rsa.key")
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    problems = []
+    try:
+        subprocess.run([sys.executable, os.path.join(ROOT, "tools", "friday_bridge.py"), "--unix", vm.com2, "--say", "open writer"], capture_output=True, timeout=30)
+        time.sleep(2)
+        vm.type("tell me about writers"); time.sleep(0.5)
+        vm.key("ctrl-a"); vm.key("ctrl-j")
+        for _ in range(40):
+            if seen: break
+            time.sleep(0.5)
+        if not seen: problems.append("Ctrl+J in Writer sent nothing to the API")
+        elif "word processor" not in seen[0] or not seen[0].rstrip().endswith("tell me about writers"): problems.append(f"bad prompt: {seen[0][:80]!r}")
+    finally:
+        srv.shutdown()
+    return problems
+
 def test_bridge_intents(vm):
     """tools/friday_bridge.py phrase routing (no VM needed): short app commands vs questions for the AI; 'open code' once played Ode to Joy because 'ode' matched inside 'code'"""
     sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -577,6 +608,7 @@ FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
               ("Friday AI /crash and /file send disk files to the API", test_ai_files),
               ("Notepad Ctrl+J asks Friday AI about the selection", test_notepad_ai),
               ("Code Ctrl+J asks Friday AI (code-editor prompt)", test_code_ai),
+              ("Writer Ctrl+J asks Friday AI (word-processor prompt)", test_writer_ai),
               ("panic screen: crash df / pf / stack / bstack / nmistack / canary + NMI", test_panics)]
 
 def main():
