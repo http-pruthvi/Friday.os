@@ -170,6 +170,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-12-19 - Ask Friday AI in Sheets (Ctrl+J)
+- Done: Sheets: Ctrl+J / Edit > Ask Friday AI sends the text of the active cell (a question) and writes a one-line answer into the cell BELOW (undo step; the cell below is overwritten; an answer starting with = + - @ gets a leading ' so it never becomes a formula). Only the first line of the answer is used (cap 200 chars). Needs an API key (offline helper refuses editing requests).
+- Verified (QEMU): harness case (prompt contains the spreadsheet instruction + the typed text); screenshot - "capital of france" in A1, mock answer "Paris" in A2, status "AI answer in the cell below".
+- NOT verified: a real AI service; Ctrl+Z on the answer (code path is the normal undo_push, not exercised); Slides has no Ask AI; VirtualBox.
 ### 2026-12-17 - Friday AI offline helper (built-in, no key, no network)
 - Done: src/ai_local.c. With no API key in /AI.CFG, Friday AI (chat window, Terminal `ai`, voice) answers from a built-in helper instead of asking for a key: ~25 hand-written answers about Friday OS (commands, apps, shortcuts, crash screen/debugger, network, VirtualBox hints, voice, Office apps), integer math (`12 * 7 + 3`, + - * / % and brackets), opening apps ("open paint", "kholo paint" -> ACTION line), live uptime and IP. Answers start with "[offline]". Unknown questions get an honest "I only know Friday OS" line; text-editing requests (Ctrl+J) are refused with a pointer to /key. Setting a key switches to the online model as before.
 - This is NOT a language model: keyword matching over a fixed table (a question needs 2 matching words). It cannot chat, summarise or write.

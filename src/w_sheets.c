@@ -4,13 +4,13 @@
 
 /* Friday Sheets: spreadsheet app (grid, formulas, undo, CSV + native files). Engine in sheet.c. */
 
-enum { M_NEW = 1, M_OPEN, M_SAVE, M_SAVEAS, M_EXPCSV, M_UNDO, M_REDO, M_CUT, M_COPY, M_PASTE, M_CLEAR, M_FILL, M_SUM, M_CH_COL, M_CH_LINE, M_CH_PIE, M_CH_OFF,
+enum { M_NEW = 1, M_OPEN, M_SAVE, M_SAVEAS, M_EXPCSV, M_UNDO, M_REDO, M_CUT, M_COPY, M_PASTE, M_CLEAR, M_FILL, M_SUM, M_AI, M_CH_COL, M_CH_LINE, M_CH_PIE, M_CH_OFF,
        M_SORTA, M_SORTD, M_FLT_EQ, M_FLT_HAS, M_FLT_NB, M_FLT_OFF,
        M_CF_GT, M_CF_LT, M_CF_EQ, M_CF_HAS, M_CF_BLANK, M_CF_SCALE, M_CF_CLEAR,
        M_BOLD, M_AL_AUTO, M_AL_L, M_AL_C, M_AL_R, M_NF0, M_NF1, M_NF2, M_NF3, M_NF4, M_NF5, M_COLWIDE, M_COLNARROW,
        M_TC0, M_TC1, M_TC2, M_TC3, M_TC4, M_TC5, M_TC6, M_TC7, M_FL0, M_FL1, M_FL2, M_FL3, M_FL4, M_FL5, M_FL6, M_FL7 };
 static const ui_menuitem_t file_items[] = { { "New", M_NEW, "" }, { "Open...", M_OPEN, "Ctrl+O" }, { "Save", M_SAVE, "Ctrl+S" }, { "Save As...", M_SAVEAS, "" }, { NULL, 0, NULL }, { "Export as CSV...", M_EXPCSV, "" } };
-static const ui_menuitem_t edit_items[] = { { "Undo", M_UNDO, "Ctrl+Z" }, { "Redo", M_REDO, "Ctrl+Y" }, { NULL, 0, NULL }, { "Cut", M_CUT, "Ctrl+X" }, { "Copy", M_COPY, "Ctrl+C" }, { "Paste", M_PASTE, "Ctrl+V" }, { "Clear cells", M_CLEAR, "Del" }, { NULL, 0, NULL }, { "Fill down", M_FILL, "Ctrl+D" }, { "AutoSum below", M_SUM, "" } };
+static const ui_menuitem_t edit_items[] = { { "Undo", M_UNDO, "Ctrl+Z" }, { "Redo", M_REDO, "Ctrl+Y" }, { NULL, 0, NULL }, { "Cut", M_CUT, "Ctrl+X" }, { "Copy", M_COPY, "Ctrl+C" }, { "Paste", M_PASTE, "Ctrl+V" }, { "Clear cells", M_CLEAR, "Del" }, { NULL, 0, NULL }, { "Fill down", M_FILL, "Ctrl+D" }, { "AutoSum below", M_SUM, "" }, { "Ask Friday AI", M_AI, "Ctrl+J" } };
 static const ui_menuitem_t chart_items[] = { { "Column chart", M_CH_COL, "" }, { "Line chart", M_CH_LINE, "" }, { "Pie chart", M_CH_PIE, "" }, { NULL, 0, NULL }, { "Remove chart", M_CH_OFF, "" } };
 static const ui_menuitem_t format_items[] = {
     { "Bold", M_BOLD, "Ctrl+B" }, { NULL, 0, NULL },
@@ -47,6 +47,7 @@ typedef struct {
     bool editing; char ed[256]; int edlen, edcaret;
     bool drag; int drag_mode, rs_col;                              /* 0 cells, 1 columns, 2 rows */
     char msg[40];
+    bool ai_wait; int ai_c, ai_r;                          /* Ctrl+J: the active cell's text is asked, the answer goes into the cell below */
     int confirm, after;
     snap_t und[UNDO_MAX]; int nund; snap_t red[UNDO_MAX]; int nred;
     char *cp_txt; int cp_c, cp_r;                          /* last text we put on the clipboard + its origin (lets paste adjust formulas) */
@@ -399,6 +400,18 @@ static void act(window_t *win, sw_t *w, int id) {
     case M_PASTE: paste_clip(w); break;
     case M_CLEAR: clear_sel(w); break;
     case M_FILL: fill_down(w); break;
+    case M_AI: {
+        const char *t = sheet_text(w->sh, w->cur_c, w->cur_r);
+        if (w->ai_wait) { kstrcpy_n(w->msg, "AI is busy...", sizeof w->msg); break; }
+        if (!t[0] || t[0] == '=') { kstrcpy_n(w->msg, "type a question in a cell first", sizeof w->msg); break; }
+        if (w->cur_r + 1 >= SH_ROWS) break;
+        static char prompt[600];
+        ksnprintf(prompt, sizeof prompt, "The user is in a spreadsheet and typed the question or text below into a cell. Reply with ONE short line of plain text (under 120 characters, no markdown, no quotes) that fits in a cell.\n---\n%s", t);
+        for (char *c = prompt; *c; c++) if ((unsigned char)*c >= 127) *c = '?';
+        if (ai_async_start(w, prompt)) { w->ai_wait = true; w->ai_c = w->cur_c; w->ai_r = w->cur_r + 1; kstrcpy_n(w->msg, "asking Friday AI...", sizeof w->msg); }
+        else kstrcpy_n(w->msg, "AI busy / not set up", sizeof w->msg);
+        break;
+    }
     case M_SORTA: case M_SORTD: if (w->editing) commit_edit(w, 0, 0); do_sort(w, id == M_SORTD); break;
     case M_CF_GT: case M_CF_LT: case M_CF_EQ: case M_CF_HAS: case M_CF_BLANK: case M_CF_SCALE: case M_CF_CLEAR: add_rule(w, id); break;
     case M_FLT_EQ: case M_FLT_HAS: case M_FLT_NB: case M_FLT_OFF: do_filter(w, id); break;
@@ -444,6 +457,24 @@ static void confirm_do(window_t *win, sw_t *w, int choice) {      /* 0 save, 1 d
     if (choice == 1) { w->sh->modified = false; perform(win, w, what); return; }
     if (w->name[0]) { sw_save(win, w, false); if (!w->sh->modified) perform(win, w, what); }
     else { w->after = what; ui_filedlg(win->x + 40, win->y + 40, true, w->dir, "BOOK.FSH", win, cb_save); }
+}
+static bool sw_poll(window_t *win) {
+    sw_t *w = win->priv;
+    if (!w->ai_wait) return false;
+    static char out[5200];                                              /* >= ai.c AI_REPLY */
+    int r = ai_async_poll(w, out, (int)sizeof out);
+    if (r == 0) return false;
+    w->ai_wait = false;
+    if (r == 2) { kstrcpy_n(w->msg, "AI request lost", sizeof w->msg); return true; }
+    if (r < 0) { kstrcpy_n(w->msg, "AI error (see Friday AI app)", sizeof w->msg); notify("Friday AI", out); return true; }
+    char cell[200]; int n = 0;
+    if (out[0] == '=' || out[0] == '+' || out[0] == '-' || out[0] == '@') cell[n++] = '\'';      /* never let an answer become a formula */
+    for (const char *p = out; *p && *p != '\n' && n < (int)sizeof cell - 1; p++) cell[n++] = *p;
+    cell[n] = 0;
+    undo_push(w);
+    sheet_set(w->sh, w->ai_c, w->ai_r, cell);
+    kstrcpy_n(w->msg, "AI answer in the cell below", sizeof w->msg);
+    return true;
 }
 static bool sw_can_close(window_t *win) { sw_t *w = win->priv; if (w->sh->modified) { w->confirm = 1; return false; } return true; }
 
@@ -714,6 +745,7 @@ static void sw_key(window_t *win, int ch) {
         case 'x': if (!w->editing) act(win, w, M_CUT); return;
         case 'v': if (!w->editing) act(win, w, M_PASTE); return;
         case 'd': if (!w->editing) act(win, w, M_FILL); return;
+        case 'j': act(win, w, M_AI); return;
         case 'b': if (!w->editing) act(win, w, M_BOLD); return;
         case 'a': w->anc_c = 0; w->anc_r = 0; w->cur_c = imax(0, w->sh->used_cols - 1); w->cur_r = imax(0, w->sh->used_rows - 1); return;
         }
@@ -839,7 +871,7 @@ window_t *app_sheets(int x, int y) {
     w->dir = fs_root(); w->bar.menus = menus; w->bar.nmenus = 7; w->bar.open = -1; w->bar.hot = -1;
     win->x = x; win->y = y; win->w = 900; win->h = 540 + TITLE_H;
     w->cw = win->w - 2; w->ch = win->h - TITLE_H - 1;
-    win->draw = sw_draw; win->key = sw_key; win->mouse = sw_mouse; win->wheel = sw_wheel; win->destroy = sw_destroy; win->resize = sw_resize; win->can_close = sw_can_close;
+    win->draw = sw_draw; win->key = sw_key; win->mouse = sw_mouse; win->wheel = sw_wheel; win->destroy = sw_destroy; win->resize = sw_resize; win->can_close = sw_can_close; win->poll = sw_poll;
     win->minw = 560; win->minh = 360; win->want_hover = true; win->priv = w;
     set_title(win, w);
     return win;
