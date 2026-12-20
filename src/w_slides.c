@@ -7,9 +7,9 @@
 enum { M_NEW = 1, M_OPEN, M_SAVE, M_SAVEAS, M_PRESENT, M_UNDO, M_REDO, M_ADD, M_ADDT, M_DUP, M_DEL, M_UP, M_DOWN, M_LAY0, M_LAY1, M_LAY2,
        M_BG0, M_BG1, M_BG2, M_BG3, M_BG4, M_BG5, M_BGALL,
        M_OB_LINE, M_OB_ARROW, M_OB_FLIP, M_OB_PIC, M_OB_RECT, M_OB_ROUND, M_OB_ELL, M_OB_TEXT, M_OB_FRONT, M_OB_BACK, M_OB_DEL, M_OF0, M_OF1, M_OF2, M_OF3, M_OF4, M_OF5, M_OF6, M_OF7,
-       M_BOLD, M_ITAL, M_BIG, M_SMALL, M_AL_D, M_AL_L, M_AL_C, M_AL_R, M_TC0, M_TC1, M_TC2, M_TC3, M_TC4, M_TC5, M_TC6, M_TC7 };
+       M_AI, M_BOLD, M_ITAL, M_BIG, M_SMALL, M_AL_D, M_AL_L, M_AL_C, M_AL_R, M_TC0, M_TC1, M_TC2, M_TC3, M_TC4, M_TC5, M_TC6, M_TC7 };
 static const ui_menuitem_t file_items[] = { { "New", M_NEW, "" }, { "Open...", M_OPEN, "Ctrl+O" }, { "Save", M_SAVE, "Ctrl+S" }, { "Save As...", M_SAVEAS, "" }, { NULL, 0, NULL }, { "Present", M_PRESENT, "Ctrl+P" } };
-static const ui_menuitem_t edit_items[] = { { "Undo", M_UNDO, "Ctrl+Z" }, { "Redo", M_REDO, "Ctrl+Y" } };
+static const ui_menuitem_t edit_items[] = { { "Undo", M_UNDO, "Ctrl+Z" }, { "Redo", M_REDO, "Ctrl+Y" }, { "Ask Friday AI: bullets", M_AI, "Ctrl+J" } };
 static const ui_menuitem_t slide_items[] = { { "New slide", M_ADD, "Ctrl+M" }, { "New title slide", M_ADDT, "" }, { "Duplicate", M_DUP, "Ctrl+D" }, { "Delete", M_DEL, "Del" }, { NULL, 0, NULL },
     { "Move up", M_UP, "" }, { "Move down", M_DOWN, "" }, { NULL, 0, NULL }, { "Layout: title", M_LAY0, "" }, { "Layout: title + bullets", M_LAY1, "" }, { "Layout: title only", M_LAY2, "" } };
 static const ui_menuitem_t design_items[] = { { "Background: white", M_BG0, "" }, { "Background: dark", M_BG1, "" }, { "Background: blue", M_BG2, "" }, { "Background: green", M_BG3, "" },
@@ -20,7 +20,7 @@ static const ui_menuitem_t insert_items[] = { { "Picture...", M_OB_PIC, "" }, { 
 static const ui_menuitem_t text_items[] = { { "Bold", M_BOLD, "Ctrl+B" }, { "Italic", M_ITAL, "Ctrl+I" }, { "Bigger text", M_BIG, "" }, { "Smaller text", M_SMALL, "" }, { NULL, 0, NULL },
     { "Align: default", M_AL_D, "" }, { "Align: left", M_AL_L, "" }, { "Align: centre", M_AL_C, "" }, { "Align: right", M_AL_R, "" }, { NULL, 0, NULL },
     { "Colour: automatic", M_TC0, "" }, { "Colour: red", M_TC1, "" }, { "Colour: orange", M_TC2, "" }, { "Colour: green", M_TC3, "" }, { "Colour: blue", M_TC4, "" }, { "Colour: purple", M_TC5, "" }, { "Colour: gray", M_TC6, "" }, { "Colour: yellow", M_TC7, "" } };
-static const ui_menu_t menus[] = { { "File", file_items, 6 }, { "Edit", edit_items, 2 }, { "Slide", slide_items, 11 }, { "Insert", insert_items, 17 }, { "Text", text_items, 18 }, { "Design", design_items, 8 } };
+static const ui_menu_t menus[] = { { "File", file_items, 6 }, { "Edit", edit_items, 3 }, { "Slide", slide_items, 11 }, { "Insert", insert_items, 17 }, { "Text", text_items, 18 }, { "Design", design_items, 8 } };
 
 #define TPW    156                         /* thumbnail panel width */
 #define THW    120
@@ -41,6 +41,7 @@ typedef struct {
     bool present, drag;
     int sel, dk, dmx, dmy, dox, doy, dow, doh; bool moved, pend;          /* selected object, drag kind (1 move, 2 resize) + origin */
     char msg[40];
+    bool ai_wait; int ai_slide;                            /* Ctrl+J: the slide title is asked, the answer becomes the bullet text */
     int confirm, after;
     snap_t und[UNDO_MAX]; int nund; snap_t red[UNDO_MAX]; int nred;
 } sl_t;
@@ -354,6 +355,37 @@ static void confirm_do(window_t *win, sl_t *w, int choice) {
     if (w->name[0]) { sw_save(win, w); if (!w->d->modified) perform(win, w, what); }
     else { w->after = what; ui_filedlg(win->x + 40, win->y + 40, true, w->dir, "SLIDES.FSL", win, cb_save); }
 }
+static bool sw_poll(window_t *win) {
+    sl_t *w = win->priv;
+    if (!w->ai_wait) return false;
+    static char out[5200];                                              /* >= ai.c AI_REPLY */
+    int r = ai_async_poll(w, out, (int)sizeof out);
+    if (r == 0) return false;
+    w->ai_wait = false;
+    if (r == 2) { kstrcpy_n(w->msg, "AI request lost", sizeof w->msg); return true; }
+    if (r < 0) { kstrcpy_n(w->msg, "AI error (see Friday AI app)", sizeof w->msg); notify("Friday AI", out); return true; }
+    if (w->ai_slide >= w->d->n) return true;
+    slide_t *sl = &w->d->s[w->ai_slide];
+    char body[SL_BODY]; int n = 0, lines = 0;
+    for (const char *p = out; *p && lines < 6;) {
+        while (*p == ' ' || *p == '-' || *p == '*' || *p == '\n' || *p == '\t') p++;                                                     /* skip bullet marks */
+        { const char *q = p; while (*q >= '0' && *q <= '9') q++; if (q > p && q - p < 3 && (*q == '.' || *q == ')')) { p = q + 1; while (*p == ' ') p++; } }   /* and "1." numbering */
+        if (!*p) break;
+        int k = 0;
+        if (n && n < SL_BODY - 1) body[n++] = '\n';
+        while (*p && *p != '\n' && k < 70 && n < SL_BODY - 1) { body[n++] = *p++; k++; }
+        while (*p && *p != '\n') p++;
+        lines++;
+    }
+    body[n] = 0;
+    if (!n) { kstrcpy_n(w->msg, "AI gave no bullets", sizeof w->msg); return true; }
+    undo_push(w);
+    kstrcpy_n(sl->body, body, SL_BODY);
+    if (sl->layout == 2) sl->layout = 1;                                /* title-only slide: switch to title + bullets so the text shows */
+    w->d->modified = true;
+    kstrcpy_n(w->msg, "AI bullets inserted (Ctrl+Z undoes)", sizeof w->msg);
+    return true;
+}
 static bool sw_can_close(window_t *win) { sl_t *w = win->priv; if (w->d->modified) { w->confirm = 1; return false; } return true; }
 
 /* ---------- editing ---------- */
@@ -430,6 +462,18 @@ static void act(window_t *win, sl_t *w, int id) {
     case M_PRESENT: stop_edit(w); w->present = true; break;
     case M_UNDO: undo_do(w, false); break;
     case M_REDO: undo_do(w, true); break;
+    case M_AI: {
+        stop_edit(w);
+        const char *t = d->s[w->cur].title;
+        if (w->ai_wait) { kstrcpy_n(w->msg, "AI is busy...", sizeof w->msg); break; }
+        if (!t[0]) { kstrcpy_n(w->msg, "give the slide a title first", sizeof w->msg); break; }
+        static char prompt[400];
+        ksnprintf(prompt, sizeof prompt, "The user is making a presentation slide with the title below. Write 3 to 5 short bullet points for it, one per line, plain text, no bullet symbols, no numbering, under 60 characters each.\n---\n%s", t);
+        for (char *c = prompt; *c; c++) if ((unsigned char)*c >= 127) *c = '?';
+        if (ai_async_start(w, prompt)) { w->ai_wait = true; w->ai_slide = w->cur; kstrcpy_n(w->msg, "asking Friday AI...", sizeof w->msg); }
+        else kstrcpy_n(w->msg, "AI busy / not set up", sizeof w->msg);
+        break;
+    }
     case M_ADD: case M_ADDT: stop_edit(w); undo_push(w); if (deck_add(d, w->cur, id == M_ADD ? SL_LAY_BULLETS : SL_LAY_TITLE)) goto_slide(w, w->cur + 1); else kstrcpy_n(w->msg, "slide limit reached", sizeof w->msg); break;
     case M_DUP: stop_edit(w); undo_push(w); if (deck_dup(d, w->cur)) goto_slide(w, w->cur + 1); else kstrcpy_n(w->msg, "slide limit reached", sizeof w->msg); break;
     case M_DEL: stop_edit(w); undo_push(w); deck_del(d, w->cur); goto_slide(w, imin(w->cur, d->n - 1)); break;
@@ -527,6 +571,7 @@ static void sw_key(window_t *win, int ch) {
         case 'n': act(win, w, M_NEW); return;
         case 'p': act(win, w, M_PRESENT); return;
         case 'm': act(win, w, M_ADD); return;
+        case 'j': act(win, w, M_AI); return;
         case 'b': act(win, w, M_BOLD); return;
         case 'i': act(win, w, M_ITAL); return;
         case 'd': if (!w->ed) act(win, w, M_DUP); return;
@@ -671,7 +716,7 @@ window_t *app_slides(int x, int y) {
     w->dir = fs_root(); w->bar.menus = menus; w->bar.nmenus = 6; w->bar.open = -1; w->bar.hot = -1; w->sel = -1;
     win->x = x; win->y = y; win->w = 900; win->h = 540 + TITLE_H;
     w->cw = win->w - 2; w->ch = win->h - TITLE_H - 1;
-    win->draw = sw_draw; win->key = sw_key; win->mouse = sw_mouse; win->wheel = sw_wheel; win->destroy = sw_destroy; win->resize = sw_resize; win->can_close = sw_can_close;
+    win->draw = sw_draw; win->key = sw_key; win->mouse = sw_mouse; win->wheel = sw_wheel; win->destroy = sw_destroy; win->resize = sw_resize; win->can_close = sw_can_close; win->poll = sw_poll;
     win->minw = 560; win->minh = 360; win->want_hover = true; win->animate = false; win->priv = w;
     set_title(win, w);
     return win;

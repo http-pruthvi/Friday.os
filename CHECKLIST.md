@@ -170,6 +170,10 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-12-20 - Ask Friday AI in Slides (Ctrl+J): bullets from the slide title
+- Done: Slides: Ctrl+J / Edit > Ask Friday AI: bullets sends the current slide's title and fills the slide text with 3-5 short bullet lines from the answer (bullet marks and \"1.\" numbering removed, max 6 lines of 70 chars; replaces the old text; a title-only slide switches to title + bullets; undo step). Needs an API key. Notepad, Writer, Code, Sheets and Slides now all have Ctrl+J.
+- Verified (QEMU): harness case (prompt contains the slide-bullet instruction + the title); screenshot - title \"Solar power\" with the mock answer \"- Cheap / 2. Clean / * Free energy 5G\" became three clean bullets (\"5G\" kept), status \"AI bullets inserted\".
+- NOT verified: a real AI service; Ctrl+Z on the bullets (normal undo_push, not exercised); present mode with the AI text; VirtualBox.
 ### 2026-12-19 - Ask Friday AI in Sheets (Ctrl+J)
 - Done: Sheets: Ctrl+J / Edit > Ask Friday AI sends the text of the active cell (a question) and writes a one-line answer into the cell BELOW (undo step; the cell below is overwritten; an answer starting with = + - @ gets a leading ' so it never becomes a formula). Only the first line of the answer is used (cap 200 chars). Needs an API key (offline helper refuses editing requests).
 - Verified (QEMU): harness case (prompt contains the spreadsheet instruction + the typed text); screenshot - "capital of france" in A1, mock answer "Paris" in A2, status "AI answer in the cell below".

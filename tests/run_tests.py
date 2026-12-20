@@ -590,6 +590,55 @@ def test_ai_offline(_vm):
         v.close(); shutil.rmtree(tmp, ignore_errors=True)
     return problems
 
+def test_slides_ai(vm):
+    """Slides Ctrl+J: the slide title goes to Friday AI with the bullet-point instruction (the bullets landing on the slide are checked by screenshot only)"""
+    import http.server, ssl, threading, json, subprocess
+    seen = []
+    class H(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        def log_message(self, *a): pass
+        def do_POST(self):
+            req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            seen.append(req["messages"][-1]["content"])
+            out = json.dumps({"choices": [{"message": {"content": "```c\nint - Cheap\n2. Clean\n* Free\n```"}}]}).encode()
+            self.send_response(200); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
+    srv = http.server.ThreadingHTTPServer(("0.0.0.0", 14466), H)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(f"{vm.pki}/rsa.pem", f"{vm.pki}/rsa.key")
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    problems = []
+    try:
+        subprocess.run([sys.executable, os.path.join(ROOT, "tools", "friday_bridge.py"), "--unix", vm.com2, "--say", "open slides"], capture_output=True, timeout=30)
+        time.sleep(2)
+        vm.key("ret"); vm.type("Solar power"); time.sleep(0.5)
+        vm.key("ctrl-j")
+        for _ in range(40):
+            if seen: break
+            time.sleep(0.5)
+        if not seen: problems.append("Ctrl+J in Slides sent nothing to the API")
+        elif "presentation slide" not in seen[0] or not seen[0].rstrip().endswith("Solar power"): problems.append(f"bad prompt: {seen[0][:80]!r}")
+    finally:
+        srv.shutdown()
+    return problems
+
+def test_ai_offline(_vm):
+    """no API key (AI.CFG removed): Friday AI answers from the built-in offline helper: Friday OS knowledge, integer math, app opening; a text-editing request is refused politely"""
+    problems = []
+    tmp = tempfile.mkdtemp(prefix="friday-offai-")
+    v = Vm(tmp)
+    try:
+        v.type("serial on\n"); v.wait_for("serial mirror on", 20)
+        v.run("rm /AI.CFG", r"friday>", 15)
+        for q, want in [("what commands are there", "[offline] Terminal commands"), ("what is 12 * 7 + 3", "= 87"), ("how to open paint", "Opening paint"),
+                        ("my app crashed with a red screen", "panic screen"), ("tell me a joke about cats", "I only know Friday OS"),
+                        ("hello", "Hi!"), ("shutdown kaise karu", "Power menu"), ("password bhul gaya", "LOCK.CFG"), ("madad chahiye", "Terminal commands"), ("excel jaisa app hai kya", "Sheets:")]:
+            ok, out = v.run("ai " + q, re.escape(want), 30)
+            if not ok: ok, out = v.run("ai " + q, re.escape(want), 30)
+            if not ok: problems.append(f"ai {q!r}: no {want!r}")
+    finally:
+        v.close(); shutil.rmtree(tmp, ignore_errors=True)
+    return problems
+
 def test_sheets_ai(vm):
     """Sheets Ctrl+J: the active cell text goes to Friday AI wrapped in the spreadsheet instruction (the answer landing in the cell below is checked by screenshot only)"""
     import http.server, ssl, threading, json, subprocess
@@ -678,6 +727,7 @@ FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
               ("Friday AI offline helper (no key)", test_ai_offline),
               ("Writer Ctrl+J asks Friday AI (word-processor prompt)", test_writer_ai),
               ("Sheets Ctrl+J asks Friday AI (spreadsheet prompt)", test_sheets_ai),
+              ("Slides Ctrl+J asks Friday AI (bullet prompt)", test_slides_ai),
               ("panic screen: crash df / pf / stack / bstack / nmistack / canary + NMI", test_panics)]
 
 def main():
