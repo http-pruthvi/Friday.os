@@ -209,8 +209,13 @@ static void t_exec(term_t *t) {
         ksnprintf(out, sizeof out, "CPU idle: %d%% (time halted in hlt since the previous `idle`, or since boot)\n", cpu_idle_pct()); t_puts(t, out);
     } else if (!kstrcmp(c, "acpi")) {
         { char ab[640]; acpi_describe(ab, sizeof ab); t_puts(t, ab); }
-    } else if (!kstrcmp(c, "mouse")) {                                 /* PS/2 / USB mouse counters: lost bytes show as resync / timeouts */
-        char ms[200]; mouse_stats(ms, sizeof ms); t_puts(t, ms);
+    } else if (!kstrncmp(c, "mouse", 5) && (c[5] == 0 || c[5] == ' ')) {                                 /* PS/2 / USB mouse counters: lost bytes show as resync / timeouts */
+        const char *arg = c[5] ? c + 6 : NULL;
+        if (arg && !kstrcmp(arg, "trace")) {                        /* move the pointer, then run this: raw numbers of the last events */
+            char ln[120]; t_puts(t, "last pointer events (oldest first; 10 ms ticks):\n");
+            for (int i = 0; mouse_trace_line(i, ln, sizeof ln); i++) t_puts(t, ln);
+        } else if (arg && !kstrcmp(arg, "clear")) { mouse_trace_clear(); t_puts(t, "trace cleared\n"); }
+        else { char ms[200]; mouse_stats(ms, sizeof ms); t_puts(t, ms); }
     } else if (!kstrcmp(c, "ps")) {                                  /* every kernel/user thread: id, state, CPU time, priority */
         thread_info_t *ti = kmalloc(sizeof *ti * 64);
         if (!ti) { t_puts(t, "out of memory\n"); }

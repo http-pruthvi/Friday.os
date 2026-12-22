@@ -701,6 +701,17 @@ def test_bridge_intents(vm):
         if k != kind or (kind == "cmd" and i != it): problems.append(f"{text!r} -> {k} {i}, wanted {kind} {it}")
     return problems
 
+def test_mouse_trace(vm):
+    """Terminal `mouse trace`: the last pointer events with raw hardware numbers (to find the VirtualBox jump / teleport); `mouse clear` empties it"""
+    problems = []
+    vm.run("mouse clear", r"trace cleared", 15)
+    for dx, dy in [(30, 10), (-20, 15), (40, -5)]:
+        vm.s.send(f"mouse_move {dx} {dy}\n".encode()); time.sleep(0.4)
+    ok, out = vm.run("mouse trace", r"last pointer events[\s\S]*friday>", 20)
+    n = len(re.findall(r"PS/2 b0=0x[0-9a-f]{2} dx=-?\d+ dy=-?\d+ -> \d+,\d+", out))
+    if n < 3: problems.append(f"mouse trace shows {n} PS/2 events, wanted >= 3: {out.strip()[-300:]!r}")
+    return problems
+
 def test_diag(vm):
     """Terminal `diag`: one screen with build id, mouse counters, USB, network and AI status (what to paste when reporting a problem from VirtualBox / a real PC)"""
     ok, out = vm.run("diag", r"AI: ", 20)
@@ -711,6 +722,7 @@ def test_diag(vm):
 
 FUNC_CASES = [("idle CPU sleeps in hlt", test_idle),
               ("diag command: build id, mouse, USB, network, AI", test_diag),
+              ("mouse trace: raw pointer events", test_mouse_trace),
               ("second disk: dcp copy, restore, busy refusal", test_second_disk_copy),
               ("HTTP keep-alive (connection count on the host)", test_http_keepalive),
               ("TLS cipher suites against host openssl", test_tls_suites),

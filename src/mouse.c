@@ -39,6 +39,22 @@ static int     packet_len = 3;                   /* 4 when the wheel (IntelliMou
 /* counters (Terminal `mouse`): a rising "resync" or "timeout" number means PS/2 bytes are being lost (slow interrupts in a VM) */
 static uint32_t st_pkts, st_resync, st_timeout, st_ovf, st_usb, st_jump;
 static uint64_t last_byte_tick;
+/* ring of the last 64 pointer events for the Terminal `mouse trace` command: raw numbers as the hardware gave them and the position they produced */
+typedef struct { uint64_t t; char k; int a, b, c, d; } mtr_t;
+static mtr_t mtr[64]; static unsigned mtr_n;
+static void mtrace(char k, int a, int b, int c, int d) { mtr_t *e = &mtr[mtr_n++ & 63]; e->t = ticks; e->k = k; e->a = a; e->b = b; e->c = c; e->d = d; }
+void mouse_trace_raw(int x, int y, int sx, int sy) { mtrace('A', x, y, sx, sy); }          /* USB tablet: raw x,y and the screen position they were scaled to */
+void mouse_trace_clear(void) { mtr_n = 0; }
+int mouse_trace_line(int i, char *out, size_t n) {                                          /* i = 0 is the oldest of the last <= 24 events; returns 0 when there is no such event */
+    unsigned total = mtr_n > 24 ? 24 : mtr_n;
+    if ((unsigned)i >= total) return 0;
+    mtr_t *e = &mtr[(mtr_n - total + (unsigned)i) & 63];
+    uint64_t t0 = mtr[(mtr_n - 1) & 63].t;
+    if (e->k == 'P') ksnprintf(out, n, "-%lu ms  PS/2 b0=0x%02x dx=%d dy=%d -> %d,%d\n", (unsigned long)((t0 - e->t) * 10), e->a, e->b, e->c, e->d >> 16, e->d & 0xFFFF);
+    else if (e->k == 'A') ksnprintf(out, n, "-%lu ms  tablet raw %d,%d -> %d,%d\n", (unsigned long)((t0 - e->t) * 10), e->a, e->b, e->c, e->d);
+    else ksnprintf(out, n, "-%lu ms  USB rel dx=%d dy=%d -> %d,%d\n", (unsigned long)((t0 - e->t) * 10), e->a, e->b, e->c, e->d);
+    return 1;
+}
 void mouse_stats(char *out, size_t n) {
     ksnprintf(out, n, "PS/2 packets %u (%d-byte), bad first byte %u, timeouts %u, overflow drops %u, jumps filtered %u; USB reports %u; pos %d,%d\n",
               st_pkts, packet_len, st_resync, st_timeout, st_ovf, st_jump, st_usb, mouse.x, mouse.y);
@@ -131,6 +147,7 @@ static void handle_packet(void) {
     mouse.right  = b0 & 0x02;
     mouse.middle = b0 & 0x04;
     mouse.moved  = true;
+    mtrace('P', b0, dx, dy, (nx << 16) | (ny & 0xFFFF));
     mq_push(nx, ny, (b0 & 7), dz);
 }
 
@@ -143,6 +160,7 @@ void mouse_move(int dx, int dy, int buttons, int wheel) {
     if (nx >= (int)fb.width)  nx = (int)fb.width  - 1;
     if (ny >= (int)fb.height) ny = (int)fb.height - 1;
     st_usb++;
+    mtrace('R', dx, dy, nx, ny);
     mouse.x = nx; mouse.y = ny;
     mouse.left = buttons & 1; mouse.right = buttons & 2; mouse.middle = buttons & 4;
     mouse.moved = true;

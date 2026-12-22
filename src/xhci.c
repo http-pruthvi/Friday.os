@@ -233,7 +233,9 @@ static void tab_report(const tab_t *t, const uint8_t *r, int len) {
     if (t->abs) {
         if ((int32_t)x > t->xmax) x = (uint32_t)t->xmax;
         if ((int32_t)y > t->ymax) y = (uint32_t)t->ymax;
-        mouse_abs((int)((uint64_t)x * (uint64_t)(fb.width - 1) / (uint64_t)t->xmax), (int)((uint64_t)y * (uint64_t)(fb.height - 1) / (uint64_t)t->ymax), b, -w);
+        int sx = (int)((uint64_t)x * (uint64_t)(fb.width - 1) / (uint64_t)t->xmax), sy = (int)((uint64_t)y * (uint64_t)(fb.height - 1) / (uint64_t)t->ymax);
+        mouse_trace_raw((int)x, (int)y, sx, sy);
+        mouse_abs(sx, sy, b, -w);
     } else {
         int dx = t->xs == 8 ? (int8_t)x : (int16_t)x, dy = t->ys == 8 ? (int8_t)y : (int16_t)y;
         mouse_move(dx, dy, b, -w);

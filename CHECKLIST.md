@@ -170,6 +170,12 @@ USB xHCI (conditional), APIC/SMP, NVMe + block cache, epoll/listen/accept/AF_UNI
 
 ## Changelog (newest first) - what was done / what did NOT work / still unverified
 
+### 2026-12-22 - `mouse trace`: raw pointer events for the VirtualBox jump / teleport
+- Context: Pruthvi tested VirtualBox (2026-12-20): everything works except the mouse - lag, jumps, and the pointer teleports to the left side when he moves to close windows. Cause still UNKNOWN (no data yet).
+- Done: the mouse driver keeps the last 64 pointer events (PS/2 packet bytes + dx/dy, USB tablet raw X/Y + the screen position they were scaled to, USB relative deltas, each with a time offset in ms). Terminal `mouse trace` prints the last 24, `mouse clear` empties the ring; plain `mouse` is unchanged.
+- Verified (QEMU): harness case (3 monitor mouse moves show up as 3 PS/2 lines with dx/dy and the new position); make test see below.
+- NOT verified: VirtualBox (that is the point); the tablet line in a real run (code path is the same as the QEMU tablet test, but the trace line was not exercised there).
+- Next step needs from Pruthvi: in VirtualBox move to a window's close button until the pointer teleports, then run `mouse trace` and send the whole output + VM Settings > System > Pointing Device (PS/2 or USB Tablet).
 ### 2026-12-20 - Ask Friday AI in Slides (Ctrl+J): bullets from the slide title
 - Done: Slides: Ctrl+J / Edit > Ask Friday AI: bullets sends the current slide's title and fills the slide text with 3-5 short bullet lines from the answer (bullet marks and \"1.\" numbering removed, max 6 lines of 70 chars; replaces the old text; a title-only slide switches to title + bullets; undo step). Needs an API key. Notepad, Writer, Code, Sheets and Slides now all have Ctrl+J.
 - Verified (QEMU): harness case (prompt contains the slide-bullet instruction + the title); screenshot - title \"Solar power\" with the mock answer \"- Cheap / 2. Clean / * Free energy 5G\" became three clean bullets (\"5G\" kept), status \"AI bullets inserted\".

@@ -352,6 +352,9 @@ extern volatile mouse_state_t mouse;
 bool mouse_pop(mouse_event_t *e);     /* next queued event, false if none */
 bool mouse_init(void);
 void mouse_irq_c(void);
+void mouse_trace_raw(int x, int y, int sx, int sy);
+void mouse_trace_clear(void);
+int mouse_trace_line(int i, char *out, size_t n);   /* `mouse trace`: last events with raw values */
 void mouse_stats(char *out, size_t n);          /* counters for the Terminal `mouse` command (packets, resyncs, drops) */
 
 /* ---- PS/2 keyboard (kbd.c) ---- */
